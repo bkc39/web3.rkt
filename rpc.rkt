@@ -4,19 +4,18 @@
 ;; `define-jsonrpc-endpoint` form that eth.rkt and anvil.rkt are built from.
 
 (require json
-         net/http-client
-         net/url
+         (only-in net/url string->url url-host url-port url-scheme)
          openssl
          racket/contract
          racket/generic
          racket/match
-         racket/port
          racket/string
-         racket/tcp
          (only-in syntax/location quote-module-name quote-srcloc)
          syntax/parse/define
          "private/exn.rkt"
          "private/hex.rkt"
+         "private/http.rkt"
+         "private/jsonrpc.rkt"
          (for-syntax casemate
                      (only-in racket/list check-duplicates)
                      racket/base
@@ -59,15 +58,8 @@
          hex-string->bytes)
 
 (module+ test
-  (require rackunit))
-
-(define (raise-rpc-error method code message [data #f])
-  (raise (exn:fail:web3:rpc (format "~a: ~a" method message)
-                            (current-continuation-marks)
-                            method
-                            code
-                            message
-                            data)))
+  (require racket/tcp
+           rackunit))
 
 ;;;; providers
 
@@ -100,7 +92,10 @@
 (struct http-provider (url path host port ssl-context link owner last-id)
   #:methods gen:provider
   [(define (provider-request p method params)
-     (response->result method (call-with-connection p (lambda () (exchange p method params)))))
+     (define id (next-id! p))
+     (define request (jsexpr->bytes (hasheq 'jsonrpc "2.0" 'id id 'method method 'params params)))
+     (define answer (call-with-connection p (lambda () (exchange p method request))))
+     (answer->result method (http-provider-host p) (http-provider-port p) id answer))
    (define (provider-close p)
      (call-with-connection p (lambda () (drop-link! p))))])
 
@@ -137,10 +132,17 @@
      (raise-web3-error 'url->http-provider "TLS is not available: ~a" ssl-load-fail-reason)]
     [else (ssl-secure-client-context)]))
 
-;; `link` holds the open connection, or #f.  A connection is never reopened
-;; in place: net/http-client's body readers keep the `http-conn` and close
-;; it when their read fails, so a dropped connection takes its struct along.
-(struct link (conn in))
+(define (next-id! p)
+  (define last-id (http-provider-last-id p))
+  (define previous (unbox last-id))
+  (if (box-cas! last-id previous (add1 previous))
+      (add1 previous)
+      (next-id! p)))
+
+;; `link` holds the open `connection`, or #f.  A connection is never
+;; reopened in place: net/http-client's body readers keep the `http-conn`
+;; and close it when their read fails, so a dropped connection takes its
+;; struct along.
 
 ;; `owner` holds the `holder` of the request using the connection.  A
 ;; request killed mid-exchange never releases it: the next one sees the
@@ -177,112 +179,47 @@
       [(box-cas! owner held me) (drop-link! p)]
       [else (retry)])))
 
-;; An idle connection has nothing to read: a byte or an EOF there means the
-;; node has closed it, or will.
 (define (connection! p)
   (define current (unbox (http-provider-link p)))
   (cond
-    [(and current (idle? current)) (link-conn current)]
+    [(and current (connection-reusable? current)) current]
     [else
      (drop-link! p)
-     (open-link! p)]))
+     (match-define (struct* http-provider ([host host] [port port] [ssl-context ssl-context])) p)
+     (define opened (open-connection host port ssl-context))
+     (set-box! (http-provider-link p) opened)
+     opened]))
 
-(define (idle? l)
-  (and (http-conn-live? (link-conn l))
-       (not (with-handlers ([exn:fail? (lambda (_) #t)])
-              (byte-ready? (link-in l))))))
-
-(define (open-link! p)
-  (match-define (struct* http-provider ([host host] [port port] [ssl-context ssl-context])) p)
-  (define-values (tcp-in tcp-out) (tcp-connect host port))
-  (define-values (in out abandon)
-    (cond
-      [ssl-context
-       (define-values (ssl-in ssl-out) (tls-handshake host port ssl-context tcp-in tcp-out))
-       (values ssl-in ssl-out ssl-abandon-port)]
-      [else (values tcp-in tcp-out tcp-abandon-port)]))
-  (define conn (http-conn))
-  (http-conn-open! conn host
-                   #:port port
-                   #:ssl? (list (and ssl-context #t) in out abandon))
-  (set-box! (http-provider-link p) (link conn in))
-  conn)
-
-;; The message names the host and port only: the URL may carry an API key.
-(define (tls-handshake host port ssl-context in out)
-  (with-handlers ([(lambda (_) #t)
-                   (lambda (e)
-                     (tcp-abandon-port in)
-                     (tcp-abandon-port out)
-                     (raise (tls-failure host port e)))])
-    (ports->ssl-ports in out
-                      #:mode 'connect
-                      #:context ssl-context
-                      #:hostname host
-                      #:close-original? #t
-                      #:shutdown-on-close? #f)))
-
-(define (tls-failure host port raised)
-  (cond
-    [(exn:fail? raised)
-     (exn:fail:web3 (format "TLS handshake with ~a:~a failed: ~a" host port (exn-message raised))
-                    (current-continuation-marks))]
-    [else raised]))
-
-;; Closing flushes, which fails on a broken connection; abandoning it
-;; releases the socket anyway.
 (define (drop-link! p)
   (define dropped (unbox (http-provider-link p)))
   (set-box! (http-provider-link p) #f)
   (when dropped
-    (with-handlers ([exn:fail? (lambda (_) (http-conn-abandon! (link-conn dropped)))])
-      (http-conn-close! (link-conn dropped)))
-    (close-input-port (link-in dropped))))
+    (close-connection! dropped)))
 
-(define (exchange p method params)
-  (match-define (struct* http-provider ([path path] [last-id last-id])) p)
-  (define id (add1 (unbox last-id)))
-  (set-box! last-id id)
-  (define body (jsexpr->bytes (hasheq 'jsonrpc "2.0" 'id id 'method method 'params params)))
-  (define response
-    (with-handlers ([exn:fail? (lambda (e) (raise-web3-error method "~a" (exn-message e)))])
-      (define-values (_status _headers in)
-        (http-conn-sendrecv! (connection! p) path
-                             #:method #"POST"
-                             #:headers '("Content-Type: application/json")
-                             #:data body))
-      (bytes->jsexpr (port->bytes in))))
-  (cond
-    [(not (hash? response)) (raise-web3-error method "malformed response ~e" response)]
-    [(not (answers? id response))
-     (raise-web3-error method "response id ~e does not answer request ~a"
-                       (hash-ref response 'id 'null)
-                       id)]
-    [else response]))
+;; Messages name the host and port only: the URL may carry an API key.
+(define (exchange p method request)
+  (match-define (struct* http-provider ([path path] [host host] [port port])) p)
+  (with-handlers ([exn:fail:http?
+                   (match-lambda
+                     [(struct* exn:fail:http ([stage stage] [cause cause]))
+                      (raise (exn:fail:web3:transport
+                              (transport-message method host port stage cause)
+                              (current-continuation-marks)
+                              method host port stage cause))])]
+                  [exn:fail:http:garbled?
+                   (lambda (_)
+                     (raise-web3-error method "the answer from ~a:~a is not HTTP" host port))])
+    (http-exchange! (connection! p) path '("Content-Type: application/json") request)))
 
-;; JSON-RPC lets an error carry a null id when the request's was unreadable.
-(define (answers? id response)
-  (match* ((hash-ref response 'id 'null) (hash-ref response 'error 'null))
-    [((== id) _) #t]
-    [('null error) (not (eq? error 'null))]
-    [(_ _) #f]))
-
-(define (response->result method response)
-  (match (hash-ref response 'error 'null)
-    ['null (hash-ref response 'result
-                     (lambda () (raise-web3-error method "malformed response ~e" response)))]
-    [error (raise-error-object method error)]))
-
-;; Nodes do not always send well-formed error objects; keep what fits the
-;; exn:fail:web3:rpc fields.
-(define (raise-error-object method e)
-  (define (field key ok?)
-    (define v (if (hash? e) (hash-ref e key #f) #f))
-    (and (ok? v) v))
-  (raise-rpc-error method
-                   (field 'code exact-integer?)
-                   (or (field 'message string?) (format "~a" e))
-                   (field 'data jsexpr?)))
+(define (transport-message method host port stage cause)
+  (match stage
+    ['connect (format "~a: ~a" method (exn-message cause))]
+    ['tls (format "~a: TLS handshake with ~a:~a failed: ~a" method host port (exn-message cause))]
+    ['request
+     (format "~a: the connection to ~a:~a failed while sending the request" method host port)]
+    ['response (format "~a: the connection to ~a:~a ended before an answer" method host port)]
+    ['body
+     (format "~a: the connection to ~a:~a ended in the middle of the answer" method host port)]))
 
 ;;;; mock
 
@@ -490,7 +427,7 @@
         (define-values (_host port _rhost _rport) (tcp-addresses listener #t))
         port))
     (define p (url->http-provider (format "http://127.0.0.1:~a/" port)))
-    (define (connection) (link-conn (unbox (http-provider-link p))))
+    (define (connection) (unbox (http-provider-link p)))
     (define (run)
       (rpc-call "ok" '() #:provider p)
       (define before (connection))

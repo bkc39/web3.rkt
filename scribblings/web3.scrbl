@@ -1035,9 +1035,9 @@ that carry an API key in their path work as given.
 An @tt{https} URL's connections use @racket[ssl-context], by default
 @racket[(ssl-secure-client-context)] as called when the provider is made: it checks the
 certificate against @racket[(ssl-default-verify-sources)] and the host name.  A refused
-handshake sends nothing and raises @racket[exn:fail:web3] naming the host and port.  A context
-from @racket[ssl-make-client-context] trusts a private certificate authority, or, with nothing
-loaded, any certificate.  An @tt{http} URL takes no @racket[ssl-context].
+handshake sends nothing and raises @racket[exn:fail:web3:transport] naming the host and port.
+A context from @racket[ssl-make-client-context] trusts a private certificate authority, or, with
+nothing loaded, any certificate.  An @tt{http} URL takes no @racket[ssl-context].
 
 A failure to reach the node raises @racket[exn:fail:web3:transport], whose stage says how far the
 request got; an answer cut short, including a body shorter than its @tt{Content-Length}, is one at
