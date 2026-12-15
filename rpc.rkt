@@ -41,7 +41,8 @@
            (->i ([url string?])
                 (#:ssl-context [ssl-context (url) (if (https-url? url)
                                                       ssl-client-context?
-                                                      ssl-context-needs-https)])
+                                                      ssl-context-needs-https)]
+                 #:max-connections [max-connections exact-positive-integer?])
                 [_ http-provider?])]
           [http-provider-url (-> http-provider? string?)]
           [mock-provider (-> mock-handler/c mock-provider?)]
@@ -112,7 +113,9 @@
 (define ssl-context-needs-https
   (flat-named-contract "#:ssl-context needs an https URL" (lambda (_) #f)))
 
-(define (url->http-provider url-string #:ssl-context [ssl-context #f])
+(define (url->http-provider url-string
+                           #:ssl-context [ssl-context #f]
+                           #:max-connections [_max-connections 10])
   (define u (string->url url-string))
   (define https? (https-scheme? u))
   (define path

@@ -955,7 +955,9 @@ calls @racket[rpc-call] or an endpoint instead.}
 
 @defproc[(provider-close [provider provider?]) void?]{
 Releases what @racket[provider] holds open.  Providers that hold
-nothing do nothing.}
+nothing do nothing.  An HTTP provider closes its idle connections at once and does not wait
+for requests in flight: they finish normally, and their connections are closed instead of
+kept.  The provider stays usable.}
 
 @defparam[current-provider provider (or/c #f provider?)
           #:value #f]{
@@ -1028,7 +1030,8 @@ the function's arguments before their conversion, in their specs' order.
 
 @defproc[(url->http-provider [url string?]
                              [#:ssl-context ssl-context ssl-client-context?
-                              (ssl-secure-client-context)])
+                              (ssl-secure-client-context)]
+                             [#:max-connections max-connections exact-positive-integer? 10])
          http-provider?]{
 
 Returns a provider that sends JSON-RPC requests to @racket[url] over
@@ -1054,9 +1057,20 @@ the body.
           (with-handlers ([exn:fail:web3:transport? exn:fail:web3:transport-stage])
             (rpc-call "eth_chainId" '() #:provider (url->http-provider "http://127.0.0.1:1")))]
 
-The provider can be shared between threads.  An interrupted or failed
-request never leaks its reply into a later one.  A lost connection, or
-one closed by @racket[provider-close], is reopened on the next request.
+The provider can be shared between threads.  It opens up to @racket[max-connections]
+connections as they are needed, so requests from different threads run at once, each on a
+connection of its own.  An idle connection is reused, the most recently used first, once a
+check finds that the node has not closed it; at most @racket[max-connections] are kept, with no
+idle timer.  An interrupted or failed request never leaks its reply into a later one.  A lost
+connection, or one closed by @racket[provider-close], is reopened on the next request.
+
+Connections belong to a custodian made with the provider, under the one current then, not to
+the custodian of the thread that made the request.  A request killed, or whose custodian is
+shut down, loses its connection, which is closed and never reused; a broken one raises the
+break, and its connection is closed.  Either way the other requests are untouched.  A
+suspended request keeps its connection until it resumes.  Once the custodian current when the
+provider was made is shut down, requests raise @racket[exn:fail:web3:transport] at stage
+@racket['connect].
 
 @racketblock[
 (define private-ca (ssl-make-client-context 'auto))
