@@ -24,6 +24,9 @@
 
 (provide (struct-out exn:fail:web3)
          (struct-out exn:fail:web3:rpc)
+         (struct-out exn:fail:web3:rpc:http)
+         (struct-out exn:fail:web3:transport)
+         (struct-out exn:fail:web3:http)
          gen:provider
          provider?
          http-provider?
