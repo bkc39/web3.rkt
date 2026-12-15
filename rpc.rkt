@@ -92,10 +92,14 @@
 (struct http-provider (url path host port ssl-context link owner last-id)
   #:methods gen:provider
   [(define (provider-request p method params)
+     (match-define (struct* http-provider ([host host] [port port])) p)
      (define id (next-id! p))
      (define request (jsexpr->bytes (hasheq 'jsonrpc "2.0" 'id id 'method method 'params params)))
-     (define answer (call-with-connection p (lambda () (exchange p method request))))
-     (answer->result method (http-provider-host p) (http-provider-port p) id answer))
+     (define reply
+       (call-with-connection
+        p
+        (lambda () (answer->reply method host port id (exchange p method request)))))
+     (reply->result method host port id reply))
    (define (provider-close p)
      (call-with-connection p (lambda () (drop-link! p))))])
 
@@ -139,11 +143,6 @@
       (add1 previous)
       (next-id! p)))
 
-;; `link` holds the open `connection`, or #f.  A connection is never
-;; reopened in place: net/http-client's body readers keep the `http-conn`
-;; and close it when their read fails, so a dropped connection takes its
-;; struct along.
-
 ;; `owner` holds the `holder` of the request using the connection.  A
 ;; request killed mid-exchange never releases it: the next one sees the
 ;; holder's thread dead, takes over, and drops the half-read connection.
@@ -179,6 +178,9 @@
       [(box-cas! owner held me) (drop-link! p)]
       [else (retry)])))
 
+;; A connection is never reopened in place: net/http-client's body
+;; readers keep the `http-conn` and close it when their read fails, so a
+;; dropped connection takes its struct along.
 (define (connection! p)
   (define current (unbox (http-provider-link p)))
   (cond
@@ -199,27 +201,28 @@
 ;; Messages name the host and port only: the URL may carry an API key.
 (define (exchange p method request)
   (match-define (struct* http-provider ([path path] [host host] [port port])) p)
-  (with-handlers ([exn:fail:http?
+  (with-handlers ([exn:fail:exchange:garbled?
+                   (lambda (_)
+                     (raise-web3-error method "the answer from ~a:~a is not HTTP" host port))]
+                  [exn:fail:exchange?
                    (match-lambda
-                     [(struct* exn:fail:http ([stage stage] [cause cause]))
+                     [(struct* exn:fail:exchange ([stage stage] [cause cause]))
                       (raise (exn:fail:web3:transport
                               (transport-message method host port stage cause)
                               (current-continuation-marks)
-                              method host port stage cause))])]
-                  [exn:fail:http:garbled?
-                   (lambda (_)
-                     (raise-web3-error method "the answer from ~a:~a is not HTTP" host port))])
+                              method host port stage cause))])])
     (http-exchange! (connection! p) path '("Content-Type: application/json") request)))
 
 (define (transport-message method host port stage cause)
+  (define where (format "~a:~a" host port))
+  (define (connection-to what)
+    (format "~a: the connection to ~a ~a" method where what))
   (match stage
     ['connect (format "~a: ~a" method (exn-message cause))]
-    ['tls (format "~a: TLS handshake with ~a:~a failed: ~a" method host port (exn-message cause))]
-    ['request
-     (format "~a: the connection to ~a:~a failed while sending the request" method host port)]
-    ['response (format "~a: the connection to ~a:~a ended before an answer" method host port)]
-    ['body
-     (format "~a: the connection to ~a:~a ended in the middle of the answer" method host port)]))
+    ['tls (format "~a: TLS handshake with ~a failed: ~a" method where (exn-message cause))]
+    ['request (connection-to "failed while sending the request")]
+    ['response (connection-to "ended before an answer")]
+    ['body (connection-to "ended in the middle of the answer")]))
 
 ;;;; mock
 

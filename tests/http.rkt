@@ -16,15 +16,17 @@
            web3
            (only-in "util.rkt" raised))
 
-  ;; A reply is a body string, a procedure from the request to a reply, or
-  ;; one of these.  A `closing` reply ends its connection and then posts
-  ;; `closed`; a `held-body` reply pauses after half its body.
+  ;; A reply is a body string, bytes written as they are, a procedure from
+  ;; the request to a reply, or one of these.  A `closing` reply ends its
+  ;; connection and then posts `closed`; a `held-body` reply pauses after
+  ;; half its body; an `answer` gets a Content-Length; `after` writes its
+  ;; head, flushes and pauses `delay` seconds when given, then its reply;
+  ;; the connection ends after a `raw` reply.
   (struct held (arrived release reply))
   (struct held-body (arrived release reply))
   (struct closing (reply closed))
-  ;; A whole answer: status, header lines and a body (string or bytes); Content-Length is added.
   (struct answer (status headers body))
-  ;; Bytes written as they are, or a procedure from the request to them; the connection then ends.
+  (struct after (head delay reply))
   (struct raw (bytes))
 
   (define (write-answer! out status headers body)
@@ -36,16 +38,15 @@
     (flush-output out))
 
   (define (error-body id code message [data #f])
-    (jsexpr->string (hasheq 'jsonrpc "2.0" 'id id
-                            'error (if data
-                                       (hasheq 'code code 'message message 'data data)
-                                       (hasheq 'code code 'message message)))))
+    (define e (hasheq 'code code 'message message))
+    (jsexpr->string (hasheq 'jsonrpc "2.0" 'id id 'error (if data (hash-set e 'data data) e))))
 
   (define ((echo-id result) request)
     (result-body (hash-ref request 'id) result))
 
   (define (node-port p)
-    (string->number (cadr (regexp-match #px":([0-9]+)" (http-provider-url p)))))
+    (match-define (list _ digits) (regexp-match #px":([0-9]+)" (http-provider-url p)))
+    (string->number digits))
 
   (define (where p)
     (format "127.0.0.1:~a" (node-port p)))
@@ -57,8 +58,24 @@
     (gzip-through-ports (open-input-bytes (if (bytes? s) s (string->bytes/utf-8 s))) out #f 0)
     (get-output-bytes out))
 
+  (define (deflate-bytes s)
+    (define out (open-output-bytes))
+    (deflate (open-input-bytes (string->bytes/utf-8 s)) out)
+    (get-output-bytes out))
+
   (define (result-body id result)
     (jsexpr->string (hasheq 'jsonrpc "2.0" 'id id 'result result)))
+
+  (define (failed-call p [method "eth_chainId"])
+    (raised (lambda () (rpc-call method '() #:provider p))))
+
+  (define (exn-fields e)
+    (match e
+      [(exn:fail:web3:transport _ _ method host port stage _) (list method host port stage)]
+      [(exn:fail:web3:http _ _ method host port status _ body) (list method host port status body)]
+      [(exn:fail:web3:rpc:http _ _ method code message data status _)
+       (list method code message data status)]
+      [(exn:fail:web3:rpc _ _ method code message data) (list method code message data)]))
 
   (define (within seconds thunk)
     (define outcome #f)
@@ -74,44 +91,48 @@
        (fail (format "no answer within ~as" seconds))]))
 
   (define (read-request in)
-    (define length
-      (for/fold ([n 0])
+    (define-values (length head)
+      (for/fold ([n 0] [head '()] #:result (values n (reverse head)))
                 ([line (in-lines in 'return-linefeed)]
                  #:break (string=? line ""))
         (match (regexp-match #px"^(?i:content-length): *([0-9]+)" line)
-          [(list _ digits) (string->number digits)]
-          [_ n])))
-    (bytes->jsexpr (read-bytes length in)))
+          [(list _ digits) (values (string->number digits) (cons line head))]
+          [_ (values n (cons line head))])))
+    (values head (bytes->jsexpr (read-bytes length in))))
 
-  ;; The pause between head and body catches a client that reads a
-  ;; response another thread is waiting for.
-  ;; Returns whether the connection ends after the reply.
   (define (respond! out request reply)
     (match reply
       [(held arrived release reply)
        (semaphore-post arrived)
        (sync release)
        (respond! out request reply)]
-      [(closing reply _closed)
-       (respond! out request reply)
-       #t]
-      [(raw bytes)
-       (write-bytes (if (procedure? bytes) (bytes request) bytes) out)
-       (flush-output out)
-       #t]
-      [(answer status headers body)
-       (write-answer! out status headers body)
-       #f]
+      [(closing reply _closed) (respond! out request reply)]
+      [(raw bytes) (respond! out request bytes)]
+      [(after head delay reply)
+       (write-bytes head out)
+       (when delay
+         (flush-output out)
+         (sleep delay))
+       (respond! out request reply)]
+      [(answer status headers body) (write-answer! out status headers body)]
       [(? procedure?) (respond! out request (reply request))]
-      [(? string?)
-       (write-response! out reply void)
-       #f]
+      [(? bytes?)
+       (write-bytes reply out)
+       (flush-output out)]
+      [(? string?) (write-response! out reply void)]
       [(held-body arrived release reply)
        (write-response! out reply (lambda ()
                                     (semaphore-post arrived)
-                                    (sync release)))
-       #f]))
+                                    (sync release)))]))
 
+  (define (ends-connection? reply)
+    (match reply
+      [(or (? closing?) (? raw?)) #t]
+      [(held _arrived _release reply) (ends-connection? reply)]
+      [_ #f]))
+
+  ;; The pause between head and body catches a client that reads a
+  ;; response another thread is waiting for.
   (define (write-response! out reply pause)
     (define body (string->bytes/utf-8 reply))
     (define half (quotient (bytes-length body) 2))
@@ -146,7 +167,8 @@
   (define (call-with-canned-node replies proc
                                  #:tls? [tls? #f]
                                  #:connect [connect url->http-provider]
-                                 #:path [path "/"])
+                                 #:path [path "/"]
+                                 #:heads [heads (box '())])
     (define server-custodian (make-custodian))
     (define requests '())
     (define connections 0)
@@ -154,19 +176,20 @@
       (with-handlers ([exn:fail? (lambda (_) eof)])
         (if (or (null? replies) (eof-object? (peek-byte in)))
             eof
-            (read-request in))))
+            (call-with-values (lambda () (read-request in)) cons))))
     (define (serve in out replies)
       (match (next-request in replies)
         [(? eof-object?) (values replies void)]
-        [request
+        [(cons head request)
          (set! requests (append requests (list request)))
-         (define ends?
-           (with-handlers ([exn:fail? (lambda (_) #f)])
-             (respond! out request (car replies))))
-         (match (car replies)
-           [(closing _reply closed) (values (cdr replies) (lambda () (semaphore-post closed)))]
-           [_ #:when ends? (values (cdr replies) void)]
-           [_ (serve in out (cdr replies))])]))
+         (set-box! heads (append (unbox heads) (list head)))
+         (match-define (cons reply rest) replies)
+         (with-handlers ([exn:fail? void])
+           (respond! out request reply))
+         (match reply
+           [(closing _reply closed) (values rest (lambda () (semaphore-post closed)))]
+           [(? ends-connection?) (values rest void)]
+           [_ (serve in out rest)])]))
     (define port
       (parameterize ([current-custodian server-custodian])
         (define listener (tcp-listen 0 4 #t "127.0.0.1"))
@@ -209,26 +232,26 @@
        (check-true (< (hash-ref first-request 'id) (hash-ref second-request 'id))))))
 
   (test-case "HTTP: error responses become exn:fail:web3:rpc"
+    (define rows
+      '(("{\"code\":3,\"message\":\"execution reverted\",\"data\":\"0x08c3\"}"
+         (3 "execution reverted" "0x08c3"))
+        ("\"boom\"" (#f "boom" #f))
+        ("{\"code\":\"x\",\"message\":7}" (#f "the node sent an error without a message" #f))
+        ("{\"code\":1,\"message\":5,\"data\":\"0x01\"}"
+         (1 "the node sent an error without a message" "0x01"))
+        ("7" (#f "the node sent an error without a message" #f))))
+    (define ((error-reply e) request)
+      (format "{\"jsonrpc\":\"2.0\",\"id\":~a,\"error\":~a}" (hash-ref request 'id) e))
     (call-with-canned-node
-     '("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":3,\"message\":\"execution reverted\",\"data\":\"0x08c3\"}}"
-       "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":\"boom\"}"
-       "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":\"x\",\"message\":7}}"
-       "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}")
+     (append (map (match-lambda [(list e _) (error-reply e)]) rows)
+             (list (error-body 'null -32700 "Parse error")))
      (lambda (p _seen)
-       (define e (raised (lambda () (rpc-call "eth_call" '() #:provider p))))
-       (check-pred exn:fail:web3:rpc? e)
-       (check-equal? (exn-message e) "eth_call: execution reverted")
-       (check-equal? (list (exn:fail:web3:rpc-code e) (exn:fail:web3:rpc-data e)) '(3 "0x08c3"))
-       (define bare (raised (lambda () (rpc-call "eth_call" '() #:provider p))))
-       (check-equal? (list (exn:fail:web3:rpc-code bare)
-                           (exn:fail:web3:rpc-rpc-message bare)
-                           (exn:fail:web3:rpc-data bare))
-                     '(#f "boom" #f))
-       (define odd (raised (lambda () (rpc-call "eth_call" '() #:provider p))))
-       (check-pred exn:fail:web3:rpc? odd)
-       (check-false (exn:fail:web3:rpc-code odd))
-       (define unread (raised (lambda () (rpc-call "eth_call" '() #:provider p))))
-       (check-equal? (exn:fail:web3:rpc-code unread) -32700))))
+       (for ([row (in-list rows)])
+         (match-define (list _ (list code message data)) row)
+         (define e (failed-call p "eth_call"))
+         (check-equal? (exn-message e) (format "eth_call: ~a" message))
+         (check-equal? (exn-fields e) (list "eth_call" code message data)))
+       (check-equal? (exn:fail:web3:rpc-code (failed-call p "eth_call")) -32700))))
 
   (test-case "HTTP: a null error is no error"
     (call-with-canned-node
@@ -243,20 +266,19 @@
         (503 ("Content-Type: application/json") "{\"message\":\"overloaded\"}")
         (504 () "")
         (401 () "{\"jsonrpc\":\"2.0\",\"id\":1}")
+        (401 () "{\"error\":\"invalid project id\"}")
         (301 ("Location: https://elsewhere.example/") "")))
     (call-with-canned-node
      (append (for/list ([row (in-list rows)]) (apply answer row)) (list (echo-id "0x2")))
      (lambda (p seen)
        (for ([row (in-list rows)])
          (match-define (list status headers body) row)
-         (define e (raised (lambda () (rpc-call "eth_chainId" '() #:provider p))))
+         (define e (failed-call p))
          (check-pred exn:fail:web3:http? e)
          (check-false (exn:fail:web3:rpc? e))
          (check-false (exn:fail:web3:transport? e))
          (check-equal? (exn-message e) (format "eth_chainId: ~a answered HTTP ~a" (where p) status))
-         (check-equal? (list (exn:fail:web3:http-method e) (exn:fail:web3:http-host e)
-                             (exn:fail:web3:http-port e) (exn:fail:web3:http-status e)
-                             (exn:fail:web3:http-body e))
+         (check-equal? (exn-fields e)
                        (list "eth_chainId" "127.0.0.1" (node-port p) status
                              (string->bytes/utf-8 body)))
          (for ([line (in-list headers)])
@@ -272,8 +294,8 @@
     (call-with-canned-node
      (list (answer 503 '() body))
      (lambda (p _seen)
-       (define e (raised (lambda () (rpc-call "eth_chainId" '() #:provider p))))
-       (check-equal? (exn:fail:web3:http-body e) (subbytes (string->bytes/utf-8 body) 0 1024)))))
+       (check-equal? (exn:fail:web3:http-body (failed-call p))
+                     (subbytes (string->bytes/utf-8 body) 0 1024)))))
 
   (test-case "HTTP: a JSON-RPC error with a status other than 2xx is exn:fail:web3:rpc:http"
     (call-with-canned-node
@@ -281,17 +303,14 @@
                                (error-body (hash-ref r 'id) -32005 "daily request count exceeded")))
            (lambda (r) (answer 200 '() (error-body (hash-ref r 'id) -32005 "busy"))))
      (lambda (p _seen)
-       (define e (raised (lambda () (rpc-call "eth_chainId" '() #:provider p))))
+       (define e (failed-call p))
        (check-pred exn:fail:web3:rpc:http? e)
        (check-false (exn:fail:web3:http? e))
        (check-equal? (exn-message e) "eth_chainId: daily request count exceeded")
-       (check-equal? (list (exn:fail:web3:rpc-method e) (exn:fail:web3:rpc-code e)
-                           (exn:fail:web3:rpc-rpc-message e) (exn:fail:web3:rpc-data e)
-                           (exn:fail:web3:rpc:http-status e)
-                           (assoc "retry-after" (exn:fail:web3:rpc:http-headers e)))
-                     '("eth_chainId" -32005 "daily request count exceeded" #f 429
-                                     ("retry-after" . "1")))
-       (define ok (raised (lambda () (rpc-call "eth_chainId" '() #:provider p))))
+       (check-equal? (exn-fields e) '("eth_chainId" -32005 "daily request count exceeded" #f 429))
+       (check-equal? (assoc "retry-after" (exn:fail:web3:rpc:http-headers e))
+                     '("retry-after" . "1"))
+       (define ok (failed-call p))
        (check-pred exn:fail:web3:rpc? ok)
        (check-false (exn:fail:web3:rpc:http? ok)))))
 
@@ -304,7 +323,7 @@
        (define reverted (raised (lambda () (call-transaction #f token #:provider p))))
        (check-pred exn:fail:web3:rpc:revert? reverted)
        (check-equal? (abi-revert-arguments (exn->abi-revert reverted)) '("oops!"))
-       (define halted (raised (lambda () (rpc-call "eth_call" '() #:provider p))))
+       (define halted (failed-call p "eth_call"))
        (check-pred exn:fail:web3:rpc:http? halted)
        (check-eq? (exn->halt halted) 'invalid-jump))))
 
@@ -315,17 +334,79 @@
         ("{\"jsonrpc\":\"2.0\",\"id\":3}" "is not a JSON-RPC response")
         ("{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":\"0x1\"}" "does not answer request 4")
         (,(result-body 99 "0x63") "does not answer request 5")
-        (,(raw #"garbage\r\n\r\n") "is not HTTP")))
+        (,(raw #"garbage\r\n\r\n") "is not HTTP")
+        (,(raw #"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n") "is not HTTP")))
     (call-with-canned-node
-     (append (map car rows) (list (echo-id "0x2")))
-     (lambda (p _seen)
+     (append (map first rows) (list (echo-id "0x2")))
+     (lambda (p seen)
        (for ([row (in-list rows)])
-         (define e (raised (lambda () (rpc-call "eth_chainId" '() #:provider p))))
+         (match-define (list _ problem) row)
+         (define e (failed-call p))
          (check-equal? (exn-message e)
-                       (format "eth_chainId: the answer from ~a ~a" (where p) (cadr row)))
+                       (format "eth_chainId: the answer from ~a ~a" (where p) problem))
          (for ([sub? (list exn:fail:web3:rpc? exn:fail:web3:http? exn:fail:web3:transport?)])
            (check-false (sub? e))))
-       (check-equal? (rpc-call "eth_chainId" '() #:provider p) "0x2"))))
+       (check-equal? (rpc-call "eth_chainId" '() #:provider p) "0x2")
+       (define-values (requests connections) (seen))
+       (check-equal? (list (length requests) connections) '(8 8)))))
+
+  (test-case "HTTP: the tail of an answer out of step is not the next request's answer"
+    (define stale (string->bytes/utf-8 (result-body 2 "0xstale")))
+    (call-with-canned-node
+     (list (after #"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n{\"jsonrpc\""
+                  0.1
+                  (answer 200 '() stale))
+           (echo-id "0x2"))
+     (lambda (p seen)
+       (check-equal? (exn-message (failed-call p))
+                     (format "eth_chainId: the answer from ~a is not JSON" (where p)))
+       (check-equal? (rpc-call "eth_chainId" '() #:provider p) "0x2")
+       (define-values (requests connections) (seen))
+       (check-equal? (list (length requests) connections) '(2 2)))))
+
+  (test-case "HTTP: informational answers before the final one are skipped"
+    (define ((final result) request)
+      (answer 200 '() (result-body (hash-ref request 'id) result)))
+    (call-with-canned-node
+     (list (after #"HTTP/1.1 100 Continue\r\n\r\n" #f (final "0x1"))
+           (echo-id "0x2")
+           (after #"HTTP/1.1 103 Early Hints\r\nLink: </x>; rel=preload\r\n\r\n" #f (final "0x3"))
+           (echo-id "0x4")
+           (after #"HTTP/1.1 102 Processing\r\n\r\n" 0.1 (final "0x5"))
+           (echo-id "0x6"))
+     (lambda (p seen)
+       (check-equal? (for/list ([_ (in-range 6)]) (rpc-call "eth_chainId" '() #:provider p))
+                     '("0x1" "0x2" "0x3" "0x4" "0x5" "0x6"))
+       (define-values (requests connections) (seen))
+       (check-equal? (list (length requests) connections) '(6 1)))))
+
+  (test-case "HTTP: an answer framed by the end of the connection is read whole"
+    (call-with-canned-node
+     (list (raw (lambda (r)
+                  (bytes-append #"HTTP/1.0 200 OK\r\n\r\n"
+                                (string->bytes/utf-8 (result-body (hash-ref r 'id) "0x1"))))))
+     (lambda (p _seen) (check-equal? (rpc-call "eth_chainId" '() #:provider p) "0x1"))))
+
+  (test-case "HTTP: a chunked body the client cannot read is an empty body"
+    (define ((chunked status size-line) request)
+      (define body (string->bytes/utf-8 (result-body (hash-ref request 'id) "0x1")))
+      (bytes-append (string->bytes/latin-1 (format "HTTP/1.1 ~a Status\r\n" status))
+                    #"Transfer-Encoding: chunked\r\n\r\n"
+                    (string->bytes/latin-1 (size-line (bytes-length body)))
+                    #"\r\n" body #"\r\n0\r\n\r\n"))
+    (define (extended n) (format "~x;name=value" n))
+    (call-with-canned-node
+     (list (chunked 200 extended) (chunked 200 (lambda (_) "zz")) (chunked 500 extended)
+           (echo-id "0x2"))
+     (lambda (p seen)
+       (for ([_ (in-range 2)])
+         (check-equal? (exn-message (failed-call p))
+                       (format "eth_chainId: the answer from ~a is not JSON" (where p))))
+       (define e (failed-call p))
+       (check-equal? (exn-fields e) (list "eth_chainId" "127.0.0.1" (node-port p) 500 #""))
+       (check-equal? (rpc-call "eth_chainId" '() #:provider p) "0x2")
+       (define-values (requests _connections) (seen))
+       (check-equal? (length requests) 4))))
 
   (define cut-answers
     `((#"" response)
@@ -339,9 +420,7 @@
 
   (define (check-cut p e stage)
     (check-pred exn:fail:web3:transport? e)
-    (check-equal? (list (exn:fail:web3:transport-method e) (exn:fail:web3:transport-host e)
-                        (exn:fail:web3:transport-port e) (exn:fail:web3:transport-stage e))
-                  (list "eth_chainId" "127.0.0.1" (node-port p) stage))
+    (check-equal? (exn-fields e) (list "eth_chainId" "127.0.0.1" (node-port p) stage))
     (check-equal? (exn-message e)
                   (format (if (eq? stage 'response)
                               "eth_chainId: the connection to ~a ended before an answer"
@@ -350,10 +429,11 @@
 
   (test-case "HTTP: a connection that ends before or during the answer is exn:fail:web3:transport"
     (call-with-canned-node
-     (append (for/list ([row (in-list cut-answers)]) (raw (car row))) (list (echo-id "0x2")))
+     (append (map (match-lambda [(list bytes _) (raw bytes)]) cut-answers) (list (echo-id "0x2")))
      (lambda (p seen)
        (for ([row (in-list cut-answers)])
-         (check-cut p (raised (lambda () (rpc-call "eth_chainId" '() #:provider p))) (cadr row)))
+         (match-define (list _ stage) row)
+         (check-cut p (failed-call p) stage))
        (check-equal? (rpc-call "eth_chainId" '() #:provider p) "0x2")
        (define-values (requests connections) (seen))
        (check-equal? (list (length requests) connections) (list 7 7)))))
@@ -364,16 +444,37 @@
      (list (raw #"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n50\r\n{\"body-secret"))
      (lambda (p _seen)
        (parameterize ([current-error-port errors])
-         (check-cut p (raised (lambda () (rpc-call "eth_chainId" '() #:provider p))) 'body))
+         (check-cut p (failed-call p) 'body))
        (sync (system-idle-evt))
        (check-equal? (get-output-string errors) ""))))
 
-  (test-case "HTTP: a gzip-encoded body that does not decode is exn:fail:web3:transport"
-    (define whole (gzip-bytes (result-body 1 "0x1")))
+  (test-case "HTTP: the request asks for gzip only"
+    (define heads (box '()))
     (call-with-canned-node
-     (list (answer 200 '("Content-Encoding: gzip") (subbytes whole 0 20)) (echo-id "0x2"))
+     (list (echo-id "0x1"))
+     #:heads heads
      (lambda (p _seen)
-       (check-cut p (raised (lambda () (rpc-call "eth_chainId" '() #:provider p))) 'body)
+       (rpc-call "eth_chainId" '() #:provider p)
+       (match-define (list head) (unbox heads))
+       (check-equal? (filter (lambda (line) (regexp-match? #rx"^(?i:accept-encoding):" line)) head)
+                     '("Accept-Encoding: gzip")))))
+
+  (test-case "HTTP: a body that does not decode is read as it came"
+    (define whole (gzip-bytes (result-body 1 "0x1")))
+    (define gzipped '("Content-Encoding: gzip"))
+    (call-with-canned-node
+     (list (answer 200 gzipped #"not gzip")
+           (answer 200 gzipped (subbytes whole 0 20))
+           (lambda (r) (answer 200 '("Content-Encoding: deflate")
+                               (deflate-bytes (result-body (hash-ref r 'id) "0x1"))))
+           (answer 500 gzipped #"not gzip")
+           (echo-id "0x2"))
+     (lambda (p _seen)
+       (for ([_ (in-range 3)])
+         (check-equal? (exn-message (failed-call p))
+                       (format "eth_chainId: the answer from ~a is not JSON" (where p))))
+       (check-equal? (exn-fields (failed-call p))
+                     (list "eth_chainId" "127.0.0.1" (node-port p) 500 #"not gzip"))
        (check-equal? (rpc-call "eth_chainId" '() #:provider p) "0x2"))))
 
   (test-case "HTTP: a refused connection is exn:fail:web3:transport at stage connect"
@@ -381,10 +482,9 @@
     (define-values (_host port _rhost _rport) (tcp-addresses listener #t))
     (tcp-close listener)
     (define p (url->http-provider (format "http://127.0.0.1:~a/" port)))
-    (define e (raised (lambda () (rpc-call "eth_chainId" '() #:provider p))))
+    (define e (failed-call p))
     (check-pred exn:fail:web3:transport? e)
-    (check-equal? (list (exn:fail:web3:transport-stage e) (exn:fail:web3:transport-port e))
-                  (list 'connect port))
+    (check-equal? (exn-fields e) (list "eth_chainId" "127.0.0.1" port 'connect))
     (check-pred exn:fail:network? (exn:fail:web3:transport-cause e))
     (check-regexp-match #rx"^eth_chainId: tcp-connect: " (exn-message e)))
 
@@ -398,7 +498,7 @@
      #:path "/v3/s3cr3t-key?apikey=hunter2"
      (lambda (p _seen)
        (for ([_ (in-range 4)])
-         (define e (raised (lambda () (rpc-call "eth_chainId" '() #:provider p))))
+         (define e (failed-call p))
          (for* ([text (list (exn-message e) (format "~v" e) (format "~s" e))]
                 [secret secrets])
            (check-false (string-contains? text secret) secret))))))
@@ -413,7 +513,7 @@
     (call-with-canned-node
      (list (result-body 99 "0x63") (result-body 2 "0x2"))
      (lambda (p _seen)
-       (define e (raised (lambda () (rpc-call "eth_blockNumber" '() #:provider p))))
+       (define e (failed-call p "eth_blockNumber"))
        (check-pred exn:fail:web3? e)
        (check-regexp-match #rx"the answer from 127[.]0[.]0[.]1:[0-9]+ does not answer request 1$"
                            (exn-message e))
@@ -530,9 +630,7 @@
           'host-name #rx"certificate verify failed|certificate not valid for hostname"))
 
   (define (refused p [refusal 'chain])
-    (define e (raised (lambda () (rpc-call "eth_chainId" '() #:provider p))))
-    (check-pred exn:fail:web3? e)
-    (check-false (exn:fail:web3:rpc? e))
+    (define e (failed-call p))
     (check-pred exn:fail:web3:transport? e)
     (check-eq? (exn:fail:web3:transport-stage e) 'tls)
     (check-regexp-match #px"^eth_chainId: TLS handshake with 127[.]0[.]0[.]1:[0-9]+ failed: "
@@ -670,12 +768,11 @@
     (define-values (_host port _rhost _rport) (tcp-addresses listener #t))
     (tcp-close listener)
     (define p ((connector '(explicit none unchecked)) (format "https://127.0.0.1:~a/" port)))
-    (define e (raised (lambda () (rpc-call "eth_chainId" '() #:provider p))))
-    (check-pred exn:fail:web3? e)
-    (check-regexp-match #rx"^eth_chainId: tcp-connect" (exn-message e))
-    (check-false (regexp-match? #rx"TLS handshake" (exn-message e)))
+    (define e (failed-call p))
     (check-pred exn:fail:web3:transport? e)
-    (check-eq? (exn:fail:web3:transport-stage e) 'connect))
+    (check-eq? (exn:fail:web3:transport-stage e) 'connect)
+    (check-regexp-match #rx"^eth_chainId: tcp-connect" (exn-message e))
+    (check-false (regexp-match? #rx"TLS handshake" (exn-message e))))
 
   (test-case "HTTPS: an answer cut short is exn:fail:web3:transport, and a whole one is read"
     (call-with-canned-node
@@ -683,7 +780,7 @@
      #:tls? #t
      #:connect (connector '(explicit test-pem unchecked))
      (lambda (p seen)
-       (check-cut p (raised (lambda () (rpc-call "eth_chainId" '() #:provider p))) 'body)
+       (check-cut p (failed-call p) 'body)
        (check-equal? (rpc-call "eth_chainId" '() #:provider p) "0x2")
        (define-values (requests connections) (seen))
        (check-equal? (list (length requests) connections) '(2 2)))))

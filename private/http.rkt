@@ -1,11 +1,6 @@
 #lang racket/base
 
-;; One HTTP/1.1 exchange over a connection the caller holds, through
-;; net/http-client.  A failure says how far the exchange got, judged by
-;; what the connection's input port saw rather than by which exception
-;; the client raised: those differ between Racket versions.
-
-(require (only-in file/gunzip gunzip-through-ports inflate)
+(require (only-in file/gunzip gunzip-through-ports)
          (only-in net/http-client
                   http-conn
                   http-conn-abandon!
@@ -18,10 +13,12 @@
          (only-in racket/list filter-map)
          (only-in racket/port make-input-port/read-to-peek open-output-nowhere port->bytes)
          (only-in racket/tcp tcp-abandon-port tcp-connect)
-         racket/match)
+         racket/match
+         syntax/parse/define
+         (for-syntax racket/base))
 
-(provide (struct-out exn:fail:http)
-         (struct-out exn:fail:http:garbled)
+(provide (struct-out exn:fail:exchange)
+         (struct-out exn:fail:exchange:garbled)
          (struct-out http-answer)
          connection?
          close-connection!
@@ -29,44 +26,44 @@
          connection-reusable?
          http-exchange!)
 
-;; `stage` is 'connect, 'tls, 'request, 'response or 'body; `cause` is the
-;; exception from the socket, or #f.
-(struct exn:fail:http exn:fail (stage cause))
-(struct exn:fail:http:garbled exn:fail ())
+(struct exn:fail:exchange exn:fail (stage cause))
+(struct exn:fail:exchange:garbled exn:fail:exchange ())
 
-;; `headers` pairs lowercase names with latin-1 values, in the order received.
 (struct http-answer (status headers body))
 
-(struct connection (conn in watch))
+(struct connection (conn in watching))
 
-;; What the connection's input port has met since the exchange began.
 (struct watch (ended? cause) #:mutable)
 
 (define (fail stage cause)
-  (raise (exn:fail:http (format "HTTP exchange failed at stage ~a" stage)
-                        (current-continuation-marks)
-                        stage
-                        cause)))
+  (raise (exn:fail:exchange (format "HTTP exchange failed at stage ~a" stage)
+                            (current-continuation-marks)
+                            stage
+                            cause)))
 
 (define (garbled)
-  (raise (exn:fail:http:garbled "not an HTTP answer" (current-continuation-marks))))
+  (raise (exn:fail:exchange:garbled "not an HTTP answer"
+                                    (current-continuation-marks)
+                                    'response
+                                    #f)))
 
 ;;;; the watched port
 
-(define (ended! w cause)
+(define (ended! watching cause)
+  (define w (unbox watching))
   (set-watch-ended?! w #t)
   (when cause (set-watch-cause! w cause))
   eof)
 
 ;; A read error reaches the client as an end of file, so its body readers
 ;; stop instead of raising in a thread of their own.
-(define (watched-port in w)
+(define (watched-port in watching)
   (make-input-port/read-to-peek
    (object-name in)
    (lambda (bs)
-     (with-handlers ([exn:fail? (lambda (e) (ended! w e))])
+     (with-handlers ([exn:fail? (lambda (e) (ended! watching e))])
        (match (read-bytes-avail!* bs in)
-         [(? eof-object?) (ended! w #f)]
+         [(? eof-object?) (ended! watching #f)]
          [0 (wrap-evt in (lambda (_) 0))]
          [n n])))
    #f
@@ -84,11 +81,11 @@
        (define-values (ssl-in ssl-out) (tls-handshake host ssl-context tcp-in tcp-out))
        (values ssl-in ssl-out ssl-abandon-port)]
       [else (values tcp-in tcp-out tcp-abandon-port)]))
-  (define w (watch #f #f))
-  (define watched (watched-port in w))
+  (define watching (box (watch #f #f)))
+  (define watched (watched-port in watching))
   (define conn (http-conn))
   (http-conn-open! conn host #:port port #:ssl? (list (and ssl-context #t) watched out abandon))
-  (connection conn watched w))
+  (connection conn watched watching))
 
 (define (tls-handshake host ssl-context in out)
   (with-handlers ([(lambda (_) #t)
@@ -120,50 +117,59 @@
 
 ;;;; one exchange
 
+(define-syntax-parse-rule (with-stage c:expr stage:expr body:expr ...+)
+  (with-handlers ([exn:fail? (lambda (e) (stage-failed c stage e))])
+    body ...))
+
+;; Racket 8.8's client gives an empty body where later ones raise on a
+;; body they cannot read: an empty body is what both then answer.
+(define (stage-failed c stage e)
+  (define w (unbox (connection-watching c)))
+  (close-connection! c)
+  (cond
+    [(eq? stage 'request) (fail stage e)]
+    [(watch-ended? w) (fail stage (watch-cause w))]
+    [(eq? stage 'response) (garbled)]
+    [else #""]))
+
 ;; The client's body readers run in threads of its own, which on some
 ;; Racket versions die printing body bytes: their error port is discarded.
 (define (http-exchange! c path request-headers data)
-  (match-define (connection conn _in w) c)
-  (set-watch-ended?! w #f)
-  (set-watch-cause! w #f)
+  (match-define (connection conn _in watching) c)
+  (set-box! watching (watch #f #f))
   (parameterize ([current-error-port (open-output-nowhere)])
-    (at-stage c 'request
-              (lambda ()
-                (http-conn-send! conn path #:method #"POST" #:headers request-headers #:data data)))
-    (define-values (status-line header-lines body-in)
-      (at-stage c 'response
-                (lambda () (http-conn-recv! conn #:method #"POST" #:content-decode '()))))
-    (define status (status-line->status status-line))
-    (unless status
-      (close-connection! c)
-      (garbled))
-    (define body (at-stage c 'body (lambda () (port->bytes body-in))))
+    (with-stage c 'request
+      (http-conn-send! conn path
+                       #:method #"POST"
+                       #:headers request-headers
+                       #:content-decode '(gzip)
+                       #:data data))
+    (define-values (status header-lines body-in) (final-answer c))
+    (define body (with-stage c 'body (port->bytes body-in)))
+    (define w (unbox watching))
     (when (and (watch-ended? w) (framed? header-lines))
       (close-connection! c)
       (fail 'body (watch-cause w)))
-    (define answer-headers (header-lines->headers header-lines))
-    (http-answer status answer-headers (decode-body c answer-headers body))))
+    (define headers (header-lines->headers header-lines))
+    (http-answer status headers (decode-body headers body))))
 
-;; A failure after the port met an end of file is the connection's; one
-;; before is the answer's.
-(define (at-stage c stage thunk)
-  (define w (connection-watch c))
-  (with-handlers ([exn:fail?
-                   (lambda (e)
-                     (close-connection! c)
-                     (cond
-                       [(eq? stage 'request) (fail stage e)]
-                       [(watch-ended? w) (fail stage (watch-cause w))]
-                       [else (garbled)]))])
-    (thunk)))
+(define (final-answer c)
+  (define-values (status-line header-lines body-in)
+    (with-stage c 'response
+      (http-conn-recv! (connection-conn c) #:method #"POST" #:content-decode '())))
+  (define status (status-line->status status-line))
+  (cond
+    [(or (not status) (= status 101))
+     (close-connection! c)
+     (garbled)]
+    [(< status 200) (final-answer c)]
+    [else (values status header-lines body-in)]))
 
 (define (status-line->status line)
   (match (regexp-match #px#"^HTTP/[0-9](?:[.][0-9])? ([1-9][0-9]{2})(?: |$)" line)
     [(list _ digits) (string->number (bytes->string/latin-1 digits))]
     [#f #f]))
 
-;; With a length or chunked framing, an end of file while reading the
-;; body cuts it short, whatever the bytes read parse as.
 (define (framed? header-lines)
   (for/or ([line (in-list header-lines)])
     (regexp-match? #rx#"^(?i:content-length|transfer-encoding):" line)))
@@ -177,32 +183,18 @@
                   [#f #f]))
               lines))
 
-(define (decode-body c headers body)
-  (define decode
-    (match (assoc "content-encoding" headers)
-      [(cons _ (regexp #rx"^(?i:gzip)$")) gunzip-bytes]
-      [(cons _ (regexp #rx"^(?i:deflate)$")) inflate-bytes]
-      [_ #f]))
-  (cond
-    [(or (not decode) (zero? (bytes-length body))) body]
-    [(with-handlers ([exn:fail? (lambda (_) #f)]) (decode body))]
-    [else
-     (close-connection! c)
-     (fail 'body #f)]))
+(define (gzipped? headers)
+  (match (assoc "content-encoding" headers)
+    [(cons _ encoding) (string-ci=? encoding "gzip")]
+    [#f #f]))
 
-;; gunzip stops quietly at the end of a truncated stream; the trailer's
-;; length, modulo 2^32, tells.
+(define (decode-body headers body)
+  (if (gzipped? headers)
+      (with-handlers ([exn:fail? (lambda (_) body)])
+        (gunzip-bytes body))
+      body))
+
 (define (gunzip-bytes bs)
   (define out (open-output-bytes))
   (gunzip-through-ports (open-input-bytes bs) out)
-  (define decoded (get-output-bytes out))
-  (define n (bytes-length bs))
-  (and (>= n 18)
-       (= (bitwise-and (bytes-length decoded) #xffffffff)
-          (integer-bytes->integer bs #f #f (- n 4) n))
-       decoded))
-
-(define (inflate-bytes bs)
-  (define out (open-output-bytes))
-  (inflate (open-input-bytes bs) out)
   (get-output-bytes out))

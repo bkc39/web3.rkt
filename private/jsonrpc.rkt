@@ -1,16 +1,17 @@
 #lang racket/base
 
-;; JSON-RPC answers: the envelope, error objects, and how an HTTP answer
-;; becomes a result or an exception.
-
 (require (only-in json bytes->jsexpr jsexpr?)
          racket/match
          "exn.rkt"
          "http.rkt")
 
-(provide answer->result
-         checked-response
-         raise-rpc-error)
+(provide answer->reply
+         raise-rpc-error
+         reply->result)
+
+(define kept-body-length 1024)
+
+(define no-message "the node sent an error without a message")
 
 (define (raise-rpc-error method code message [data #f])
   (raise (exn:fail:web3:rpc (format "~a: ~a" method message)
@@ -20,42 +21,46 @@
                             message
                             data)))
 
-;; Messages name the host and port only: the URL may carry an API key, and
-;; the body is the node's.
-(define (answer->result method host port id answer)
-  (match-define (http-answer status headers body) answer)
-  (define where (format "~a:~a" host port))
-  (define response (body->jsexpr body))
+;; Run while the connection is held: an answer out of step with its
+;; request raises here, so the caller drops the connection.  A 2xx answer
+;; becomes its JSON-RPC response; any other stays as it is.
+(define (answer->reply method host port id answer)
+  (match-define (http-answer status _headers body) answer)
+  (define reply (if (<= 200 status 299) (body->jsexpr body) answer))
+  (define problem
+    (cond
+      [(http-answer? reply) #f]
+      [(eof-object? reply) "is not JSON"]
+      [else (envelope-problem id reply)]))
+  (when problem
+    (raise-web3-error method "the answer from ~a:~a ~a" host port problem))
+  reply)
+
+(define (reply->result method host port id reply)
   (cond
-    [(<= 200 status 299)
-     (match response
-       [(list response) (response->result method (checked-response method where id response))]
-       [#f (raise-web3-error method "the answer from ~a is not JSON" where)])]
-    [(match response
-       [(list response) (and (not (envelope-problem id response)) (error-object response))]
-       [#f #f])
-     => (lambda (e) (raise-error-object method e #:status status #:headers headers))]
+    [(http-answer? reply) (raise-status-error method host port id reply)]
+    [(error-object reply) => (lambda (e) (raise-error-object method e))]
+    [else (hash-ref reply 'result)]))
+
+(define (raise-status-error method host port id answer)
+  (match-define (http-answer status headers body) answer)
+  (define response (body->jsexpr body))
+  (define e (and (not (envelope-problem id response)) (error-object response)))
+  (cond
+    [(hash? e) (raise-http-error-object method e status headers)]
     [else
-     (raise (exn:fail:web3:http (format "~a: ~a answered HTTP ~a" method where status)
+     (raise (exn:fail:web3:http (format "~a: ~a:~a answered HTTP ~a" method host port status)
                                 (current-continuation-marks)
                                 method
                                 host
                                 port
                                 status
                                 headers
-                                (subbytes body 0 (min 1024 (bytes-length body)))))]))
+                                (subbytes body 0 (min kept-body-length (bytes-length body)))))]))
 
 (define (body->jsexpr body)
-  (with-handlers ([exn:fail? (lambda (_) #f)])
-    (match (bytes->jsexpr body)
-      [(? eof-object?) #f]
-      [response (list response)])))
-
-;; The JSON-RPC envelope of an answer to request `id`, whatever carried it.
-(define (checked-response method where id response)
-  (match (envelope-problem id response)
-    [#f response]
-    [problem (raise-web3-error method "the answer from ~a ~a" where problem)]))
+  (with-handlers ([exn:fail? (lambda (_) eof)])
+    (bytes->jsexpr body)))
 
 (define (envelope-problem id response)
   (cond
@@ -76,23 +81,25 @@
     ['null (and (error-object response) #t)]
     [_ #f]))
 
-(define (response->result method response)
-  (match (error-object response)
-    [#f (hash-ref response 'result)]
-    [e (raise-error-object method e)]))
-
 ;; Nodes do not always send well-formed error objects; keep what fits the
 ;; exn:fail:web3:rpc fields.
-(define (raise-error-object method e #:status [status #f] #:headers [headers '()])
+(define (error-fields e)
   (define (field key ok?)
     (define v (if (hash? e) (hash-ref e key #f) #f))
     (and (ok? v) v))
-  (define code (field 'code exact-integer?))
-  (define message (or (field 'message string?) (format "~a" e)))
-  (define data (field 'data jsexpr?))
-  (cond
-    [status
-     (raise (exn:fail:web3:rpc:http (format "~a: ~a" method message)
-                                    (current-continuation-marks)
-                                    method code message data status headers))]
-    [else (raise-rpc-error method code message data)]))
+  (values (field 'code exact-integer?)
+          (cond
+            [(field 'message string?) => values]
+            [(string? e) e]
+            [else no-message])
+          (field 'data jsexpr?)))
+
+(define (raise-error-object method e)
+  (define-values (code message data) (error-fields e))
+  (raise-rpc-error method code message data))
+
+(define (raise-http-error-object method e status headers)
+  (define-values (code message data) (error-fields e))
+  (raise (exn:fail:web3:rpc:http (format "~a: ~a" method message)
+                                 (current-continuation-marks)
+                                 method code message data status headers)))

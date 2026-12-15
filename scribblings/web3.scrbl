@@ -254,10 +254,11 @@ fields as keywords, quantities as exact integers and data as bytes.
 
 A JSON-RPC error response raises @racket[exn:fail:web3:rpc]; contract
 reverts carry their payload in @racket[exn:fail:web3:rpc-data], which
-@racket[rpc-exn->revert] decodes.  A failed exchange with the node raises
-@racket[exn:fail:web3:transport], and an HTTP answer with a status other than 2xx
-@racket[exn:fail:web3:http] or, with a JSON-RPC error, @racket[exn:fail:web3:rpc:http].
-A result that does not decode as documented raises @racket[exn:fail:web3].
+@racket[rpc-exn->revert] decodes.  A failed exchange with the node
+raises @racket[exn:fail:web3:transport], and an HTTP answer with a
+status other than 2xx @racket[exn:fail:web3:http] or, with a JSON-RPC
+error, @racket[exn:fail:web3:rpc:http].  A result that does not decode
+as documented raises @racket[exn:fail:web3].
 
 @section[#:tag "guide"]{Guide}
 
@@ -944,11 +945,13 @@ Recognizes providers: instances of structures implementing
                            [method string?]
                            [params (listof jsexpr?)])
          jsexpr?]{
-Sends one request and returns its @tt{result}.  Raises @racket[exn:fail:web3:rpc] for an error
-response, @racket[exn:fail:web3:transport] when the exchange with the node fails,
-@racket[exn:fail:web3:http] for an HTTP answer that is neither, and @racket[exn:fail:web3] for
-anything else @racket[provider] cannot deliver, including a result that is not a
-@racket[jsexpr?].  Most code calls @racket[rpc-call] or an endpoint instead.}
+Sends one request and returns its @tt{result}.  Raises
+@racket[exn:fail:web3:rpc] for an error response,
+@racket[exn:fail:web3:transport] when the exchange with the node
+fails, @racket[exn:fail:web3:http] for an HTTP answer that is neither,
+and @racket[exn:fail:web3] for anything else @racket[provider] cannot
+deliver, including a result that is not a @racket[jsexpr?].  Most code
+calls @racket[rpc-call] or an endpoint instead.}
 
 @defproc[(provider-close [provider provider?]) void?]{
 Releases what @racket[provider] holds open.  Providers that hold
@@ -1039,12 +1042,13 @@ handshake sends nothing and raises @racket[exn:fail:web3:transport] naming the h
 A context from @racket[ssl-make-client-context] trusts a private certificate authority, or, with
 nothing loaded, any certificate.  An @tt{http} URL takes no @racket[ssl-context].
 
-A failure to reach the node raises @racket[exn:fail:web3:transport], whose stage says how far the
-request got; an answer cut short, including a body shorter than its @tt{Content-Length}, is one at
-stage @racket['body].  An answer with a status other than 2xx raises @racket[exn:fail:web3:http],
-or @racket[exn:fail:web3:rpc:http] when its body is a JSON-RPC error.  A 2xx answer that is not a
-JSON-RPC response to the request raises @racket[exn:fail:web3].  Messages name the node's host and
-port, never the URL, a header or the body.
+A failure to reach the node raises @racket[exn:fail:web3:transport], whose stage says how
+far the request got; an answer cut short, including a body shorter than its
+@tt{Content-Length}, is one at stage @racket['body].  An answer with a status other than 2xx
+raises @racket[exn:fail:web3:http], or @racket[exn:fail:web3:rpc:http] when its body is a
+JSON-RPC error.  A 2xx answer that is not a JSON-RPC response to the request raises
+@racket[exn:fail:web3].  Messages name the node's host and port, never the URL, a header or
+the body.
 
 @examples[#:eval provider-eval
           (with-handlers ([exn:fail:web3:transport? exn:fail:web3:transport-stage])
@@ -1152,33 +1156,46 @@ put a reverting call's return data in @racket[data] as a hex string.
 ]}
 
 @defstruct*[(exn:fail:web3:transport exn:fail:web3)
-            ([method string?] [host string?] [port (integer-in 1 65535)]
+            ([method string?]
+             [host string?]
+             [port (integer-in 1 65535)]
              [stage (or/c 'pool 'connect 'tls 'request 'response 'body)]
              [cause (or/c #f exn?)])]{
-Raised when the exchange with the node at @racket[host] and @racket[port] fails for
-@racket[method].  @racket[stage] is how far it got:
+Raised when the exchange with the node at @racket[host] and
+@racket[port] fails for @racket[method].  @racket[stage] is how far it
+got:
 @itemlist[
- @item{@racket['connect]: opening the connection, host name lookup included; nothing was sent;}
+ @item{@racket['connect]: opening the connection, host name lookup
+       included; nothing was sent;}
  @item{@racket['tls]: the TLS handshake; nothing was sent;}
- @item{@racket['request]: writing the request, which the node may have received in part or whole;}
- @item{@racket['response]: after the request was written, before the answer's status and headers;
-       the node may have acted on it;}
- @item{@racket['body]: reading the answer's body; the node received the request.}]
-@racket[cause] is the exception underneath, such as @racket[tcp-connect]'s, or @racket[#f].}
+ @item{@racket['request]: writing the request, which the node may have
+       received in part or whole;}
+ @item{@racket['response]: after the request was written, before the
+       answer's status and headers; the node may have acted on it;}
+ @item{@racket['body]: reading the answer's body; the node received the
+       request.}]
+@racket[cause] is the exception underneath, such as
+@racket[tcp-connect]'s, or @racket[#f].}
 
 @defstruct*[(exn:fail:web3:http exn:fail:web3)
-            ([method string?] [host string?] [port (integer-in 1 65535)]
-             [status (integer-in 100 999)] [headers (listof (cons/c string? string?))]
+            ([method string?]
+             [host string?]
+             [port (integer-in 1 65535)]
+             [status (integer-in 100 999)]
+             [headers (listof (cons/c string? string?))]
              [body bytes?])]{
-Raised when the node, or a gateway in front of it, answers @racket[method] with an HTTP
-@racket[status] other than 2xx and a body that is not a JSON-RPC response.  @racket[headers] are
-the answer's, names in lowercase, in order; @racket[body] is its first 1024 bytes at most.}
+Raised when the node, or a gateway in front of it, answers
+@racket[method] with an HTTP @racket[status] other than 2xx and a body
+that is not a JSON-RPC error.  @racket[headers] are the answer's, names
+in lowercase, in order; @racket[body] is its first 1024 bytes at most.}
 
 @defstruct*[(exn:fail:web3:rpc:http exn:fail:web3:rpc)
-            ([status (integer-in 100 999)] [headers (listof (cons/c string? string?))])]{
-A JSON-RPC error that came with an HTTP @racket[status] other than 2xx, such as a hosted node's
-rate limit with status 429.  With a 2xx status the error is an @racket[exn:fail:web3:rpc] and not
-this.  A revert read from it, as by @racket[rpc-exn->revert-exn], is an
+            ([status (integer-in 100 999)]
+             [headers (listof (cons/c string? string?))])]{
+A JSON-RPC error that came with an HTTP @racket[status] other than 2xx,
+such as a hosted node's rate limit with status 429.  With a 2xx status
+the error is an @racket[exn:fail:web3:rpc] and not this.  A revert read
+from it, as by @racket[rpc-exn->revert-exn], is an
 @racket[exn:fail:web3:rpc:revert] without the status.}
 
 @defproc[(raise-rpc-error [method string?]
