@@ -301,10 +301,11 @@
        (define askers
          (parameterize ([current-custodian owner])
            (for/list ([t (in-range 40)])
-             (thread (lambda ()
-                       (for ([i (in-range 3)])
-                         (with-handlers ([exn:fail:web3? void] [exn:break? void])
-                           (rpc-call "echo" (list (format "~a.~a" t i)) #:provider p))))))))
+             (breakable-thread
+              (lambda ()
+                (for ([i (in-range 3)])
+                  (with-handlers ([exn:fail:web3? void] [exn:break? void])
+                    (rpc-call "echo" (list (format "~a.~a" t i)) #:provider p))))))))
        (for ([t (in-list (shuffle askers))]
              [i (in-range 20)])
          (sleep (* 0.001 (random 4)))

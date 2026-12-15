@@ -21,7 +21,6 @@
          (struct-out exn:fail:exchange:garbled)
          (struct-out http-answer)
          connection?
-         close-connection!
          open-connection
          connection-reusable?
          http-exchange!)

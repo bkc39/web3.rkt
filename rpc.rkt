@@ -16,6 +16,7 @@
          "private/hex.rkt"
          "private/http.rkt"
          "private/jsonrpc.rkt"
+         "private/pool.rkt"
          (for-syntax casemate
                      (only-in racket/list check-duplicates)
                      racket/base
@@ -90,19 +91,25 @@
 
 ;;;; HTTP
 
-(struct http-provider (url path host port ssl-context link owner last-id)
+(struct http-provider (url path host port pool last-id)
   #:methods gen:provider
   [(define (provider-request p method params)
-     (match-define (struct* http-provider ([host host] [port port])) p)
+     (match-define (struct* http-provider ([path path] [host host] [port port] [pool pool])) p)
      (define id (next-id! p))
      (define request (jsexpr->bytes (hasheq 'jsonrpc "2.0" 'id id 'method method 'params params)))
      (define reply
-       (call-with-connection
-        p
-        (lambda () (answer->reply method host port id (exchange p method request)))))
+       (call-with-transport-failures
+        method host port
+        (lambda ()
+          (call-with-pooled-connection
+           pool
+           (lambda (connection)
+             (answer->reply method host port id
+                            (http-exchange! connection path '("Content-Type: application/json")
+                                            request)))))))
      (reply->result method host port id reply))
    (define (provider-close p)
-     (call-with-connection p (lambda () (drop-link! p))))])
+     (connection-pool-close! (http-provider-pool p)))])
 
 (define (https-scheme? u)
   (equal? "https" (url-scheme u)))
@@ -115,20 +122,23 @@
 
 (define (url->http-provider url-string
                            #:ssl-context [ssl-context #f]
-                           #:max-connections [_max-connections 10])
+                           #:max-connections [max-connections 10])
   (define u (string->url url-string))
   (define https? (https-scheme? u))
   (define path
     (cond
       [(regexp-match #px"^[a-zA-Z]+://[^/]+(/.+)$" url-string) => cadr]
       [else "/"]))
+  (define host (url-host u))
+  (define port (or (url-port u) (if https? 443 80)))
+  (define context (provider-ssl-context https? ssl-context))
   (http-provider url-string
                  path
-                 (url-host u)
-                 (or (url-port u) (if https? 443 80))
-                 (provider-ssl-context https? ssl-context)
-                 (box #f)
-                 (box #f)
+                 host
+                 port
+                 (connection-pool max-connections
+                                  (lambda () (open-connection host port context))
+                                  connection-reusable?)
                  (box 0)))
 
 (define (provider-ssl-context https? ssl-context)
@@ -146,86 +156,35 @@
       (add1 previous)
       (next-id! p)))
 
-;; `owner` holds the `holder` of the request using the connection.  A
-;; request killed mid-exchange never releases it: the next one sees the
-;; holder's thread dead, takes over, and drops the half-read connection.
-(struct holder (thread released))
-
-(define (call-with-connection p proc)
-  (define owner (http-provider-owner p))
-  (define me (holder (current-thread) (make-semaphore 0)))
-  (define breaks? (break-enabled))
-  (define finished? #f)
-  (parameterize-break #f
-    (take-connection! p me breaks?)
-    (dynamic-wind
-      void
-      (lambda ()
-        (begin0 (parameterize-break breaks? (proc))
-          (set! finished? #t)))
-      (lambda ()
-        (unless finished? (drop-link! p))
-        (set-box! owner #f)
-        (semaphore-post (holder-released me))))))
-
-(define (take-connection! p me breaks?)
-  (define owner (http-provider-owner p))
-  (define wait (if breaks? sync/enable-break sync))
-  (let retry ()
-    (define held (unbox owner))
-    (cond
-      [(not held) (unless (box-cas! owner #f me) (retry))]
-      [(not (thread-dead? (holder-thread held)))
-       (wait (thread-dead-evt (holder-thread held)) (semaphore-peek-evt (holder-released held)))
-       (retry)]
-      [(box-cas! owner held me) (drop-link! p)]
-      [else (retry)])))
-
-;; A connection is never reopened in place: net/http-client's body
-;; readers keep the `http-conn` and close it when their read fails, so a
-;; dropped connection takes its struct along.
-(define (connection! p)
-  (define current (unbox (http-provider-link p)))
-  (cond
-    [(and current (connection-reusable? current)) current]
-    [else
-     (drop-link! p)
-     (match-define (struct* http-provider ([host host] [port port] [ssl-context ssl-context])) p)
-     (define opened (open-connection host port ssl-context))
-     (set-box! (http-provider-link p) opened)
-     opened]))
-
-(define (drop-link! p)
-  (define dropped (unbox (http-provider-link p)))
-  (set-box! (http-provider-link p) #f)
-  (when dropped
-    (close-connection! dropped)))
-
 ;; Messages name the host and port only: the URL may carry an API key.
-(define (exchange p method request)
-  (match-define (struct* http-provider ([path path] [host host] [port port])) p)
+(define (call-with-transport-failures method host port thunk)
+  (define (transport-failure stage cause)
+    (raise (exn:fail:web3:transport (transport-message method host port stage cause)
+                                    (current-continuation-marks)
+                                    method host port stage cause)))
   (with-handlers ([exn:fail:exchange:garbled?
                    (lambda (_)
                      (raise-web3-error method "the answer from ~a:~a is not HTTP" host port))]
                   [exn:fail:exchange?
                    (match-lambda
                      [(struct* exn:fail:exchange ([stage stage] [cause cause]))
-                      (raise (exn:fail:web3:transport
-                              (transport-message method host port stage cause)
-                              (current-continuation-marks)
-                              method host port stage cause))])])
-    (http-exchange! (connection! p) path '("Content-Type: application/json") request)))
+                      (transport-failure stage cause)])]
+                  [exn:fail:pool? (lambda (e) (transport-failure 'connect e))])
+    (thunk)))
 
 (define (transport-message method host port stage cause)
   (define where (format "~a:~a" host port))
   (define (connection-to what)
     (format "~a: the connection to ~a ~a" method where what))
-  (match stage
-    ['connect (format "~a: ~a" method (exn-message cause))]
-    ['tls (format "~a: TLS handshake with ~a failed: ~a" method where (exn-message cause))]
-    ['request (connection-to "failed while sending the request")]
-    ['response (connection-to "ended before an answer")]
-    ['body (connection-to "ended in the middle of the answer")]))
+  (match* (stage cause)
+    [('connect (? exn:fail:pool?))
+     (format "~a: cannot connect to ~a: the custodian current when the provider was made ~a"
+             method where "has been shut down")]
+    [('connect _) (format "~a: ~a" method (exn-message cause))]
+    [('tls _) (format "~a: TLS handshake with ~a failed: ~a" method where (exn-message cause))]
+    [('request _) (connection-to "failed while sending the request")]
+    [('response _) (connection-to "ended before an answer")]
+    [('body _) (connection-to "ended in the middle of the answer")]))
 
 ;;;; mock
 
@@ -433,7 +392,7 @@
         (define-values (_host port _rhost _rport) (tcp-addresses listener #t))
         port))
     (define p (url->http-provider (format "http://127.0.0.1:~a/" port)))
-    (define (connection) (unbox (http-provider-link p)))
+    (define (connection) (car (connection-pool-idle (http-provider-pool p))))
     (define (run)
       (rpc-call "ok" '() #:provider p)
       (define before (connection))

@@ -18,6 +18,7 @@
          (struct-out answer)
          (struct-out headed)
          (struct-out raw)
+         breakable-thread
          call-with-canned-node
          echo
          echo-id
@@ -95,6 +96,11 @@
     [else
      (kill-thread worker)
      (fail (format "no answer within ~as" seconds))]))
+
+;; A thread that ends quietly on a break, even one sent before it starts.
+(define (breakable-thread thunk)
+  (parameterize-break #f
+    (thread (lambda () (with-handlers ([exn:break? void]) (parameterize-break #t (thunk)))))))
 
 ;; The ports `custodian` and the custodians under it manage.
 (define (open-ports custodian)
