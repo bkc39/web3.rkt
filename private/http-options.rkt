@@ -20,6 +20,10 @@
          ssl-context/c
          timeout/c)
 
+;; A contract from a procedure that gives the reason it refuses a value, or #f.
+(define (refusal/c name noun refusal #:conceal? [conceal? #f])
+  (argument/c name noun (lambda (v) (not (refusal v))) refusal #:conceal? conceal?))
+
 ;;;; URLs
 
 (define (string->url/maybe v)
@@ -39,8 +43,7 @@
     [else #f]))
 
 (define http-url/c
-  (argument/c 'http-url/c "an http or https URL" (lambda (v) (not (http-url-refusal v)))
-              http-url-refusal #:conceal? #t))
+  (refusal/c 'http-url/c "an http or https URL" http-url-refusal #:conceal? #t))
 
 ;; Called only on a URL http-url/c has accepted.
 (define (https-url? url-string)
@@ -99,9 +102,7 @@
 
 (define (headers/c url-string)
   (define credentials? (and (url-credentials url-string) #t))
-  (define (refusal v)
-    (headers-refusal credentials? v))
-  (argument/c 'headers/c "request headers" (lambda (v) (not (refusal v))) refusal))
+  (refusal/c 'headers/c "request headers" (lambda (v) (headers-refusal credentials? v))))
 
 ;; The caller's Content-Type replaces the default, and net/http-client adds its User-Agent only
 ;; when no line names one.
@@ -128,21 +129,25 @@
 
 ;;;; the other arguments, described and never shown like the rest
 
-(define (refusing noun accepts? reason)
-  (argument/c (string->symbol noun) noun accepts? (lambda (_) reason)))
-
 (define max-connections/c
-  (refusing "a count of connections" exact-positive-integer? "not an exact positive integer"))
+  (refusal/c 'max-connections/c "a count of connections"
+             (lambda (v) (and (not (exact-positive-integer? v)) "not an exact positive integer"))))
 
 (define timeout/c
-  (refusing "a timeout"
-            (lambda (v) (or (not v) (and (real? v) (positive? v))))
-            "neither #f nor a positive real number"))
+  (refusal/c 'timeout/c "a timeout"
+             (lambda (v)
+               (and v
+                    (not (and (real? v) (positive? v)))
+                    "neither #f nor a positive real number"))))
 
 (define (ssl-context/c url-string)
-  (if (https-url? url-string)
-      (refusing "a TLS context" ssl-client-context? "not a client context")
-      (refusing "a TLS context" (lambda (_) #f) "given with an http URL")))
+  (define https? (https-url? url-string))
+  (refusal/c 'ssl-context/c "a TLS context"
+             (lambda (v)
+               (cond
+                 [(not https?) "given with an http URL"]
+                 [(not (ssl-client-context? v)) "not a client context"]
+                 [else #f]))))
 
 ;;;; certificate authorities
 
@@ -155,9 +160,8 @@
     [else #f]))
 
 (define (ca-file/c url-string ssl-context)
-  (define (refusal v)
-    (ca-file-refusal url-string ssl-context v))
-  (argument/c 'ca-file/c "a certificate authority file" (lambda (v) (not (refusal v))) refusal))
+  (refusal/c 'ca-file/c "a certificate authority file"
+             (lambda (v) (ca-file-refusal url-string ssl-context v))))
 
 (define (readable? path)
   (with-handlers ([exn:fail? (lambda (_) #f)])

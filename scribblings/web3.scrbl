@@ -1042,8 +1042,8 @@ HTTP or HTTPS.  The path and query of @racket[url] are kept, so URLs
 that carry an API key in their path work as given.
 
 @racket[url] is an @tt{http} or @tt{https} URL with a host and, if it names one, a port from 1
-to 65535.  Its user-info, percent-decoded and split at the first @litchar{:}, is sent as
-@tt{Authorization: Basic} credentials.  Each of @racket[headers] is sent with every request, its
+to 65535.  Its user-info, split at its first @litchar{:} into a user and a password, each
+percent-decoded, is sent as @tt{Authorization: Basic} credentials.  Each of @racket[headers] is sent with every request, its
 name and value as Latin-1 octets; a @tt{Content-Type} or @tt{User-Agent} among them replaces the
 provider's (@tt{application/json} and @tt{net/http-client}'s).  A name that is not an
 HTTP token, two names equal ignoring case, @tt{Host}, @tt{Content-Length},

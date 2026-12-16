@@ -255,7 +255,8 @@
          (raise-blame-error (blame-swap blame) #:missing-party neg f
                             '(expected: "~a" given: "~a") expected given))
        (define (call kws kw-args . args)
-         (define unknown (and accepted (for/first ([k (in-list kws)] #:unless (memq k accepted)) k)))
+         (define unknown
+           (and accepted (for/first ([k (in-list kws)] #:unless (memq k accepted)) k)))
          (define missing (for/first ([k (in-list required)] #:unless (memq k kws)) k))
          (cond
            [unknown (refuse (keywords-text accepted) (format "keyword ~a" unknown))]

@@ -6,7 +6,6 @@
 (module+ test
   (require (only-in net/base64 base64-encode)
            racket/file
-           racket/list
            racket/match
            racket/runtime-path
            racket/string
@@ -158,14 +157,15 @@
   (test-case "HTTP headers: a refusal's whole message"
     (check-message
      (raised (lambda ()
-               (url->http-provider secret-url #:headers (hash "X-Key" (string-append secret "\n")))))
+               (url->http-provider secret-url
+                                   #:headers (hash "X-Key" (string-append secret "\n")))))
      (string-append "url->http-provider: not request headers: "
                     "the value of header \"X-Key\" contains a CR, LF or NUL\n"
                     "  argument: #:headers\n"
                     "  given: a hash table")))
 
   ;; H5
-  (test-case "HTTP URLs: a URL that is not http or https, has no host or will not parse is refused unseen"
+  (test-case "HTTP URLs: a URL not http or https, with no host or unparsed, is refused unseen"
     (for ([row (in-list '(("ftp://127.0.0.1/s3cr3t" "its scheme is neither http nor https")
                           ("s3cr3t" "its scheme is neither http nor https")
                           ("http:///s3cr3t" "it has no host")
@@ -177,7 +177,15 @@
                           ("0x5ec3e7" "its scheme is neither http nor https")
                           (42 "not a string")))])
       (match-define (list url reason) row)
-      (check-refused (raised (lambda () (url->http-provider url))) reason '("s3cr3t" "5ec3e7")))
+      (check-refused (raised (lambda () (url->http-provider url))) reason '("s3cr3t" "5ec3e7"))
+      (define e
+        (raised (lambda ()
+                  (url->http-provider url
+                                      #:headers (hash "Authorization" "x")
+                                      #:ssl-context (ssl-make-client-context)
+                                      #:ca-file "ca.pem"))))
+      (check-refused e reason '("s3cr3t" "5ec3e7"))
+      (check-regexp-match #rx"\n  argument: 1st\n" (exn-message e)))
     (check-message (raised (lambda () (url->http-provider "ftp://h/s3cr3t")))
                    (string-append "url->http-provider: not an http or https URL: "
                                   "its scheme is neither http nor https\n"
@@ -307,7 +315,7 @@
     (for ([e (in-list failures)])
       (check-unseen (printed e))))
 
-  (test-case "HTTP credentials: the provider is printed without its URL; http-provider-url gives it whole"
+  (test-case "HTTP credentials: the provider prints without its URL; http-provider-url gives it"
     (define url (with-user-info secret-url user-info))
     (define p (url->http-provider url #:headers (hash "X-Api-Key" header-secret)))
     (check-unseen (list (format "~v" p) (format "~s" p) (format "~a" p)))
@@ -327,9 +335,10 @@
                           (list (exn:fail:web3:transport-stage e) (length requests)))])
          (rpc-call "eth_chainId" '() #:provider p)))))
 
-  (test-case "HTTPS: #:ca-file trusts the node its authority signed, and the default context does not"
+  (test-case "HTTPS: #:ca-file trusts the node its authority signed; the default context does not"
     (check-equal? (tls-outcome (lambda (url) (url->http-provider url #:ca-file ca-pem))) "0x7a69")
-    (check-equal? (tls-outcome (lambda (url) (url->http-provider url #:ca-file (path->string ca-pem))))
+    (check-equal? (tls-outcome (lambda (url)
+                                 (url->http-provider url #:ca-file (path->string ca-pem))))
                   "0x7a69")
     (check-equal? (tls-outcome (lambda (url) (url->http-provider url #:ca-file ca-dir))) "0x7a69")
     (check-equal? (tls-outcome url->http-provider) '(tls 0)))
@@ -369,7 +378,8 @@
                     "given together with #:ssl-context\n"
                     "  argument: #:ca-file\n"
                     "  given: a path"))
-    (check-refused (raised (lambda () (url->http-provider "http://127.0.0.1:1/" #:ca-file "ca.pem")))
+    (check-refused (raised (lambda ()
+                             (url->http-provider "http://127.0.0.1:1/" #:ca-file "ca.pem")))
                    "not a certificate authority file: given with an http URL"
                    '())
     (check-not-exn (lambda () (url->http-provider "http://127.0.0.1:1/" #:ca-file #f)))))

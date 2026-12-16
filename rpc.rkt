@@ -105,10 +105,11 @@
 
 ;;;; HTTP
 
-(struct http-provider (url path host port pool timeout last-id)
+(struct http-provider (url path host port header-lines pool timeout last-id)
   #:methods gen:provider
   [(define (provider-request p method params)
-     (match-define (struct* http-provider ([path path] [host host] [port port] [pool pool]
+     (match-define (struct* http-provider ([path path] [host host] [port port]
+                                           [header-lines header-lines] [pool pool]
                                            [timeout timeout]))
        p)
      (define id (next-id! p))
@@ -123,8 +124,7 @@
            #:deadline deadline
            (lambda (connection)
              (answer->reply method host port id
-                            (http-exchange! connection path '("Content-Type: application/json")
-                                            request)))))))
+                            (http-exchange! connection path header-lines request)))))))
      (reply->result method host port id reply))
    (define (provider-close p)
      (connection-pool-close! (http-provider-pool p)))])
@@ -146,7 +146,7 @@
       [else "/"]))
   (define host (url-host u))
   (define port (or (url-port u) (if https? 443 80)))
-  (define context (provider-ssl-context https? ssl-context))
+  (define context (provider-ssl-context https? ssl-context ca-file))
   (define pool
     (with-handlers ([exn:fail:pool?
                      (lambda (_)
@@ -155,14 +155,16 @@
       (connection-pool max-connections
                        (lambda () (open-connection host port context))
                        connection-reusable?)))
-  (http-provider url-string path host port pool timeout (box 0)))
+  (http-provider url-string path host port (request-header-lines url-string headers)
+                 pool timeout (box 0)))
 
-(define (provider-ssl-context https? ssl-context)
+(define (provider-ssl-context https? ssl-context ca-file)
   (cond
     [(not https?) #f]
     [ssl-context ssl-context]
     [(not ssl-available?)
      (raise-web3-error 'url->http-provider "TLS is not available: ~a" ssl-load-fail-reason)]
+    [ca-file (ca-file->ssl-context ca-file)]
     [else (ssl-secure-client-context)]))
 
 (define (next-id! p)
