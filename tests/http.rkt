@@ -1,12 +1,10 @@
 #lang racket/base
 
-;; The HTTP provider against a canned node: a local server that answers
-;; each request with the next scripted reply, so the envelope, reconnection
-;; and interrupted requests are tested without anvil.
+;; The HTTP provider against canned-node.rkt's node: the envelope,
+;; failures, reconnection and interrupted requests, without anvil.
 
 (module+ test
   (require file/gzip
-           json
            openssl
            racket/list
            racket/match
@@ -14,42 +12,8 @@
            racket/tcp
            rackunit
            web3
+           "canned-node.rkt"
            (only-in "util.rkt" raised))
-
-  ;; A reply is a body string, bytes written as they are, a procedure from
-  ;; the request to a reply, or one of these.  A `closing` reply ends its
-  ;; connection and then posts `closed`; a `held-body` reply pauses after
-  ;; half its body; an `answer` gets a Content-Length; `after` writes its
-  ;; head, flushes and pauses `delay` seconds when given, then its reply;
-  ;; the connection ends after a `raw` reply.
-  (struct held (arrived release reply))
-  (struct held-body (arrived release reply))
-  (struct closing (reply closed))
-  (struct answer (status headers body))
-  (struct after (head delay reply))
-  (struct raw (bytes))
-
-  (define (write-answer! out status headers body)
-    (define bs (if (bytes? body) body (string->bytes/utf-8 body)))
-    (fprintf out "HTTP/1.1 ~a Status\r\n" status)
-    (for ([h (in-list headers)]) (fprintf out "~a\r\n" h))
-    (fprintf out "Content-Length: ~a\r\n\r\n" (bytes-length bs))
-    (write-bytes bs out)
-    (flush-output out))
-
-  (define (error-body id code message [data #f])
-    (define e (hasheq 'code code 'message message))
-    (jsexpr->string (hasheq 'jsonrpc "2.0" 'id id 'error (if data (hash-set e 'data data) e))))
-
-  (define ((echo-id result) request)
-    (result-body (hash-ref request 'id) result))
-
-  (define (node-port p)
-    (match-define (list _ digits) (regexp-match #px":([0-9]+)" (http-provider-url p)))
-    (string->number digits))
-
-  (define (where p)
-    (format "127.0.0.1:~a" (node-port p)))
 
   (define token "0x00000000000000000000000000000000000c0de0")
 
@@ -62,160 +26,6 @@
     (define out (open-output-bytes))
     (deflate (open-input-bytes (string->bytes/utf-8 s)) out)
     (get-output-bytes out))
-
-  (define (result-body id result)
-    (jsexpr->string (hasheq 'jsonrpc "2.0" 'id id 'result result)))
-
-  (define (failed-call p [method "eth_chainId"])
-    (raised (lambda () (rpc-call method '() #:provider p))))
-
-  (define (exn-fields e)
-    (match e
-      [(exn:fail:web3:transport _ _ method host port stage _) (list method host port stage)]
-      [(exn:fail:web3:http _ _ method host port status _ body) (list method host port status body)]
-      [(exn:fail:web3:rpc:http _ _ method code message data status _)
-       (list method code message data status)]
-      [(exn:fail:web3:rpc _ _ method code message data) (list method code message data)]))
-
-  (define (within seconds thunk)
-    (define outcome #f)
-    (define worker
-      (thread (lambda ()
-                (set! outcome
-                      (with-handlers ([(lambda (_) #t) (lambda (e) (lambda () (raise e)))])
-                        (call-with-values thunk (lambda vs (lambda () (apply values vs)))))))))
-    (cond
-      [(sync/timeout seconds worker) (outcome)]
-      [else
-       (kill-thread worker)
-       (fail (format "no answer within ~as" seconds))]))
-
-  (define (read-request in)
-    (define-values (length head)
-      (for/fold ([n 0] [head '()] #:result (values n (reverse head)))
-                ([line (in-lines in 'return-linefeed)]
-                 #:break (string=? line ""))
-        (match (regexp-match #px"^(?i:content-length): *([0-9]+)" line)
-          [(list _ digits) (values (string->number digits) (cons line head))]
-          [_ (values n (cons line head))])))
-    (values head (bytes->jsexpr (read-bytes length in))))
-
-  (define (respond! out request reply)
-    (match reply
-      [(held arrived release reply)
-       (semaphore-post arrived)
-       (sync release)
-       (respond! out request reply)]
-      [(closing reply _closed) (respond! out request reply)]
-      [(raw bytes) (respond! out request bytes)]
-      [(after head delay reply)
-       (write-bytes head out)
-       (when delay
-         (flush-output out)
-         (sleep delay))
-       (respond! out request reply)]
-      [(answer status headers body) (write-answer! out status headers body)]
-      [(? procedure?) (respond! out request (reply request))]
-      [(? bytes?)
-       (write-bytes reply out)
-       (flush-output out)]
-      [(? string?) (write-response! out reply void)]
-      [(held-body arrived release reply)
-       (write-response! out reply (lambda ()
-                                    (semaphore-post arrived)
-                                    (sync release)))]))
-
-  (define (ends-connection? reply)
-    (match reply
-      [(or (? closing?) (? raw?)) #t]
-      [(held _arrived _release reply) (ends-connection? reply)]
-      [_ #f]))
-
-  ;; The pause between head and body catches a client that reads a
-  ;; response another thread is waiting for.
-  (define (write-response! out reply pause)
-    (define body (string->bytes/utf-8 reply))
-    (define half (quotient (bytes-length body) 2))
-    (fprintf out "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ~a\r\n\r\n"
-             (bytes-length body))
-    (flush-output out)
-    (sleep 0.001)
-    (write-bytes body out 0 half)
-    (flush-output out)
-    (pause)
-    (write-bytes body out half)
-    (flush-output out))
-
-  (define test-pem (collection-file-path "test.pem" "openssl"))
-
-  (define server-context
-    (let ([context (ssl-make-server-context 'auto)])
-      (ssl-load-certificate-chain! context test-pem)
-      (ssl-load-private-key! context test-pem)
-      context))
-
-  (define (server-ports tls? in out)
-    (cond
-      [(not tls?) (values in out)]
-      [else
-       (with-handlers ([exn:fail? (lambda (_)
-                                    (tcp-abandon-port in)
-                                    (tcp-abandon-port out)
-                                    (values #f #f))])
-         (ports->ssl-ports in out #:mode 'accept #:context server-context #:close-original? #t))]))
-
-  (define (call-with-canned-node replies proc
-                                 #:tls? [tls? #f]
-                                 #:connect [connect url->http-provider]
-                                 #:path [path "/"]
-                                 #:heads [heads (box '())])
-    (define server-custodian (make-custodian))
-    (define requests '())
-    (define connections 0)
-    (define (next-request in replies)
-      (with-handlers ([exn:fail? (lambda (_) eof)])
-        (if (or (null? replies) (eof-object? (peek-byte in)))
-            eof
-            (call-with-values (lambda () (read-request in)) cons))))
-    (define (serve in out replies)
-      (match (next-request in replies)
-        [(? eof-object?) (values replies void)]
-        [(cons head request)
-         (set! requests (append requests (list request)))
-         (set-box! heads (append (unbox heads) (list head)))
-         (match-define (cons reply rest) replies)
-         (with-handlers ([exn:fail? void])
-           (respond! out request reply))
-         (match reply
-           [(closing _reply closed) (values rest (lambda () (semaphore-post closed)))]
-           [(? ends-connection?) (values rest void)]
-           [_ (serve in out rest)])]))
-    (define port
-      (parameterize ([current-custodian server-custodian])
-        (define listener (tcp-listen 0 4 #t "127.0.0.1"))
-        (thread
-         (lambda ()
-           (let accept ([replies replies])
-             (define-values (tcp-in tcp-out) (tcp-accept listener))
-             (set! connections (add1 connections))
-             (define-values (in out) (server-ports tls? tcp-in tcp-out))
-             (cond
-               [in
-                (define-values (rest closed!) (serve in out replies))
-                (close-input-port in)
-                (with-handlers ([exn:fail? void]) (close-output-port out))
-                (closed!)
-                (unless (null? rest) (accept rest))]
-               [else (accept replies)]))))
-        (define-values (_host port _rhost _rport) (tcp-addresses listener #t))
-        port))
-    (define p (connect (format "~a://127.0.0.1:~a~a" (if tls? "https" "http") port path)))
-    (dynamic-wind
-      void
-      (lambda () (within 20 (lambda () (proc p (lambda () (values requests connections))))))
-      (lambda ()
-        (custodian-shutdown-all server-custodian)
-        (within 5 (lambda () (provider-close p))))))
 
   (test-case "HTTP: the request envelope and the result"
     (call-with-canned-node
@@ -353,7 +163,7 @@
   (test-case "HTTP: the tail of an answer out of step is not the next request's answer"
     (define stale (string->bytes/utf-8 (result-body 2 "0xstale")))
     (call-with-canned-node
-     (list (after #"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n{\"jsonrpc\""
+     (list (headed #"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n{\"jsonrpc\""
                   0.1
                   (answer 200 '() stale))
            (echo-id "0x2"))
@@ -368,11 +178,11 @@
     (define ((final result) request)
       (answer 200 '() (result-body (hash-ref request 'id) result)))
     (call-with-canned-node
-     (list (after #"HTTP/1.1 100 Continue\r\n\r\n" #f (final "0x1"))
+     (list (headed #"HTTP/1.1 100 Continue\r\n\r\n" #f (final "0x1"))
            (echo-id "0x2")
-           (after #"HTTP/1.1 103 Early Hints\r\nLink: </x>; rel=preload\r\n\r\n" #f (final "0x3"))
+           (headed #"HTTP/1.1 103 Early Hints\r\nLink: </x>; rel=preload\r\n\r\n" #f (final "0x3"))
            (echo-id "0x4")
-           (after #"HTTP/1.1 102 Processing\r\n\r\n" 0.1 (final "0x5"))
+           (headed #"HTTP/1.1 102 Processing\r\n\r\n" 0.1 (final "0x5"))
            (echo-id "0x6"))
      (lambda (p seen)
        (check-equal? (for/list ([_ (in-range 6)]) (rpc-call "eth_chainId" '() #:provider p))
@@ -503,6 +313,16 @@
                 [secret secrets])
            (check-false (string-contains? text secret) secret))))))
 
+  (test-case "HTTP: an answer longer than the client's buffers is read whole"
+    (define long-answer (make-string 100000 #\a))
+    (call-with-canned-node
+     (list echo (lambda (r) (answer 200 '() (result-body (hash-ref r 'id) long-answer))))
+     (lambda (p _seen)
+       (check-equal? (within 5 (lambda () (rpc-call "echo" (list long-answer) #:provider p)))
+                     long-answer)
+       (check-equal? (within 5 (lambda () (rpc-call "eth_chainId" '() #:provider p)))
+                     long-answer))))
+
   (test-case "HTTP: a gzip-encoded answer is decoded"
     (call-with-canned-node
      (list (lambda (r) (answer 200 '("Content-Encoding: gzip")
@@ -559,13 +379,13 @@
   (test-case "HTTP: a broken request's late reply is not the next one's"
     (check-equal? (interrupted-request (lambda (caller)
                                          (break-thread caller)
-                                         (thread-wait caller)))
+                                         (await-end caller)))
                   "0x2"))
 
   (test-case "HTTP: a request broken while reading its body leaves the next one alone"
     (check-equal? (interrupted-request (lambda (caller)
                                          (break-thread caller)
-                                         (thread-wait caller))
+                                         (await-end caller))
                                        held-body)
                   "0x2"))
 
@@ -575,15 +395,16 @@
   (test-case "HTTP: a request killed while reading its body does not block the next"
     (check-equal? (interrupted-request kill-thread held-body) "0x2"))
 
+  ;; The first two replies wait for each other, so two requests overlap.
   (define (check-shared-provider #:tls? [tls? #f] #:connect [connect url->http-provider])
-    (define (echo request)
-      (result-body (hash-ref request 'id) (car (hash-ref request 'params))))
     (define (questions t)
       (for/list ([i (in-range 5)]) (format "~a.~a" t i)))
+    (define arrived (make-semaphore))
+    (define release (make-semaphore))
     (call-with-canned-node
-     (make-list 40 echo)
+     (append (make-list 2 (held arrived release echo)) (make-list 38 echo))
      #:tls? tls?
-     #:connect connect
+     #:connect (lambda (url) (connect url #:max-connections 4))
      (lambda (p seen)
        (define answers (make-vector 8 #f))
        (define askers
@@ -593,13 +414,17 @@
                                   (for/list ([q (in-list (questions t))])
                                     (with-handlers ([exn:fail:web3? exn-message])
                                       (rpc-call "echo" (list q) #:provider p))))))))
-       (for-each thread-wait askers)
+       (check-equal? (for/list ([_ (in-range 2)]) (and (sync/timeout 5 arrived) #t)) '(#t #t))
+       (semaphore-post release)
+       (semaphore-post release)
+       (for-each await-end askers)
        (check-equal? (vector->list answers) (map questions (range 8)))
-       (define-values (requests _connections) (seen))
+       (define-values (requests connections) (seen))
        (check-equal? (length requests) 40)
+       (check-true (<= 2 connections 4))
        (check-false (check-duplicates (map (lambda (r) (hash-ref r 'id)) requests))))))
 
-  (test-case "HTTP: threads sharing a provider each get their own answer"
+  (test-case "HTTP: threads sharing a provider each get their own answer, on 2 to 4 connections"
     (check-shared-provider))
 
   (define (roots->sources roots)
@@ -619,11 +444,14 @@
   (define (connector spec)
     (match spec
       [`(default ,roots)
-       (lambda (url)
+       (lambda (url #:max-connections [max-connections 10])
          (parameterize ([ssl-default-verify-sources (roots->sources roots)])
-           (url->http-provider url)))]
+           (url->http-provider url #:max-connections max-connections)))]
       [`(explicit ,roots ,host-names)
-       (lambda (url) (url->http-provider url #:ssl-context (client-context roots host-names)))]))
+       (lambda (url #:max-connections [max-connections 10])
+         (url->http-provider url
+                             #:ssl-context (client-context roots host-names)
+                             #:max-connections max-connections))]))
 
   (define refusal-texts
     (hash 'chain #rx"certificate verify failed"
@@ -721,47 +549,46 @@
        (check-false (string-contains? message "s3cr3t-key"))
        (check-false (string-contains? message "hunter2")))))
 
-  (define (open-ports custodian)
-    (filter port? (custodian-managed-list custodian (current-custodian))))
-
-  (test-case "HTTPS: a refused handshake leaves no port open"
+  (test-case "HTTPS: after a refused handshake the node sees the connection end"
+    (define ended (make-semaphore))
     (call-with-canned-node
      '()
      #:tls? #t
      #:connect (connector '(default none))
+     #:refused ended
      (lambda (p _seen)
-       (define requester (make-custodian))
-       (parameterize ([current-custodian requester])
-         (refused p))
-       (check-equal? (open-ports requester) '()))))
+       (refused p)
+       (check-not-false (sync/timeout 5 ended)))))
 
-  (test-case "HTTPS: a request broken during the handshake raises the break, leaving no port open"
+  (test-case "HTTPS: a request broken during the handshake raises the break, and the node sees the connection end"
     (define server (make-custodian))
     (define accepted (make-semaphore))
+    (define ended (make-semaphore))
     (define port
       (parameterize ([current-custodian server])
         (define listener (tcp-listen 0 4 #t "127.0.0.1"))
         (thread (lambda ()
-                  (tcp-accept listener)
+                  (define-values (in _out) (tcp-accept listener))
                   (semaphore-post accepted)
-                  (sync never-evt)))
+                  (with-handlers ([exn:fail? void])
+                    (let drain () (unless (eof-object? (read-byte in)) (drain))))
+                  (semaphore-post ended)))
         (define-values (_host port _rhost _rport) (tcp-addresses listener #t))
         port))
     (define p ((connector '(explicit none unchecked)) (format "https://127.0.0.1:~a/" port)))
-    (define requester (make-custodian))
     (define outcome #f)
     (define caller
-      (parameterize ([current-custodian requester])
-        (thread (lambda ()
-                  (set! outcome (with-handlers ([exn:break? values])
-                                  (rpc-call "eth_chainId" '() #:provider p)))))))
+      (thread (lambda ()
+                (set! outcome (with-handlers ([exn:break? values])
+                                (rpc-call "eth_chainId" '() #:provider p))))))
     (sync accepted)
     (sync (system-idle-evt))
     (break-thread caller)
-    (within 5 (lambda () (thread-wait caller)))
-    (custodian-shutdown-all server)
+    (within 5 (lambda () (await-end caller)))
     (check-pred exn:break? outcome)
-    (check-equal? (open-ports requester) '()))
+    (check-not-false (sync/timeout 5 ended))
+    (custodian-shutdown-all server)
+    (provider-close p))
 
   (test-case "HTTPS: a refused TCP connect is not a TLS failure"
     (define listener (tcp-listen 0 4 #t "127.0.0.1"))
