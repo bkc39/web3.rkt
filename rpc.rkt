@@ -26,6 +26,7 @@
          (struct-out exn:fail:web3:rpc)
          (struct-out exn:fail:web3:rpc:http)
          (struct-out exn:fail:web3:transport)
+         (struct-out exn:fail:web3:timeout)
          (struct-out exn:fail:web3:http)
          gen:provider
          provider?
@@ -43,7 +44,8 @@
                 (#:ssl-context [ssl-context (url) (if (https-url? url)
                                                       ssl-client-context?
                                                       ssl-context-needs-https)]
-                 #:max-connections [max-connections exact-positive-integer?])
+                 #:max-connections [max-connections exact-positive-integer?]
+                 #:timeout [timeout timeout/c])
                 [_ http-provider?])]
           [http-provider-url (-> http-provider? string?)]
           [mock-provider (-> mock-handler/c mock-provider?)]
@@ -92,18 +94,22 @@
 
 ;;;; HTTP
 
-(struct http-provider (url path host port pool last-id)
+(struct http-provider (url path host port pool timeout last-id)
   #:methods gen:provider
   [(define (provider-request p method params)
-     (match-define (struct* http-provider ([path path] [host host] [port port] [pool pool])) p)
+     (match-define (struct* http-provider ([path path] [host host] [port port] [pool pool]
+                                           [timeout timeout]))
+       p)
      (define id (next-id! p))
      (define request (jsexpr->bytes (hasheq 'jsonrpc "2.0" 'id id 'method method 'params params)))
+     (define deadline (timeout->deadline timeout))
      (define reply
        (call-with-transport-failures
-        method host port
+        method host port timeout deadline
         (lambda ()
           (call-with-pooled-connection
            pool
+           #:deadline deadline
            (lambda (connection)
              (answer->reply method host port id
                             (http-exchange! connection path '("Content-Type: application/json")
@@ -118,12 +124,15 @@
 (define (https-url? url-string)
   (https-scheme? (string->url url-string)))
 
+(define timeout/c (flat-named-contract 'timeout/c (or/c #f (and/c real? positive?))))
+
 (define ssl-context-needs-https
   (flat-named-contract "#:ssl-context needs an https URL" (lambda (_) #f)))
 
 (define (url->http-provider url-string
                            #:ssl-context [ssl-context #f]
-                           #:max-connections [max-connections 10])
+                           #:max-connections [max-connections 10]
+                           #:timeout [timeout 30])
   (define u (string->url url-string))
   (define https? (https-scheme? u))
   (define path
@@ -141,7 +150,7 @@
       (connection-pool max-connections
                        (lambda () (open-connection host port context))
                        connection-reusable?)))
-  (http-provider url-string path host port pool (box 0)))
+  (http-provider url-string path host port pool timeout (box 0)))
 
 (define (provider-ssl-context https? ssl-context)
   (cond
@@ -158,13 +167,33 @@
       (add1 previous)
       (next-id! p)))
 
+(define (timeout->deadline timeout)
+  (and timeout
+       (< timeout +inf.0)
+       (+ (current-inexact-monotonic-milliseconds) (* 1000 timeout))))
+
 ;; Messages name the host and port only: the URL may carry an API key.
-(define (call-with-transport-failures method host port thunk)
+;; Once the deadline has passed, a failure is a timeout, whatever its
+;; account of itself.
+(define (call-with-transport-failures method host port timeout deadline thunk)
   (define where (format "~a:~a" host port))
   (define (transport-failure stage cause [message (transport-message method where stage cause)])
     (raise (exn:fail:web3:transport message (current-continuation-marks)
                                     method host port stage cause)))
-  (with-handlers ([exn:fail:exchange:garbled?
+  (define (timed-out stage cause)
+    (raise (exn:fail:web3:timeout (timeout-message method where stage timeout)
+                                  (current-continuation-marks)
+                                  method host port stage cause timeout)))
+  (define (passed? e)
+    (and (exn:fail:exchange? e)
+         deadline
+         (>= (current-inexact-monotonic-milliseconds) deadline)))
+  (with-handlers ([exn:fail:pool:timeout? (lambda (_) (timed-out 'pool #f))]
+                  [passed?
+                   (match-lambda
+                     [(struct* exn:fail:exchange ([stage stage] [cause cause]))
+                      (timed-out stage cause)])]
+                  [exn:fail:exchange:garbled?
                    (lambda (_)
                      (raise-web3-error method "the answer from ~a is not HTTP" where))]
                   [exn:fail:exchange?
@@ -173,21 +202,27 @@
                       (transport-failure stage cause)])]
                   [exn:fail:pool?
                    (lambda (e)
-                     (transport-failure
-                      'connect e
-                      (format "~a: cannot connect to ~a: the provider's custodian is shut down"
-                              method where)))])
+                     (transport-failure 'connect e (transport-message method where 'connect #f)))])
     (thunk)))
 
+(define (timeout-message method where stage seconds)
+  (match stage
+    ['pool (format "~a: no connection to ~a was free within ~a s" method where seconds)]
+    [(or 'connect 'tls) (format "~a: could not connect to ~a within ~a s" method where seconds)]
+    [_ (format "~a: ~a did not answer within ~a s" method where seconds)]))
+
+;; With no cause, only a custodian shutdown keeps a connection from opening.
 (define (transport-message method where stage cause)
   (define (connection-to what)
     (format "~a: the connection to ~a ~a" method where what))
-  (match stage
-    ['connect (format "~a: ~a" method (exn-message cause))]
-    ['tls (format "~a: TLS handshake with ~a failed: ~a" method where (exn-message cause))]
-    ['request (connection-to "failed while sending the request")]
-    ['response (connection-to "ended before an answer")]
-    ['body (connection-to "ended in the middle of the answer")]))
+  (match* (stage cause)
+    [((or 'connect 'tls) #f)
+     (format "~a: cannot connect to ~a: the provider's custodian is shut down" method where)]
+    [('connect _) (format "~a: ~a" method (exn-message cause))]
+    [('tls _) (format "~a: TLS handshake with ~a failed: ~a" method where (exn-message cause))]
+    [('request _) (connection-to "failed while sending the request")]
+    [('response _) (connection-to "ended before an answer")]
+    [('body _) (connection-to "ended in the middle of the answer")]))
 
 ;;;; mock
 
@@ -229,7 +264,7 @@
 (define (rpc-call method params #:provider [provider (current-provider)])
   (cond
     [provider (send-request provider method params)]
-    [else (raise-web3-error method "no provider; use with-provider or set current-provider")]))
+    [else (raise-no-provider method)]))
 
 ;;;; endpoints
 

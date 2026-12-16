@@ -190,6 +190,14 @@
        (define-values (requests connections) (seen))
        (check-equal? (list (length requests) connections) '(6 1)))))
 
+  (test-case "HTTP: a 1xx answer that closes the connection ends it before the answer"
+    (call-with-canned-node
+     (list (headed #"HTTP/1.1 100 Continue\r\nConnection: close\r\n\r\n" #f (echo-id "0x1"))
+           (echo-id "0x2"))
+     (lambda (p _seen)
+       (check-equal? (exn-fields (failed-call p)) (list "eth_chainId" "127.0.0.1" (node-port p) 'response))
+       (check-equal? (rpc-call "eth_chainId" '() #:provider p) "0x2"))))
+
   (test-case "HTTP: an answer framed by the end of the connection is read whole"
     (call-with-canned-node
      (list (raw (lambda (r)

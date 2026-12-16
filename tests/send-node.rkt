@@ -189,8 +189,8 @@
     (for ([answer (list "0x12" 42 'null (string-append (filled-hash #\a) "aa"))])
       (define-values (e _calls)
         (sent send-transaction/receipt '() #:answers (node-answers "eth_sendTransaction" answer)))
-      (check-pred exn:fail:web3? e (format "~s" answer))
-      (check-equal? (exn-message e)
+      (check-pred exn:fail:web3:sent? e (format "~s" answer))
+      (check-equal? (exn-message (exn:fail:web3:sent-cause e))
                     (format "send-transaction/receipt: malformed transaction hash from the node: ~e"
                             answer))))
 

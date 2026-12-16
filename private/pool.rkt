@@ -3,6 +3,7 @@
 (require racket/match)
 
 (provide (struct-out exn:fail:pool)
+         (struct-out exn:fail:pool:timeout)
          call-with-pooled-connection
          connection-pool
          connection-pool-close!)
@@ -11,6 +12,7 @@
   (provide connection-pool-idle))
 
 (struct exn:fail:pool exn:fail ())
+(struct exn:fail:pool:timeout exn:fail ())
 
 (struct connection-pool (max-connections open reusable? custodian state)
   #:constructor-name new-connection-pool
@@ -43,25 +45,57 @@
 (define (connection-pool-idle pool)
   (map pooled-connection (pool-state-idle (unbox (connection-pool-state pool)))))
 
-(define (call-with-pooled-connection pool proc)
+(define (call-with-pooled-connection pool proc #:deadline [deadline #f])
   (define breaks? (break-enabled))
   (define connection #f)
+  (define armed #f)
   (define finished? #f)
   (parameterize-break #f
-    (define-values (holding reused) (take! pool breaks?))
+    (define-values (holding reused) (take! pool breaks? deadline))
     (dynamic-wind
       void
       (lambda ()
-        (set! connection (if (and reused ((connection-pool-reusable? pool) reused))
-                             reused
-                             (replace-connection! pool holding breaks?)))
-        (begin0 (parameterize ([current-custodian (holder-custodian holding)])
+        (define reuse? (and reused ((connection-pool-reusable? pool) reused)))
+        (unless reuse?
+          (renew-custodian! pool holding))
+        (define custodian (holder-custodian holding))
+        (set! armed (start-alarm custodian deadline))
+        (set! connection (if reuse? reused (open! pool custodian breaks?)))
+        (begin0 (parameterize ([current-custodian custodian])
                   (parameterize-break breaks? (proc connection)))
           (set! finished? #t)))
       (lambda ()
-        (if finished?
+        (define fired? (stop-alarm! armed))
+        (if (and finished? (not fired?))
             (give-back! pool holding connection)
             (discard! pool (list holding)))))))
+
+;; Shuts `custodian` down when `deadline` passes.  `state` goes from
+;; 'armed to 'stopped or to 'fired, never both.
+(struct alarm (thread custodian state))
+
+;; A custodian shut down already cannot start a thread, and its
+;; connection is closed: the alarm has fired.
+(define (start-alarm custodian deadline)
+  (define state (box 'armed))
+  (define (ring)
+    (sync (alarm-evt deadline #t))
+    (when (box-cas! state 'armed 'fired)
+      (custodian-shutdown-all custodian)))
+  (and deadline
+       (with-handlers ([exn:fail:contract? (lambda (_) (alarm #f custodian (box 'fired)))])
+         (alarm (parameterize ([current-custodian custodian]) (thread ring)) custodian state))))
+
+;; Whether it had fired.
+(define (stop-alarm! a)
+  (match a
+    [#f #f]
+    [(alarm thread custodian state)
+     (define stopped? (box-cas! state 'armed 'stopped))
+     (when stopped?
+       (parameterize ([current-custodian custodian])
+         (kill-thread thread)))
+     (not stopped?)]))
 
 ;; Calls `update` on the state until the state it answers replaces it; an
 ;; answer of #f leaves the state as it is.  Returns `update`'s second value.
@@ -74,8 +108,9 @@
         result
         (retry))))
 
-(define (take! pool breaks?)
+(define (take! pool breaks? deadline)
   (define wait (if breaks? sync/enable-break sync))
+  (define passed (if deadline (wrap-evt (alarm-evt deadline #t) (lambda (_) 'passed)) never-evt))
   (let retry ()
     (match (update-state! pool (hold-slot (connection-pool-max-connections pool)))
       [(list 'held holding connection) (values holding connection)]
@@ -83,8 +118,11 @@
        (discard! pool dead)
        (retry)]
       [(list 'full holders)
-       (apply wait (map holder-evt holders))
-       (retry)])))
+       (match (apply wait passed (map holder-evt holders))
+         ['passed
+          (raise (exn:fail:pool:timeout "no connection was free before the deadline"
+                                        (current-continuation-marks)))]
+         [_ (retry)])])))
 
 (define ((hold-slot max-connections) state)
   (match-define (pool-state generation idle holders) state)
@@ -106,10 +144,11 @@
 (define (holder-evt h)
   (choice-evt (thread-dead-evt (holder-thread h)) (semaphore-peek-evt (holder-released h))))
 
-(define (replace-connection! pool holding breaks?)
+(define (renew-custodian! pool holding)
   (shut-down! (list holding))
-  (define custodian (make-pool-custodian (connection-pool-custodian pool)))
-  (set-holder-custodian! holding custodian)
+  (set-holder-custodian! holding (make-pool-custodian (connection-pool-custodian pool))))
+
+(define (open! pool custodian breaks?)
   (parameterize ([current-custodian custodian])
     (parameterize-break breaks? ((connection-pool-open pool)))))
 

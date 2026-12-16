@@ -227,6 +227,7 @@
     (define-values (lost _lost-calls)
       (parameterize ([receipt-timeout 0.05])
         (filled (filling #:receipt 'null) '() #:procedure send-signed-transaction/receipt)))
+    (check-pred exn:fail:web3:sent? lost)
     (check-regexp-match
      (pregexp (string-append "^send-signed-transaction/receipt: sent transaction 0x[0-9a-f]{64}, "
                              "outcome unknown: "))
@@ -242,14 +243,14 @@
     (check-false (exn:fail:web3:transaction-revert failure))
     (check-eq? (exn:fail:web3:transaction-halt failure) 'invalid-jump))
 
-  (test-case "F17: a signed send whose receipt is for another transaction raises"
+  (test-case "F17: a signed send whose receipt is for another transaction is :sent"
     (define-values (e _calls)
       (filled (filling #:polled-hash? #f) '() #:procedure send-signed-transaction/receipt))
-    (check-pred exn:fail:web3? e)
+    (check-pred exn:fail:web3:sent? e)
     (check-regexp-match
      (pregexp (string-append "^send-signed-transaction/receipt: malformed receipt transaction hash "
                              "of transaction 0x[0-9a-f]{64} from the node: "))
-     (exn-message e)))
+     (exn-message (exn:fail:web3:sent-cause e))))
 
   (test-case "F18: sends in a row read the pending count each time and get consecutive nonces"
     (define sent (box 0))
@@ -282,7 +283,9 @@
     '(call-transaction estimate-transaction fill-transaction send-signed-transaction
                        send-signed-transaction/receipt send-transaction send-transaction/receipt
                        exn:fail:web3:fill exn:fail:web3:fill? exn:fail:web3:fill-reason
-                       struct:exn:fail:web3:fill))
+                       struct:exn:fail:web3:fill exn:fail:web3:sent exn:fail:web3:sent?
+                       exn:fail:web3:sent-tx-hash exn:fail:web3:sent-transaction
+                       exn:fail:web3:sent-cause struct:exn:fail:web3:sent))
 
   (test-case "F22: web3 re-exports web3/send, and requires without conflicts"
     (define all (exported-names 'web3))

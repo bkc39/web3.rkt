@@ -38,6 +38,7 @@
        result))
 
 (provide (struct-out exn:fail:web3:transaction)
+         (struct-out exn:fail:web3:sent)
          define-contract
          contract-bindings-out
          (contract-out

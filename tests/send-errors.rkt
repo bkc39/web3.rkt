@@ -156,11 +156,12 @@
 
   (define transfer `(#:value ,(ether->wei "1.5")))
 
-  (test-case "F13: an answer other than the transaction's hash is refused"
+  (test-case "F13: an answer other than the transaction's hash is :sent"
     (for ([procedure (in-list senders)])
       (for ([answer (list (filled-hash #\a) 42)])
         (define-values (e _methods) (run procedure (filling #:raw answer) transfer))
-        (check-pred exn:fail:web3? e)
+        (check-pred exn:fail:web3:sent? e)
+        (check-false (and (exn:fail:web3:sent? e) (exn:fail:web3:sent-cause e)))
         (check-equal? (exn-message e)
                       (format "~a: sent transaction ~a, but the node answered ~e"
                               (object-name procedure) eip1559-hash answer))

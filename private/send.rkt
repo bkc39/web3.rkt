@@ -11,7 +11,7 @@
          (only-in "../address.rkt" address->checksum-string)
          (only-in "../eth.rkt" eth-call)
          (only-in (submod "../eth.rkt" internal) wait-for-receipt/who)
-         (only-in "../eth/receipt.rkt" receipt-block-number receipt-status)
+         (only-in "../eth/receipt.rkt" receipt-block-number receipt-contract-address receipt-status)
          (only-in (submod "../eth/receipt.rkt" internal) jsexpr->receipt-of)
          (only-in "../halt.rkt" exn->halt)
          "../rpc.rkt"
@@ -25,6 +25,7 @@
          "exn.rkt"
          "node.rkt"
          (only-in "opaque.rkt" opaque->)
+         "sent.rkt"
          (only-in "signer.rkt" signer?)
          syntax/parse/define
          "who.rkt")
@@ -42,7 +43,6 @@
          fill-transaction/who
          filling->
          node-gas-estimate
-         of-transaction
          receipt-timeout
          send-signed-transaction
          send-signed-transaction/who
@@ -173,32 +173,29 @@
                       errors
                       (lambda () (rpc-call "eth_estimateGas" (list tx) #:provider provider)))))
 
-(define (with-message e message)
-  (define marks (exn-continuation-marks e))
-  (match e
-    [(exn:fail:web3:rpc:revert _ _ method code rpc-message data revert)
-     (exn:fail:web3:rpc:revert message marks method code rpc-message data revert)]
-    [(exn:fail:web3:rpc _ _ method code rpc-message data)
-     (exn:fail:web3:rpc message marks method code rpc-message data)]
-    [_ (exn:fail:web3 message marks)]))
-
 (define (of-transaction what tx-hash)
   (format "~a of transaction ~a" what tx-hash))
-
-(define (wait-for-outcome who tx-hash provider)
-  (with-handlers ([exn:fail?
-                   (lambda (e)
-                     (raise (with-message e (format "~a: sent transaction ~a, outcome unknown: ~a"
-                                                    who tx-hash (exn-message e)))))])
-    (wait-for-receipt/who 'wait-for-receipt tx-hash unread-receipt
-                          #:timeout (receipt-timeout) #:provider provider)))
 
 (define (unread-receipt _who raw _tx-hash)
   raw)
 
-(define (settle who tx-hash tx errors provider)
-  (define raw (wait-for-outcome who tx-hash provider))
+(define (outcome who tx-hash provider creates?)
+  (define raw (wait-for-receipt/who 'wait-for-receipt tx-hash unread-receipt
+                                    #:timeout (receipt-timeout) #:provider provider))
   (define receipt (jsexpr->receipt-of who raw tx-hash (of-transaction "" tx-hash)))
+  (cond
+    [(not (receipt-status receipt))
+     (raise-node-missing who (of-transaction "receipt status" tx-hash))]
+    [(and creates? (eqv? (receipt-status receipt) 1) (not (receipt-contract-address receipt)))
+     (raise-node-missing who (of-transaction "receipt contract address" tx-hash))]
+    [else receipt]))
+
+;; `stx` is the transaction signed here, or #f.  A receipt of a contract
+;; creation, `creates?`, has the contract's address.
+(define (settle who tx-hash stx tx errors provider creates?)
+  (define receipt
+    (call-after-sending (sent-transaction who tx-hash stx)
+                        (lambda () (outcome who tx-hash provider creates?))))
   (match (receipt-status receipt)
     [1 receipt]
     [0
@@ -209,8 +206,7 @@
              (current-continuation-marks)
              receipt
              revert
-             halt))]
-    [#f (raise-node-missing who (of-transaction "receipt status" tx-hash))]))
+             halt))]))
 
 (define (rpc-replay-outcome e errors)
   (define revert (rpc-exn->revert e #:errors errors))
@@ -392,15 +388,15 @@
   (define tx-hash (signed-transaction-hash stx))
   (define raw (bytes->hex-string (signed-transaction->bytes stx)))
   (define answer
-    (call-raising-reverts (fill-order-errors order)
-                          (lambda ()
-                            (rpc-call "eth_sendRawTransaction" (list raw) #:provider provider))))
-  (cond
-    [(and (string? answer) (string=? (string-downcase answer) tx-hash)) stx]
-    [else
-     (raise (exn:fail:web3 (format "~a: sent transaction ~a, but the node answered ~e"
-                                   who tx-hash answer)
-                           (current-continuation-marks)))]))
+    (call-raising-reverts
+     (fill-order-errors order)
+     (lambda ()
+       (call-sending (sent-transaction who tx-hash stx) provider "eth_sendRawTransaction"
+                     (lambda ()
+                       (rpc-call "eth_sendRawTransaction" (list raw) #:provider provider))))))
+  (if (and (string? answer) (string=? (string-downcase answer) tx-hash))
+      stx
+      (raise (sent-answer who tx-hash stx answer))))
 
 (define (replay-object stx)
   (define tx (signed-transaction-transaction stx))
@@ -409,12 +405,12 @@
                #:gas (transaction-gas-limit tx)
                #:access-list (and (positive? (transaction-type tx)) (transaction-access-list tx))))
 
-(define (send-raw/receipt who signer to order)
+(define (send-raw/receipt who signer to order #:creates? [creates? #f])
   (define stx (send-raw who signer to order))
   (define tx-hash (signed-transaction-hash stx))
   (values tx-hash
-          (settle who tx-hash (replay-object stx) (fill-order-errors order)
-                  (fill-order-provider order))))
+          (settle who tx-hash stx (replay-object stx) (fill-order-errors order)
+                  (fill-order-provider order) creates?)))
 
 (define/filling (fill-transaction who from to order)
   (define-values (_address tx) (fill who from to order))
@@ -439,9 +435,9 @@
   (check-width who '#:gas (or gas 0) 64)
   (define order
     (fill-order #:value value #:data data #:gas-limit gas #:errors errors #:provider provider))
-  (cond
-    [(signer? sender) (send-raw/receipt who sender to order)]
-    [else (send-from-node/receipt who sender to order)]))
+  (if (signer? sender)
+      (send-raw/receipt who sender to order #:creates? (not to))
+      (send-from-node/receipt who sender to order #:creates? (not to))))
 
 ;;;; signed by the node
 
@@ -461,17 +457,22 @@
   (define fees (node-fees who order rows))
   (define gas (filled-gas-limit who order (order->call-object order address to #f) provider))
   (define tx (apply order-object address to order 'gas-limit gas fees))
-  (define answer
+  (define tx-hash
     (call-raising-reverts
      (fill-order-errors order)
-     (lambda () (rpc-call "eth_sendTransaction" (list tx) #:provider provider))))
-  (values (node-hash->string who "transaction hash" answer) gas))
+     (lambda ()
+       (call-sending (sent-from who (address->checksum-string address)) provider "eth_sendTransaction"
+                     (lambda ()
+                       (node-hash->string who "transaction hash"
+                                          (rpc-call "eth_sendTransaction" (list tx)
+                                                    #:provider provider)))))))
+  (values tx-hash gas))
 
-(define (send-from-node/receipt who address to order)
+(define (send-from-node/receipt who address to order #:creates? [creates? #f])
   (define-values (tx-hash gas) (send-from-node who address to order))
   (values tx-hash
-          (settle who tx-hash (order->call-object order address to gas)
-                  (fill-order-errors order) (fill-order-provider order))))
+          (settle who tx-hash #f (order->call-object order address to gas)
+                  (fill-order-errors order) (fill-order-provider order) creates?)))
 
 (define/filling (send-transaction who sender to order)
   (define-values (tx-hash _gas)

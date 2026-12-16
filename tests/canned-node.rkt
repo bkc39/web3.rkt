@@ -15,6 +15,7 @@
 (provide (struct-out held)
          (struct-out held-body)
          (struct-out closing)
+         (struct-out dripping)
          (struct-out answer)
          (struct-out headed)
          (struct-out raw)
@@ -26,6 +27,7 @@
          error-body
          exn-fields
          failed-call
+         managed-threads
          most-open-ports
          node-port
          open-ports
@@ -39,13 +41,16 @@
 ;; connection and then posts `closed`; a `held-body` reply pauses after
 ;; half its body; an `answer` gets a Content-Length; `headed` writes its
 ;; head, flushes and pauses `delay` seconds when given, then its reply;
-;; the connection ends after a `raw` reply.
+;; the connection ends after a `raw` reply; a `dripping` reply writes its
+;; body a byte every `interval` seconds, then sets `finished` to #t.  A
+;; procedure's reply is resolved before the connection's fate is decided.
 (struct held (arrived release reply))
 (struct held-body (arrived release reply))
 (struct closing (reply closed))
 (struct answer (status headers body))
 (struct headed (head delay reply))
 (struct raw (bytes))
+(struct dripping (interval finished reply))
 
 (define (write-answer! out status headers body)
   (define bs (if (bytes? body) body (string->bytes/utf-8 body)))
@@ -119,6 +124,14 @@
       [(custodian? v) (open-ports v)]
       [else 0])))
 
+;; The threads `custodian` and the custodians under it manage.
+(define (managed-threads custodian)
+  (for/sum ([v (in-list (custodian-managed-list custodian (current-custodian)))])
+    (cond
+      [(thread? v) 1]
+      [(custodian? v) (managed-threads v)]
+      [else 0])))
+
 ;; The most ports `custodian` managed at once while `thunk` ran.
 (define (most-open-ports custodian thunk)
   (define most 0)
@@ -162,10 +175,22 @@
      (write-bytes reply out)
      (flush-output out)]
     [(? string?) (write-response! out reply void)]
+    [(dripping interval finished reply)
+     (define body (string->bytes/utf-8 reply))
+     (fprintf out "HTTP/1.1 200 OK\r\nContent-Length: ~a\r\n\r\n" (bytes-length body))
+     (for ([b (in-bytes body)])
+       (flush-output out)
+       (sleep interval)
+       (write-byte b out))
+     (flush-output out)
+     (set-box! finished #t)]
     [(held-body arrived release reply)
      (write-response! out reply (lambda ()
                                   (semaphore-post arrived)
                                   (sync release)))]))
+
+(define (resolved reply request)
+  (if (procedure? reply) (reply request) reply))
 
 (define (ends-connection? reply)
   (match reply
@@ -246,7 +271,7 @@
     (match (next-request in)
       [(? eof-object?) void]
       [(cons head request)
-       (match (next-reply! head request)
+       (match (resolved (next-reply! head request) request)
          [#f void]
          [reply
           (with-handlers ([exn:fail? void])

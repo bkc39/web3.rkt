@@ -10,7 +10,13 @@
            rackunit
            web3/private/pool
            (only-in (submod web3/private/pool internal) connection-pool-idle)
-           (only-in "canned-node.rkt" await-end breakable-thread most-open-ports open-ports within))
+           (only-in "canned-node.rkt"
+                    await-end
+                    breakable-thread
+                    managed-threads
+                    most-open-ports
+                    open-ports
+                    within))
 
   (define server (make-custodian))
 
@@ -37,9 +43,9 @@
     (not (port-closed? (connection-in c))))
 
   ;; A pool made under a custodian of its own, so its ports can be counted.
-  (define (pool-of n #:open [open connect])
+  (define (pool-of n #:open [open connect] #:reusable? [reusable? live?])
     (define owner (make-custodian))
-    (values (parameterize ([current-custodian owner]) (connection-pool n open live?)) owner))
+    (values (parameterize ([current-custodian owner]) (connection-pool n open reusable?)) owner))
 
   (define (use pool [proc void])
     (call-with-pooled-connection pool (lambda (c) (proc c) c)))
@@ -148,6 +154,73 @@
                    (lambda (c) (values c (use pool)))))))
     (check-not-eq? outer inner)
     (connection-pool-close! pool))
+
+  ;; Within 1 s after `deadline`, in milliseconds.
+  (define (check-on-time deadline)
+    (define now (current-inexact-monotonic-milliseconds))
+    (check-true (<= deadline now (+ deadline 1000))
+                (format "~a ms after the deadline" (- now deadline))))
+
+  (test-case "a request nested in its slot waits for itself until its deadline"
+    (define-values (pool _owner) (pool-of 1))
+    (define deadline (+ (current-inexact-monotonic-milliseconds) 200))
+    (define e
+      (within 5 (lambda ()
+                  (call-with-pooled-connection
+                   pool
+                   (lambda (_)
+                     (with-handlers ([exn:fail:pool:timeout? values])
+                       (call-with-pooled-connection pool values #:deadline deadline)))))))
+    (check-pred exn:fail:pool:timeout? e)
+    (check-on-time deadline)
+    (connection-pool-close! pool))
+
+  (test-case "a deadline that passed before a slot is free is a timeout, and one never passing is none"
+    (define-values (pool _owner) (pool-of 1))
+    (define entered (make-semaphore))
+    (define go (make-semaphore))
+    (define holder (thread (lambda () (use pool (lambda (_) (semaphore-post entered) (sync go))))))
+    (sync entered)
+    (define deadline (current-inexact-monotonic-milliseconds))
+    (check-exn exn:fail:pool:timeout?
+               (lambda ()
+                 (within 2 (lambda () (call-with-pooled-connection pool values #:deadline deadline)))))
+    (check-on-time deadline)
+    (semaphore-post go)
+    (check-true (live? (within 2 (lambda () (call-with-pooled-connection pool values #:deadline #f)))))
+    (await-end holder)
+    (connection-pool-close! pool))
+
+  (test-case "a request's alarm ends with it"
+    (define-values (pool owner) (pool-of 1))
+    (for ([_ (in-range 100)])
+      (call-with-pooled-connection pool void
+                                   #:deadline (+ (current-inexact-monotonic-milliseconds) 60000)))
+    (check-equal? (managed-threads owner) 0)
+    (connection-pool-close! pool))
+
+  (test-case "a connection whose deadline passed is closed and never reused"
+    (define-values (pool _owner) (pool-of 1 #:reusable? (lambda (_) #t)))
+    (define expired
+      (call-with-pooled-connection pool
+                                   (lambda (c)
+                                     (sync/timeout 5 (port-closed-evt (connection-in c)))
+                                     c)
+                                   #:deadline (+ (current-inexact-monotonic-milliseconds) 50)))
+    (check-false (live? expired))
+    (check-equal? (connection-pool-idle pool) '())
+    (check-not-eq? (use pool) expired)
+    (connection-pool-close! pool))
+
+  (test-case "a deadline on a connection whose custodian is shut down has passed"
+    (define-values (pool owner) (pool-of 1 #:reusable? (lambda (_) #t)))
+    (use pool)
+    (custodian-shutdown-all owner)
+    (define c
+      (call-with-pooled-connection pool values
+                                   #:deadline (+ (current-inexact-monotonic-milliseconds) 60000)))
+    (check-false (live? c))
+    (check-equal? (connection-pool-idle pool) '()))
 
   (test-case "a holder whose custodian is shut down loses its slot"
     (define-values (pool owner) (pool-of 1))

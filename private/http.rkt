@@ -70,13 +70,32 @@
 
 ;;;; connections
 
+;; A custodian shutdown does not wake a blocked `tcp-connect`, so the
+;; connection is made in a thread of its own under the connection's
+;; custodian, which a shutdown kills.  Only the caller writes to the node.
 (define (open-connection host port ssl-context)
+  (define stage (box 'connect))
+  (define results (make-channel))
+  (define (open)
+    (channel-put results
+                 (with-handlers ([(lambda (_) #t) (lambda (e) (cons 'raised e))])
+                   (cons 'opened (connect host port ssl-context stage)))))
+  ;; Under a custodian shut down already, `thread` raises.
+  (with-handlers ([exn:fail:contract? (lambda (_) (fail 'connect #f))])
+    (thread open))
+  (match (sync results (custodian-shut-down-evt))
+    [(cons 'opened c) c]
+    [(cons 'raised e) (raise e)]
+    [_ (fail (unbox stage) #f)]))
+
+(define (connect host port ssl-context stage)
   (define-values (tcp-in tcp-out)
     (with-handlers ([exn:fail? (lambda (e) (fail 'connect e))])
       (tcp-connect host port)))
   (define-values (in out abandon)
     (cond
       [ssl-context
+       (set-box! stage 'tls)
        (define-values (ssl-in ssl-out) (tls-handshake host ssl-context tcp-in tcp-out))
        (values ssl-in ssl-out ssl-abandon-port)]
       [else (values tcp-in tcp-out tcp-abandon-port)]))
@@ -138,6 +157,7 @@
   (define give-up (custodian-shut-down-evt))
   (set-box! watching (watch #f #f))
   (parameterize ([current-error-port (open-output-nowhere)])
+    (check-live c 'connect)
     (with-stage c 'request
       (http-conn-send! conn path
                        #:method #"POST"
@@ -152,6 +172,15 @@
       (fail 'body (watch-cause w)))
     (define headers (header-lines->headers header-lines))
     (http-answer status headers (decode-body headers body))))
+
+;; The client's contracts refuse a closed connection, and the error they
+;; raise builds its message under a custodian that may be shut down.  A
+;; shutdown closes the socket under a TLS connection, not its own ports.
+(define (check-live c stage)
+  (when (or (custodian-shut-down? (current-custodian))
+            (not (http-conn-live? (connection-conn c))))
+    (close-connection! c)
+    (fail stage #f)))
 
 (define (custodian-shut-down-evt)
   (with-handlers ([exn:fail:contract? (lambda (_) always-evt)])
@@ -179,12 +208,15 @@
   body)
 
 (define (final-answer c)
+  (check-live c 'response)
   (define-values (status-line header-lines body-in)
     (with-stage c 'response
       (http-conn-recv! (connection-conn c) #:method #"POST" #:content-decode '())))
   (define status (status-line->status status-line))
   (cond
-    [(or (not status) (= status 101))
+    [(or (not status)
+         (= status 101)
+         (and (< status 200) (not (bodiless-to-the-client? status-line))))
      (close-connection! c)
      (garbled)]
     [(< status 200) (final-answer c)]
@@ -194,6 +226,11 @@
   (match (regexp-match #px#"^HTTP/[0-9](?:[.][0-9])? ([1-9][0-9]{2})(?: |$)" line)
     [(list _ digits) (string->number (bytes->string/latin-1 digits))]
     [#f #f]))
+
+;; The client reads any other 1xx answer to the end of the connection, as
+;; a body with no length.
+(define (bodiless-to-the-client? status-line)
+  (regexp-match? #rx#"^HTTP.... 1.. " status-line))
 
 (define (framed? header-lines)
   (for/or ([line (in-list header-lines)])

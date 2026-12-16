@@ -245,72 +245,6 @@
       (check-false (exn:fail:web3:transaction-halt e) label)
       (check-false (exn->halt e) label)))
 
-  (test-case "a failure after the send names the transaction and keeps the error's kind"
-    (define (unknown-outcome receipt [thunk (lambda ()
-                                              (contract-send token "transfer(address,uint256)" anvil-bob 10
-                                                             #:from anvil-alice))])
-      (define-values (e calls)
-        (parameterize ([receipt-timeout 0.05])
-          (run-mock (sending #:receipt receipt) thunk)))
-      (check-equal? (cadr (assoc "eth_sendTransaction" calls)) (hash-set transfer-tx 'gas "0x5208"))
-      e)
-    (define sent (format "^contract-send: sent transaction ~a, outcome unknown: " tx-hash))
-    (define timed-out (unknown-outcome 'null))
-    (check-pred exn:fail:web3? timed-out)
-    (check-regexp-match (regexp (string-append sent (regexp-quote "wait-for-receipt: no receipt for ")))
-                        (exn-message timed-out))
-    (define rpc-failure
-      (unknown-outcome (lambda (_) (raise-rpc-error "eth_getTransactionReceipt" -32000 "header not found"))))
-    (check-pred exn:fail:web3:rpc? rpc-failure)
-    (check-false (exn:fail:web3:rpc:revert? rpc-failure))
-    (check-equal? (list (exn:fail:web3:rpc-method rpc-failure)
-                        (exn:fail:web3:rpc-code rpc-failure)
-                        (exn:fail:web3:rpc-rpc-message rpc-failure)
-                        (exn:fail:web3:rpc-data rpc-failure))
-                  '("eth_getTransactionReceipt" -32000 "header not found" #f))
-    (check-regexp-match (regexp (string-append sent "eth_getTransactionReceipt: header not found$"))
-                        (exn-message rpc-failure))
-    (define revert-failure
-      (unknown-outcome (lambda (_)
-                         (raise (exn:fail:web3:rpc:revert "eth_getTransactionReceipt: reverted"
-                                                          (current-continuation-marks)
-                                                          "eth_getTransactionReceipt" 3 "reverted"
-                                                          (bytes->hex-string insufficient-payload)
-                                                          insufficient-revert)))))
-    (check-pred exn:fail:web3:rpc:revert? revert-failure)
-    (check-equal? (exn:fail:web3:rpc:revert-revert revert-failure) insufficient-revert)
-    (check-equal? (exn:fail:web3:rpc-data revert-failure) (bytes->hex-string insufficient-payload))
-    (define network-failure
-      (unknown-outcome (lambda (_) (raise (exn:fail:network "connection reset" (current-continuation-marks))))))
-    (check-pred exn:fail:web3? network-failure)
-    (check-regexp-match (regexp (string-append sent "connection reset$")) (exn-message network-failure))
-    (struct exn:fail:web3:rpc:custom exn:fail:web3:rpc ())
-    (define custom-failure
-      (unknown-outcome (lambda (_)
-                         (raise (exn:fail:web3:rpc:custom "eth_getTransactionReceipt: busy"
-                                                          (current-continuation-marks)
-                                                          "eth_getTransactionReceipt" -32005 "busy" #f)))))
-    (check-pred exn:fail:web3:rpc? custom-failure)
-    (check-false (exn:fail:web3:rpc:custom? custom-failure))
-    (check-equal? (list (exn:fail:web3:rpc-method custom-failure)
-                        (exn:fail:web3:rpc-code custom-failure)
-                        (exn:fail:web3:rpc-rpc-message custom-failure))
-                  '("eth_getTransactionReceipt" -32005 "busy"))
-    (check-regexp-match (regexp (string-append sent "eth_getTransactionReceipt: busy$"))
-                        (exn-message custom-failure))
-    (define-values (deploy-timeout _deploy-calls)
-      (parameterize ([receipt-timeout 0.05])
-        (run-mock (sending #:receipt 'null) (lambda () (deploy-contract #"\x60\x80" #:from anvil-alice)))))
-    (check-regexp-match (regexp (format "^deploy-contract: sent transaction ~a, outcome unknown: " tx-hash))
-                        (exn-message deploy-timeout))
-    (define-values (bound-timeout _bound-calls)
-      (parameterize ([receipt-timeout 0.05])
-        (run-mock (sending #:receipt 'null)
-                  (lambda () (contract-send/who 'token-transfer token "transfer(address,uint256)" anvil-bob 1
-                                                #:from anvil-alice)))))
-    (check-regexp-match (regexp (format "^token-transfer: sent transaction ~a, outcome unknown: " tx-hash))
-                        (exn-message bound-timeout)))
-
   (test-case "a malformed gas estimate raises and sends nothing"
     (for ([estimate (in-list '("0x" "21000" "0x0" "0x00" 21000))])
       (define-values (e calls)
@@ -347,9 +281,12 @@
     (match-define (list "eth_call" replayed "0x3") (last calls))
     (check-false (hash-has-key? replayed 'to)))
 
-  (test-case "malformed node data raises exn:fail:web3 under the entry point"
-    (define (check-malformed handler thunk who [rx (format "^~a: malformed" who)])
-      (define-values (e _calls) (run-mock handler thunk))
+  (test-case "malformed node data raises exn:fail:web3 under the entry point, :sent once sent"
+    (define (check-malformed handler thunk who [rx (format "^~a: malformed" who)]
+                             #:sent? [sent? #f])
+      (define-values (raised _calls) (run-mock handler thunk))
+      (check-equal? (exn:fail:web3:sent? raised) sent? (format "~s" handler))
+      (define e (if (exn:fail:web3:sent? raised) (exn:fail:web3:sent-cause raised) raised))
       (check-pred exn:fail:web3? e (format "~s" handler))
       (check-false (exn:fail:contract? e))
       (check-false (exn:fail:web3:abi? e))
@@ -362,27 +299,27 @@
     (check-malformed (hash "eth_call" "0xzz") call 'contract-call #rx"^eth_call: unexpected result")
     (define (of-transaction what)
       (format "^~a of transaction ~a from the node" what tx-hash))
-    (for ([receipt (list (hash-set mined 'status "0x2") (hash-set mined 'status 1)
-                         (hash-remove mined 'status)
-                         (hash-set (hash-remove mined 'status) 'root (filled-hash #\c)))])
-      (check-malformed (sending #:receipt receipt) send 'contract-send
-                       (of-transaction "contract-send: malformed receipt status")))
-    (check-malformed (sending #:receipt (hash-set mined 'transactionHash (filled-hash #\b))) send
-                     'contract-send
-                     (of-transaction "contract-send: malformed receipt transaction hash"))
-    (for ([address (list 'null "0x1234")])
-      (check-malformed (sending #:receipt (hash-set mined 'contractAddress address))
-                       deploy 'deploy-contract
-                       (of-transaction "deploy-contract: malformed receipt contract address")))
-    (for ([receipt (list (hash-set failed 'blockNumber "zz") (hash-remove failed 'blockNumber))])
-      (check-malformed (sending #:receipt receipt) send 'contract-send
-                       (of-transaction "contract-send: malformed receipt block number")))
-    (check-malformed (sending #:receipt 42) send 'contract-send
-                     (of-transaction "contract-send: malformed receipt"))
     (define bad-log (hash-set (first (hash-ref mined 'logs)) 'data "0x1"))
-    (check-malformed (sending #:receipt (hash-set mined 'logs (list bad-log))) send 'contract-send
-                     (format "^contract-send: malformed log data in receipt logs 0 of transaction ~a"
-                             tx-hash)))
+    (define unreadable-receipts
+      `((,(hash-set mined 'status "0x2") ,send "contract-send: malformed receipt status")
+        (,(hash-set mined 'status 1) ,send "contract-send: malformed receipt status")
+        (,(hash-remove mined 'status) ,send "contract-send: malformed receipt status")
+        (,(hash-set (hash-remove mined 'status) 'root (filled-hash #\c)) ,send
+         "contract-send: malformed receipt status")
+        (,(hash-set mined 'transactionHash (filled-hash #\b)) ,send
+         "contract-send: malformed receipt transaction hash")
+        (,(hash-set mined 'contractAddress 'null) ,deploy
+         "deploy-contract: malformed receipt contract address")
+        (,(hash-set mined 'contractAddress "0x1234") ,deploy
+         "deploy-contract: malformed receipt contract address")
+        (,(hash-set failed 'blockNumber "zz") ,send "contract-send: malformed receipt block number")
+        (,(hash-remove failed 'blockNumber) ,send "contract-send: malformed receipt block number")
+        (42 ,send "contract-send: malformed receipt")
+        (,(hash-set mined 'logs (list bad-log)) ,send "contract-send: malformed log data in receipt logs 0")))
+    (for ([row (in-list unreadable-receipts)])
+      (match-define (list receipt thunk what) row)
+      (check-malformed (sending #:receipt receipt) thunk 'contract-send (of-transaction what)
+                       #:sent? #t)))
 
   (test-case "a send returns its receipt when fields it does not use are legacy or anvil's"
     (define mined-log (first (hash-ref mined 'logs)))
