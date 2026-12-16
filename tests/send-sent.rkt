@@ -114,7 +114,7 @@
          (check-pred exn:fail:web3:sent? e method)
          (check-equal? (length (requests-of seen method)) 1 method)))))
 
-  (test-case "a method without _send in its name is retried under the same policy"
+  (test-case "a method without \"send\" in its name is retried under the same policy"
     (call-with-canned-node
      (list (answer 503 '() "<p>busy</p>") (echo-id "0x1"))
      #:connect (lambda (url) (url->http-provider url #:retry everything))

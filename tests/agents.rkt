@@ -31,7 +31,7 @@
 
   (define base-argument-contract-names '(address/c hash-argument/c))
   (define argument-contract-makers
-    '(address-or/c argument/c argument-list/c fields/c one-or-more/c))
+    '(address-or/c argument/c argument-list/c count/c fields/c one-or-more/c predicate/c))
   (define container-makers '(box/c cons/c hash/c list/c listof non-empty-listof vectorof))
   (define arrow-makers '(-> ->* ->i))
 

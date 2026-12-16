@@ -124,8 +124,8 @@ the `racket-deps` hash in `flake.nix` (the build prints the new one).
   stay, under the connection's custodian, until the provider's next
   request, `provider-close` or the deadline closes it.
 - Only the reads in `private/retry.rkt`'s table are retried by default,
-  judged by the method name; a method with `_send` in its name is tried
-  once under any policy.  Tests never wait for a backoff, but for the one
+  judged by the method name; a method with `send` in its name, in any
+  case, is tried once under any policy.  Tests never wait for a backoff, but for the one
   that breaks a wait: they set the `internal` sleep and random source, or
   `#:retry #f`, which `tests/canned-node.rkt`'s provider has unless a test
   passes its own `#:connect`.

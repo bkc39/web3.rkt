@@ -289,6 +289,26 @@
            (check-eq? (exn:fail:web3:transport-stage (within 2 (lambda () (failed-call p))))
                       'connect))))))
 
+  (test-case "a retry-provider tries a read once more after the shutdown of the custodian of the provider in it"
+    (define owner (make-custodian))
+    (define reached (make-semaphore))
+    (define release (make-semaphore))
+    (call-with-canned-node
+     (list (held-body reached release (result-body 1 "a")))
+     #:connect (pooled-under owner (lambda (url) (url->http-provider url #:retry #f)))
+     (lambda (p _seen)
+       (define slept '())
+       (define a
+         (parameterize ([current-retry-sleep (lambda (d) (set! slept (cons d slept)))])
+           (ask (retry-provider p) "a" #:method "eth_call")))
+       (sync reached)
+       (custodian-shutdown-all owner)
+       (semaphore-post release)
+       (define e (within 5 (lambda () (answer-of a))))
+       (check-pred exn:fail:web3:transport? e)
+       (check-eq? (exn:fail:web3:transport-stage e) 'connect)
+       (check-equal? (length slept) 1))))
+
   (test-case "a request in its TLS handshake stops when the provider's custodian is shut down"
     (define owner (make-custodian))
     (define reached (make-semaphore))

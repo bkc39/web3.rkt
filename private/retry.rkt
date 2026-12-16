@@ -3,7 +3,7 @@
 (require (only-in racket/contract -> ->* any/c contract-out)
          (only-in racket/generic define/generic)
          racket/match
-         (only-in racket/string string-contains? string-trim)
+         (only-in racket/string string-trim)
          (only-in "argument.rkt" argument/c closed-call/c count/c)
          "exn.rkt"
          (only-in "provider.rkt" gen:provider provider-close provider-request provider?))
@@ -100,7 +100,7 @@
   (hash-ref reads method #f))
 
 (define (send-method? method)
-  (string-contains? method "_send"))
+  (regexp-match? #rx"(?i:send)" method))
 
 (define (retryable-status? status)
   (and (memv status '(429 502 503 504)) #t))

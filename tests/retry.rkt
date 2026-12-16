@@ -116,6 +116,16 @@
       (check-eq? outcome e method)
       (check-equal? (list (calls node) slept) '(1 ()) method)))
 
+  (test-case "a method that sends is tried once under a policy that accepts every method"
+    (define everything (retry-policy #:retry-method? (lambda (_) #t)))
+    (for ([row (in-list '(("eth_sendRawTransaction" 1) ("eth_sendTransaction" 1)
+                          ("personal_signAndSendTransaction" 1) ("wallet_sendCalls" 1)
+                          ("evm_mine" 2)))])
+      (match-define (list method tries) row)
+      (define node (failing (http-failure 503)))
+      (run (lambda () (request node method #:policy everything)))
+      (check-equal? (calls node) tries method)))
+
   (define (after-header value #:max-delay [max-delay 30])
     (define e (http-failure 503 (list (cons "retry-after" value))))
     (define node (failing e))
@@ -238,13 +248,15 @@
       (check-true (< (/ full 2) d full) (format "~a of ~a" d full))))
 
   (test-case "a break while waiting between attempts ends the request at once"
-    (define called (make-semaphore))
-    (define node
-      (mock-provider (lambda (_method _params)
-                       (semaphore-post called)
-                       (raise (http-failure 503)))))
-    (define t (breakable-thread (lambda () (request node #:policy (retry-policy #:backoff 3600)))))
-    (sync called)
+    (define waiting (make-semaphore))
+    (define node (failing (http-failure 503)))
+    (define (wait seconds)
+      (semaphore-post waiting)
+      (sleep seconds))
+    (define t
+      (parameterize ([current-retry-sleep wait])
+        (breakable-thread (lambda () (request node #:policy (retry-policy #:backoff 3600))))))
+    (sync waiting)
     (break-thread t)
     (within 5 (lambda () (await-end t)))
     (check-equal? (calls node) 1))

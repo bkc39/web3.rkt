@@ -1147,8 +1147,8 @@ If the node answers with a @tt{Retry-After} header in seconds, the wait is at le
 if it asks for more than @racket[max-delay], the failure is raised at once.  After the last
 attempt, the last failure is raised.  A wait holds no connection, and a break ends it.
 
-A method with @tt{_send} in its name is always tried once, whatever @racket[retry-method?]
-says: sending it again could pay twice.
+A method with @tt{send} in its name, in upper or lower case, is always tried once, whatever
+@racket[retry-method?] says: sending it again could pay twice.
 
 @racketblock[
 (url->http-provider "https://node.example/rpc" #:retry (retry-policy #:attempts 3))]}
@@ -1160,7 +1160,9 @@ Recognizes values made by @racket[retry-policy].}
          retry-provider?]{
 A provider that sends each request through @racket[provider], retrying as @racket[policy]
 says.  @racket[provider-close] closes @racket[provider].  Around an HTTP provider, make that
-one with @racket[#:retry #f], or the attempts multiply.
+one with @racket[#:retry #f], or the attempts multiply.  A read cut off by the shutdown of that
+provider's custodian is tried once more, and raises @racket[exn:fail:web3:transport] at stage
+@racket['connect].
 
 @examples[#:eval provider-eval
           (define busy 2)
