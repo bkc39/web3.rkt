@@ -118,6 +118,7 @@
 ;; conservatively: anything else is raised as it came.
 (define (log-limit-error? e)
   (match e
+    [(struct* exn:fail:web3:rpc:http ([status 429])) #f]
     [(struct* exn:fail:web3:rpc ([method "eth_getLogs"] [code code] [rpc-message (? string? message)]))
      (and (not (regexp-match? never-retried message))
           (or (eqv? code -32005) (regexp-match? limit-exceeded message)))]

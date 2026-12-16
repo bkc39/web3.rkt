@@ -259,6 +259,20 @@
     (for ([e (in-list never-retried)])
       (check-false (log-limit-error? e) (exn-message e))))
 
+  (define (http-rpc-error status e)
+    (match-define (struct* exn:fail:web3:rpc ([method method] [code code] [rpc-message message])) e)
+    (exn:fail:web3:rpc:http (exn-message e) (current-continuation-marks)
+                            method code message #f status '()))
+
+  (test-case "a limit error sent with status 429 is a rate limit, and is raised"
+    (for ([e (in-list limit-errors)])
+      (check-false (log-limit-error? (http-rpc-error 429 e)) (exn-message e))
+      (check-true (log-limit-error? (http-rpc-error 500 e)) (exn-message e)))
+    (define limited (http-rpc-error 429 limit-error))
+    (define node (logs-node #:fail? (lambda (from to) #t) #:error limited))
+    (check-eq? (raised (lambda () (get-logs transfers #:provider node))) limited)
+    (check-equal? (length (mock-provider-calls node)) 1))
+
   (define (malformed-from thunk message)
     (define e (raised thunk))
     (check-pred exn:fail:web3? e)
