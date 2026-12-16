@@ -9,17 +9,21 @@
                   blame-context
                   blame-contract
                   blame-positive
+                  blame-swap
                   blame-value
                   build-chaperone-contract-property
                   build-compound-type-name
                   contract-first-order
+                  contract-name
                   contract-out
                   flat-contract?
                   get/build-late-neg-projection
+                  make-contract
                   make-exn:fail:contract:blame
                   non-empty-listof
                   or/c
-                  prop:chaperone-contract)
+                  prop:chaperone-contract
+                  raise-blame-error)
          (only-in racket/match == match match-define)
          (only-in racket/string string-join string-prefix? string-trim)
          (only-in setup/path-to-relative path->relative-string/library)
@@ -33,6 +37,7 @@
          address-refusal
          argument/c
          argument-contract?
+         closed-call/c
          (contract-out
           [argument-list/c
            (->* (any/c string? #:most exact-nonnegative-integer?)
@@ -61,6 +66,7 @@
     [(null? v) "an empty list"]
     [(list? v) (format "a list of ~a element~a" (length v) (if (= (length v) 1) "" "s"))]
     [(hash? v) "a hash table"]
+    [(path? v) "a path"]
     [else "a value of another kind"]))
 
 ;; private/opaque.rkt registers the describer that knows secret and public keys, since this module
@@ -90,19 +96,20 @@
    #:first-order (lambda (c) (argument-contract-accepts? c))
    #:late-neg-projection (lambda (c) (argument-contract-project c))))
 
-(define (raise-refusal blame neg v noun reason)
+(define (raise-refusal blame neg v noun reason #:conceal? [conceal? #f])
   (define complete (blame-add-missing-party blame neg))
-  (define message (refusal-message complete v (format "not ~a: ~a" noun reason)))
+  (define message (refusal-message complete v (format "not ~a: ~a" noun reason) conceal?))
   (raise (make-exn:fail:contract:blame message (current-continuation-marks) complete)))
 
-;; A #:project is a late-neg projection that refuses only through raise-refusal.
-(define (argument/c name noun accepts? reason #:project [project #f])
+;; A #:project is a late-neg projection that refuses only through raise-refusal.  A #:conceal?
+;; contract describes even a value that looks like an address.
+(define (argument/c name noun accepts? reason #:project [project #f] #:conceal? [conceal? #f])
   (define ((refusing blame) v neg)
-    (if (accepts? v) v (raise-refusal blame neg v noun (reason v))))
+    (if (accepts? v) v (raise-refusal blame neg v noun (reason v) #:conceal? conceal?)))
   (argument-contract name noun accepts? reason (or project refusing)))
 
-(define (shown v)
-  (if (and (string? v) (regexp-match? #px"^0x[0-9a-fA-F]{0,40}$" v))
+(define (shown v conceal?)
+  (if (and (not conceal?) (string? v) (regexp-match? #px"^0x[0-9a-fA-F]{0,40}$" v))
       (format "~s" v)
       (describer v)))
 
@@ -144,10 +151,10 @@
        (cons (format "field: ~a" field) (loop more outermost?))]
       [(cons context more) (cons (format "in: ~a" context) (loop more outermost?))])))
 
-(define (refusal-message blame v reason)
+(define (refusal-message blame v reason conceal?)
   (define details
     (append (where-lines (reverse (blame-context blame)) (blame-contract blame))
-            (list (format "given: ~a" (shown v))
+            (list (format "given: ~a" (shown v conceal?))
                   (format "blaming: ~a" (party-text (blame-positive blame))))))
   (string-join (cons (format "~a: ~a" (or (blame-value blame) "contract violation") reason)
                      (map (lambda (line) (string-append "  " line)) details))
@@ -215,3 +222,46 @@
         (each item neg))
       v))
   (argument/c name noun accepts? reason #:project project))
+
+(define (keywords-text kws)
+  (if (null? kws)
+      "no keyword arguments"
+      (string-append (if (null? (cdr kws)) "keyword " "keywords ")
+                     (string-join (map (lambda (k) (format "~a" k)) kws) ", "))))
+
+(define (count-text n)
+  (if (= n 1) "1 argument" (format "~a arguments" n)))
+
+(define (arity-text arity)
+  (cond
+    [(exact-integer? arity) (count-text arity)]
+    [(arity-at-least? arity) (format "at least ~a" (count-text (arity-at-least-value arity)))]
+    [else (string-join (map arity-text arity) " or ")]))
+
+;; Racket refuses an unknown keyword, a missing one or a wrong count of arguments with a message
+;; that prints every argument; a procedure under this contract refuses them naming none.
+(define (closed-call/c arrow)
+  (define project (get/build-late-neg-projection arrow))
+  (make-contract
+   #:name (contract-name arrow)
+   #:first-order (contract-first-order arrow)
+   #:late-neg-projection
+   (lambda (blame)
+     (define checked (project blame))
+     (lambda (f neg)
+       (define g (checked f neg))
+       (define-values (required accepted) (procedure-keywords g))
+       (define (refuse expected given)
+         (raise-blame-error (blame-swap blame) #:missing-party neg f
+                            '(expected: "~a" given: "~a") expected given))
+       (define (call kws kw-args . args)
+         (define unknown (and accepted (for/first ([k (in-list kws)] #:unless (memq k accepted)) k)))
+         (define missing (for/first ([k (in-list required)] #:unless (memq k kws)) k))
+         (cond
+           [unknown (refuse (keywords-text accepted) (format "keyword ~a" unknown))]
+           [missing (refuse (format "keyword ~a" missing) (format "no keyword ~a" missing))]
+           [(not (bitwise-bit-set? (procedure-arity-mask g) (length args)))
+            (refuse (arity-text (procedure-arity g)) (count-text (length args)))]
+           [else (keyword-apply g kws kw-args args)]))
+       (procedure-rename (make-keyword-procedure call (lambda args (apply call '() '() args)))
+                         (object-name f))))))

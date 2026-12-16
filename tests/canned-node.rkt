@@ -5,6 +5,7 @@
 ;; script, so the HTTP provider is tested without anvil.
 
 (require json
+         (only-in net/url string->url url-port)
          openssl
          racket/match
          racket/tcp
@@ -74,8 +75,7 @@
   (result-body (hash-ref request 'id) (car (hash-ref request 'params))))
 
 (define (node-port p)
-  (match-define (list _ digits) (regexp-match #px":([0-9]+)" (http-provider-url p)))
-  (string->number digits))
+  (url-port (string->url (http-provider-url p))))
 
 (define (where p)
   (format "127.0.0.1:~a" (node-port p)))
@@ -145,10 +145,15 @@
   (kill-thread sampler)
   most)
 
+(define (read-head-line in)
+  (define line (read-bytes-line in 'return-linefeed))
+  (if (eof-object? line) #"" line))
+
+;; Head lines are read as Latin-1, the octets the client sent.
 (define (read-request in)
   (define-values (length head)
     (for/fold ([n 0] [head '()] #:result (values n (reverse head)))
-              ([line (in-lines in 'return-linefeed)]
+              ([line (in-producer (lambda () (bytes->string/latin-1 (read-head-line in))))]
                #:break (string=? line ""))
       (match (regexp-match #px"^(?i:content-length): *([0-9]+)" line)
         [(list _ digits) (values (string->number digits) (cons line head))]
@@ -215,15 +220,16 @@
 
 (define test-pem (collection-file-path "test.pem" "openssl"))
 
-(define server-context
-  (let ([context (ssl-make-server-context 'auto)])
-    (ssl-load-certificate-chain! context test-pem)
-    (ssl-load-private-key! context test-pem)
-    context))
+(define (server-context certificate)
+  (match-define (list chain key) certificate)
+  (define context (ssl-make-server-context 'auto))
+  (ssl-load-certificate-chain! context chain)
+  (ssl-load-private-key! context key)
+  context)
 
 ;; A refused handshake waits for the client to end the connection, then
 ;; posts `refused`.
-(define (server-ports tls? in out refused)
+(define (server-ports tls? context in out refused)
   (cond
     [(not tls?) (values in out)]
     [else
@@ -234,12 +240,14 @@
                                   (tcp-abandon-port out)
                                   (semaphore-post refused)
                                   (values #f #f))])
-       (ports->ssl-ports in out #:mode 'accept #:context server-context #:close-original? #t))]))
+       (ports->ssl-ports in out #:mode 'accept #:context context #:close-original? #t))]))
 
 ;; `accepted` runs in each connection's thread before its handshake, and
-;; `serving` after it, before the first request is read.
+;; `serving` after it, before the first request is read.  `certificate`
+;; is the node's chain and key files.
 (define (call-with-canned-node replies proc
                                #:tls? [tls? #f]
+                               #:certificate [certificate (list test-pem test-pem)]
                                #:connect [connect url->http-provider]
                                #:path [path "/"]
                                #:heads [heads (box '())]
@@ -247,6 +255,7 @@
                                #:serving [serving void]
                                #:refused [refused (make-semaphore)])
   (define server-custodian (make-custodian))
+  (define context (and tls? (server-context certificate)))
   (define lock (make-semaphore 1))
   (define script replies)
   (define requests '())
@@ -282,7 +291,7 @@
             [_ (serve in out)])])]))
   (define (connection tcp-in tcp-out)
     (accepted)
-    (define-values (in out) (server-ports tls? tcp-in tcp-out refused))
+    (define-values (in out) (server-ports tls? context tcp-in tcp-out refused))
     (when in
       (serving)
       (define closed! (serve in out))

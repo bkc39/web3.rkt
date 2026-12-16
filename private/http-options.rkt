@@ -1,0 +1,181 @@
+#lang racket/base
+
+(require (only-in net/base64 base64-encode)
+         (only-in net/url string->url url-host url-port url-scheme)
+         (only-in openssl ssl-client-context? ssl-load-verify-source! ssl-make-client-context
+                  ssl-set-verify! ssl-set-verify-hostname!)
+         (only-in racket/contract unsupplied-arg?)
+         (only-in racket/list check-duplicates)
+         racket/match
+         (only-in "argument.rkt" argument/c)
+         (only-in "exn.rkt" raise-web3-error))
+
+(provide ca-file/c
+         ca-file->ssl-context
+         headers/c
+         http-url/c
+         https-url?
+         max-connections/c
+         request-header-lines
+         ssl-context/c
+         timeout/c)
+
+;;;; URLs
+
+(define (string->url/maybe v)
+  (and (string? v)
+       (with-handlers ([exn:fail? (lambda (_) #f)])
+         (string->url v))))
+
+(define (http-url-refusal v)
+  (define u (string->url/maybe v))
+  (define port (and u (url-port u)))
+  (cond
+    [(not (string? v)) "not a string"]
+    [(not u) "not a URL"]
+    [(not (member (url-scheme u) '("http" "https"))) "its scheme is neither http nor https"]
+    [(member (url-host u) '(#f "")) "it has no host"]
+    [(and port (not (<= 1 port 65535))) "its port is not between 1 and 65535"]
+    [else #f]))
+
+(define http-url/c
+  (argument/c 'http-url/c "an http or https URL" (lambda (v) (not (http-url-refusal v)))
+              http-url-refusal #:conceal? #t))
+
+;; Called only on a URL http-url/c has accepted.
+(define (https-url? url-string)
+  (equal? "https" (url-scheme (string->url url-string))))
+
+;; The user-info as string->url splits it from the host, percent-decoded to the bytes it names.
+(define (url-credentials url-string)
+  (match (regexp-match #rx"^[^:/?#]*://([^/?#@]+)@" url-string)
+    [(list _ user-info)
+     (match-define (list _ user password) (regexp-match #rx"^([^:]*)(?::(.*))?$" user-info))
+     (bytes-append (percent-decode user) #":" (percent-decode (or password "")))]
+    [#f #f]))
+
+(define (percent-decode s)
+  (regexp-replace* #rx#"%([0-9a-fA-F][0-9a-fA-F])"
+                   (string->bytes/utf-8 s)
+                   (lambda (_ hex) (bytes (string->number (bytes->string/latin-1 hex) 16)))))
+
+;;;; headers
+
+(define provider-headers
+  '("accept-encoding" "connection" "content-length" "host" "transfer-encoding"))
+
+(define (token? s)
+  (regexp-match? #px"^[-!#$%&'*+.^_`|~0-9A-Za-z]+$" s))
+
+(define (beyond-latin-1? s)
+  (for/or ([c (in-string s)])
+    (> (char->integer c) 255)))
+
+;; A name that is not a token is described, never shown: it may be a whole header line.
+(define (header-refusal credentials? name value)
+  (define lower (string-downcase name))
+  (cond
+    [(not (token? name)) "a header name is not an HTTP token"]
+    [(member lower provider-headers) (format "header ~s is the provider's own" name)]
+    [(and credentials? (equal? lower "authorization"))
+     (format "header ~s is given and the URL carries credentials" name)]
+    [(not (string? value)) (format "the value of header ~s is not a string" name)]
+    [(regexp-match? #rx"[\r\n\0]" value)
+     (format "the value of header ~s contains a CR, LF or NUL" name)]
+    [(beyond-latin-1? value) (format "the value of header ~s has a character beyond Latin-1" name)]
+    [else #f]))
+
+(define (headers-refusal credentials? v)
+  (define names (and (hash? v) (immutable? v) (hash-keys v)))
+  (define sorted (and names (andmap string? names) (sort names string<?)))
+  (cond
+    [(not names) "not an immutable hash table"]
+    [(not sorted) "a header name is not a string"]
+    [(for/or ([name (in-list sorted)])
+       (header-refusal credentials? name (hash-ref v name)))]
+    [(check-duplicates sorted string-ci=?)
+     => (lambda (name) (format "header ~s is given twice, ignoring case" name))]
+    [else #f]))
+
+(define (headers/c url-string)
+  (define credentials? (and (url-credentials url-string) #t))
+  (define (refusal v)
+    (headers-refusal credentials? v))
+  (argument/c 'headers/c "request headers" (lambda (v) (not (refusal v))) refusal))
+
+;; The caller's Content-Type replaces the default, and net/http-client adds its User-Agent only
+;; when no line names one.
+(define (request-header-lines url-string headers)
+  (define given
+    (for/hash ([(name value) (in-hash headers)])
+      (values (string-downcase name) (cons name value))))
+  (define content-type (hash-ref given "content-type" '("Content-Type" . "application/json")))
+  (define authorization
+    (match (url-credentials url-string)
+      [#f '()]
+      [credentials
+       (list (cons "Authorization"
+                   (string-append "Basic "
+                                  (bytes->string/latin-1 (base64-encode credentials #"")))))]))
+  (define others
+    (sort (for/list ([(lower header) (in-hash given)]
+                     #:unless (equal? lower "content-type"))
+            header)
+          string<?
+          #:key car))
+  (for/list ([header (in-list (cons content-type (append authorization others)))])
+    (bytes-append (string->bytes/latin-1 (car header)) #": " (string->bytes/latin-1 (cdr header)))))
+
+;;;; the other arguments, described and never shown like the rest
+
+(define (refusing noun accepts? reason)
+  (argument/c (string->symbol noun) noun accepts? (lambda (_) reason)))
+
+(define max-connections/c
+  (refusing "a count of connections" exact-positive-integer? "not an exact positive integer"))
+
+(define timeout/c
+  (refusing "a timeout"
+            (lambda (v) (or (not v) (and (real? v) (positive? v))))
+            "neither #f nor a positive real number"))
+
+(define (ssl-context/c url-string)
+  (if (https-url? url-string)
+      (refusing "a TLS context" ssl-client-context? "not a client context")
+      (refusing "a TLS context" (lambda (_) #f) "given with an http URL")))
+
+;;;; certificate authorities
+
+(define (ca-file-refusal url-string ssl-context v)
+  (cond
+    [(not v) #f]
+    [(not (path-string? v)) "not a path or a string"]
+    [(not (unsupplied-arg? ssl-context)) "given together with #:ssl-context"]
+    [(not (https-url? url-string)) "given with an http URL"]
+    [else #f]))
+
+(define (ca-file/c url-string ssl-context)
+  (define (refusal v)
+    (ca-file-refusal url-string ssl-context v))
+  (argument/c 'ca-file/c "a certificate authority file" (lambda (v) (not (refusal v))) refusal))
+
+(define (readable? path)
+  (with-handlers ([exn:fail? (lambda (_) #f)])
+    (and (memq 'read (file-or-directory-permissions path)) #t)))
+
+(define (ca-file->ssl-context path)
+  (define complete (path->complete-path path))
+  (define context (ssl-make-client-context 'auto))
+  (define loaded?
+    (and (readable? complete)
+         (with-handlers ([exn:fail? (lambda (_) #f)])
+           (ssl-load-verify-source! context
+                                    (if (directory-exists? complete)
+                                        (list 'directory complete)
+                                        complete))
+           #t)))
+  (unless loaded?
+    (raise-web3-error 'url->http-provider "cannot read the certificate authority file ~a" path))
+  (ssl-set-verify! context #t)
+  (ssl-set-verify-hostname! context #t)
+  context)

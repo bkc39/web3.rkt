@@ -1,0 +1,375 @@
+#lang racket/base
+
+;; The HTTP provider's request headers, credentials in the URL and
+;; certificate authority files, against canned-node.rkt's node.
+
+(module+ test
+  (require (only-in net/base64 base64-encode)
+           racket/file
+           racket/list
+           racket/match
+           racket/runtime-path
+           racket/string
+           racket/tcp
+           (only-in openssl ssl-make-client-context)
+           (only-in racket/contract exn:fail:contract:blame?)
+           rackunit
+           web3
+           "canned-node.rkt"
+           (only-in "util.rkt" raised))
+
+  (define-runtime-path certs "certs")
+
+  (define ca-pem (build-path certs "ca.pem"))
+  (define ca-dir (build-path certs "ca-dir"))
+  (define node-certificate
+    (list (build-path certs "node.pem") (build-path certs "node-test-key.pem")))
+
+  (define (with-user-info url user-info)
+    (string-replace url "://" (string-append "://" user-info "@") #:all? #f))
+
+  (define (header-lines heads name)
+    (for*/list ([head (in-list heads)]
+                [line (in-list head)]
+                #:when (regexp-match? (pregexp (string-append "^(?i:" (regexp-quote name) "):"))
+                                      line))
+      line))
+
+  (define (basic credentials)
+    (string-append "Authorization: Basic "
+                   (bytes->string/latin-1 (base64-encode credentials #""))))
+
+  (define (send-once connect)
+    (define heads (box '()))
+    (call-with-canned-node
+     (list (result-body 1 "0x7a69"))
+     #:connect connect
+     #:heads heads
+     (lambda (p _seen)
+       (check-equal? (rpc-call "eth_chainId" '() #:provider p) "0x7a69")))
+    (unbox heads))
+
+  ;; H1
+  (test-case "HTTP headers: the node sees each header from #:headers"
+    (define headers (hash "X-Api-Key" "k3y" "x-trace" " a b\tc" "X-Latin" "caf\u00e9" "X-Empty" ""))
+    (define heads (send-once (lambda (url) (url->http-provider url #:headers headers))))
+    (for ([(name value) (in-hash headers)])
+      (check-equal? (header-lines heads name) (list (format "~a: ~a" name value)) name))
+    (check-equal? (header-lines heads "Authorization") '()))
+
+  ;; H2
+  (test-case "HTTP headers: one Content-Type and one User-Agent, the caller's"
+    (for ([row (in-list `((,(hash "content-type" "application/json; charset=utf-8"
+                                  "User-Agent" "probe/1")
+                           ("content-type: application/json; charset=utf-8")
+                           ("User-Agent: probe/1"))
+                          (,(hash "User-Agent" "") ("Content-Type: application/json")
+                                                   ("User-Agent: "))))])
+      (match-define (list headers content-type user-agent) row)
+      (define heads (send-once (lambda (url) (url->http-provider url #:headers headers))))
+      (check-equal? (header-lines heads "Content-Type") content-type)
+      (check-equal? (header-lines heads "User-Agent") user-agent))
+    (define heads (send-once url->http-provider))
+    (check-equal? (header-lines heads "Content-Type") '("Content-Type: application/json"))
+    (check-match (header-lines heads "User-Agent") (list (pregexp #px"^User-Agent: Racket/"))))
+
+  ;; H3
+  (test-case "HTTP credentials: the URL's user-info is sent as Basic credentials"
+    (for ([row (in-list `(("al%40ce:p%3Ass" #"al@ce:p:ss")
+                          ("user" #"user:")
+                          ("user:" #"user:")
+                          (":pass" #":pass")
+                          ("user:pa:ss" #"user:pa:ss")
+                          ("%C3%BCser:p%C3%A4ss" ,(string->bytes/utf-8 "\u00fcser:p\u00e4ss"))
+                          ("\u00fcser:p\u00e4ss" ,(string->bytes/utf-8 "\u00fcser:p\u00e4ss"))
+                          ("u:%FF%0D%0A" #"u:\377\r\n")))])
+      (match-define (list user-info credentials) row)
+      (define heads
+        (send-once (lambda (url)
+                     (url->http-provider (with-user-info url user-info)
+                                         #:headers (hash "X-Other" "1")))))
+      (check-equal? (header-lines heads "Authorization") (list (basic credentials)) user-info)))
+
+  (test-case "HTTP credentials: an Authorization header is sent as given when the URL has none"
+    (define heads
+      (send-once (lambda (url)
+                   (url->http-provider url #:headers (hash "authorization" "Bearer t0ken")))))
+    (check-equal? (header-lines heads "Authorization") '("authorization: Bearer t0ken")))
+
+  (define secret "v4lue-s3cret")
+  (define secret-url "http://127.0.0.1:1/v3/url-s3cret?apikey=query-s3cret")
+
+  (define (blames-here? e)
+    (and (exn:fail:contract:blame? e)
+         (regexp-match? #rx"blaming: [^\n]*tests/http-headers[.]rkt" (exn-message e))))
+
+  (define (check-message e expected)
+    (check-pred blames-here? e)
+    (check-equal? (regexp-replace #rx"\n  blaming: [^\n]*$" (exn-message e) "") expected))
+
+  (define (check-refused e reason secrets)
+    (check-pred blames-here? e)
+    (check-true (string-contains? (exn-message e) reason) (exn-message e))
+    (for ([s (in-list secrets)])
+      (check-false (string-contains? (exn-message e) s) s)))
+
+  ;; H4
+  (test-case "HTTP headers: each refusal names the header, never its value or the URL"
+    (for ([row (in-list
+                `((,(hash "X-Key" (string-append secret "\r\nX-Evil: 1"))
+                   "the value of header \"X-Key\" contains a CR, LF or NUL")
+                  (,(hash "X-Key" (string-append secret "\n"))
+                   "the value of header \"X-Key\" contains a CR, LF or NUL")
+                  (,(hash "X-Key" (string-append secret "\u0000"))
+                   "the value of header \"X-Key\" contains a CR, LF or NUL")
+                  (,(hash "X-Key" (string-append secret "\u20ac"))
+                   "the value of header \"X-Key\" has a character beyond Latin-1")
+                  (,(hash "X-Key" secret "x-key" secret) "is given twice, ignoring case")
+                  (,(hash "host" secret) "header \"host\" is the provider's own")
+                  (,(hash "Content-Length" secret)
+                   "header \"Content-Length\" is the provider's own")
+                  (,(hash "TRANSFER-ENCODING" secret)
+                   "header \"TRANSFER-ENCODING\" is the provider's own")
+                  (,(hash "Connection" secret) "header \"Connection\" is the provider's own")
+                  (,(hash "Accept-Encoding" secret)
+                   "header \"Accept-Encoding\" is the provider's own")
+                  (,(hash "X Key" secret) "a header name is not an HTTP token")
+                  (,(hash (string-append "Authorization: Bearer " secret) "x")
+                   "a header name is not an HTTP token")
+                  (,(hash "" secret) "a header name is not an HTTP token")
+                  (,(hash "X-Key" 42) "the value of header \"X-Key\" is not a string")
+                  (,(hash 'X-Key secret) "a header name is not a string")
+                  (,(make-hash (list (cons "X-Key" secret))) "not an immutable hash table")
+                  (,(list (cons "X-Key" secret)) "not an immutable hash table")))])
+      (match-define (list headers reason) row)
+      (check-refused (raised (lambda () (url->http-provider secret-url #:headers headers)))
+                     reason
+                     (list secret "url-s3cret" "query-s3cret"))))
+
+  (test-case "HTTP headers: Authorization is refused when the URL carries credentials"
+    (for ([user-info (in-list '("us3r:pa55w0rd" "us3r" "us3r:"))])
+      (define e
+        (raised (lambda ()
+                  (url->http-provider (with-user-info secret-url user-info)
+                                      #:headers (hash "Authorization" secret)))))
+      (check-refused e "header \"Authorization\" is given and the URL carries credentials"
+                     (list secret "us3r" "pa55w0rd" "url-s3cret"))))
+
+  (test-case "HTTP headers: a refusal's whole message"
+    (check-message
+     (raised (lambda ()
+               (url->http-provider secret-url #:headers (hash "X-Key" (string-append secret "\n")))))
+     (string-append "url->http-provider: not request headers: "
+                    "the value of header \"X-Key\" contains a CR, LF or NUL\n"
+                    "  argument: #:headers\n"
+                    "  given: a hash table")))
+
+  ;; H5
+  (test-case "HTTP URLs: a URL that is not http or https, has no host or will not parse is refused unseen"
+    (for ([row (in-list '(("ftp://127.0.0.1/s3cr3t" "its scheme is neither http nor https")
+                          ("s3cr3t" "its scheme is neither http nor https")
+                          ("http:///s3cr3t" "it has no host")
+                          ("http:s3cr3t" "it has no host")
+                          ("http://h:notaport/s3cr3t" "not a URL")
+                          ("http://h:1:2/s3cr3t" "not a URL")
+                          ("http://127.0.0.1:0/s3cr3t" "its port is not between 1 and 65535")
+                          ("http://127.0.0.1:65536/s3cr3t" "its port is not between 1 and 65535")
+                          ("0x5ec3e7" "its scheme is neither http nor https")
+                          (42 "not a string")))])
+      (match-define (list url reason) row)
+      (check-refused (raised (lambda () (url->http-provider url))) reason '("s3cr3t" "5ec3e7")))
+    (check-message (raised (lambda () (url->http-provider "ftp://h/s3cr3t")))
+                   (string-append "url->http-provider: not an http or https URL: "
+                                  "its scheme is neither http nor https\n"
+                                  "  argument: 1st\n"
+                                  "  given: a string of 14 characters")))
+
+  (test-case "HTTP URLs: no refusal of url->http-provider's arguments shows the URL or a header"
+    (define url (with-user-info secret-url "us3r:pa55w0rd"))
+    (define https (string-replace url "http:" "https:"))
+    (define headers (hash "X-Api-Key" secret))
+    (for ([call (in-list
+                 (list (lambda () (url->http-provider url #:headers headers #:timeout -1))
+                       (lambda () (url->http-provider url #:headers headers #:max-connections 0))
+                       (lambda () (url->http-provider url #:headers headers
+                                                      #:ssl-context (ssl-make-client-context)))
+                       (lambda () (url->http-provider https #:headers headers #:ssl-context secret))
+                       (lambda () (url->http-provider https #:headers headers #:ca-file 42))
+                       (lambda () (url->http-provider url #:header headers))
+                       (lambda () (url->http-provider url headers))
+                       (lambda () (url->http-provider #:headers headers))
+                       (lambda () (keyword-apply url->http-provider '(#:headerz) (list headers)
+                                                 (list url)))))])
+      (define e (raised call))
+      (check-pred blames-here? e)
+      (for ([s (in-list (list secret "us3r" "pa55w0rd" "url-s3cret" "query-s3cret"))])
+        (check-false (string-contains? (exn-message e) s) (exn-message e)))))
+
+  (test-case "HTTP URLs: an unknown keyword's whole message"
+    (define message
+      (exn-message (raised (lambda () (url->http-provider secret-url #:header (hash))))))
+    (check-regexp-match
+     (pregexp (string-append "^url->http-provider: contract violation\n"
+                             "  expected: keywords #:ca-file, #:headers, #:max-connections, "
+                             "#:ssl-context, #:timeout\n"
+                             "  given: keyword #:header\n"))
+     message))
+
+  ;; H6
+  (define user-info "us3r:pa55w0rd")
+  (define header-secret "h3ader-s3cret")
+  (define secrets
+    (list "us3r" "pa55w0rd" header-secret "url-s3cret" "query-s3cret"
+          (bytes->string/latin-1 (base64-encode #"us3r:pa55w0rd" #""))))
+
+  (define (printed e)
+    (define displayed (open-output-string))
+    (parameterize ([current-error-port displayed])
+      ((error-display-handler) (exn-message e) e))
+    (append (list (exn-message e) (format "~v" e) (format "~s" e) (format "~e" e)
+                  (get-output-string displayed))
+            (match e
+              [(exn:fail:web3:transport _ _ _ _ _ _ (? exn? cause)) (printed cause)]
+              [_ '()])))
+
+  (define (check-unseen texts)
+    (for* ([text (in-list texts)]
+           [s (in-list secrets)])
+      (check-false (string-contains? text s) text)))
+
+  ;; Runs `thunk`, returning what it printed to the error port or logged, and its exceptions.
+  (define (watched thunk)
+    (define receiver (make-log-receiver (current-logger) 'debug))
+    (define errors (open-output-string))
+    (define raised-list (parameterize ([current-error-port errors]) (thunk)))
+    (define logged
+      (let drain ()
+        (match (sync/timeout 0 receiver)
+          [(vector _ message data _) (list* message (format "~s" data) (drain))]
+          [#f '()])))
+    (values (cons (get-output-string errors) logged) raised-list))
+
+  (define (secret-provider url #:timeout [timeout 30])
+    (url->http-provider (with-user-info url user-info)
+                        #:headers (hash "X-Api-Key" header-secret)
+                        #:timeout timeout))
+
+  (test-case "HTTP credentials: no failure shows the password, a header value or the URL"
+    (define-values (outputs failures)
+      (watched
+       (lambda ()
+         (define closed-port
+           (let ([listener (tcp-listen 0 4 #t "127.0.0.1")])
+             (define-values (_host port _rhost _rport) (tcp-addresses listener #t))
+             (tcp-close listener)
+             port))
+         (define refused
+           (secret-provider (format "http://127.0.0.1:~a/v3/url-s3cret?apikey=query-s3cret"
+                                    closed-port)))
+         (define kinds
+           (list (answer 429 (list (string-append "X-Echo: " header-secret)) "<p>no</p>")
+                 (answer 200 '() "<p>not JSON-RPC</p>")
+                 (lambda (r) (answer 500 '() (error-body (hash-ref r 'id) -32000 "limit")))
+                 (lambda (r) (error-body (hash-ref r 'id) -32000 "limit"))
+                 (result-body 999 "0x1")
+                 (raw #"garbage\r\n\r\n")
+                 (raw #"")
+                 (raw #"HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n{\"x\"")
+                 (held (make-semaphore) (make-semaphore) "never")))
+         (define failures
+           (call-with-canned-node
+            kinds
+            #:path "/v3/url-s3cret?apikey=query-s3cret"
+            #:connect (lambda (url) (secret-provider url #:timeout 1))
+            (lambda (p _seen)
+              (check-unseen (list (format "~v" p) (format "~s" p) (format "~a" p)))
+              (for/list ([_ (in-list kinds)])
+                (failed-call p)))))
+         (define tls-failure
+           (call-with-canned-node
+            '()
+            #:tls? #t
+            #:path "/v3/url-s3cret?apikey=query-s3cret"
+            #:connect secret-provider
+            (lambda (p _seen) (failed-call p))))
+         (list* (failed-call refused) tls-failure failures))))
+    (check-equal? (map (lambda (e)
+                         (cond
+                           [(exn:fail:web3:timeout? e) 'timeout]
+                           [(exn:fail:web3:transport? e) (exn:fail:web3:transport-stage e)]
+                           [(exn:fail:web3:rpc:http? e) 'rpc:http]
+                           [(exn:fail:web3:rpc? e) 'rpc]
+                           [(exn:fail:web3:http? e) 'http]
+                           [else 'web3]))
+                       failures)
+                  '(connect tls http web3 rpc:http rpc web3 web3 response body timeout))
+    (check-unseen outputs)
+    (for ([e (in-list failures)])
+      (check-unseen (printed e))))
+
+  (test-case "HTTP credentials: the provider is printed without its URL; http-provider-url gives it whole"
+    (define url (with-user-info secret-url user-info))
+    (define p (url->http-provider url #:headers (hash "X-Api-Key" header-secret)))
+    (check-unseen (list (format "~v" p) (format "~s" p) (format "~a" p)))
+    (check-equal? (http-provider-url p) url))
+
+  ;; H7
+  (define (tls-outcome #:certificate [certificate node-certificate] connect)
+    (call-with-canned-node
+     (list (result-body 1 "0x7a69"))
+     #:tls? #t
+     #:certificate certificate
+     #:connect connect
+     (lambda (p seen)
+       (with-handlers ([exn:fail:web3:transport?
+                        (lambda (e)
+                          (define-values (requests _connections) (seen))
+                          (list (exn:fail:web3:transport-stage e) (length requests)))])
+         (rpc-call "eth_chainId" '() #:provider p)))))
+
+  (test-case "HTTPS: #:ca-file trusts the node its authority signed, and the default context does not"
+    (check-equal? (tls-outcome (lambda (url) (url->http-provider url #:ca-file ca-pem))) "0x7a69")
+    (check-equal? (tls-outcome (lambda (url) (url->http-provider url #:ca-file (path->string ca-pem))))
+                  "0x7a69")
+    (check-equal? (tls-outcome (lambda (url) (url->http-provider url #:ca-file ca-dir))) "0x7a69")
+    (check-equal? (tls-outcome url->http-provider) '(tls 0)))
+
+  (test-case "HTTPS: #:ca-file trusts only that file, and checks the host name"
+    (define self-signed (list test-pem test-pem))
+    (check-equal? (tls-outcome #:certificate self-signed
+                               (lambda (url) (url->http-provider url #:ca-file ca-pem)))
+                  '(tls 0))
+    (check-equal? (tls-outcome #:certificate self-signed
+                               (lambda (url) (url->http-provider url #:ca-file test-pem)))
+                  '(tls 0)))
+
+  ;; H8
+  (test-case "HTTPS: a certificate authority file that cannot be read is exn:fail:web3"
+    (define unreadable (make-temporary-file "web3-ca-~a.pem" ca-pem))
+    (file-or-directory-permissions unreadable 0)
+    (define not-pem (make-temporary-file "web3-ca-~a.pem"))
+    (with-output-to-file not-pem #:exists 'truncate (lambda () (display "not a certificate")))
+    (for ([path (in-list (list (build-path certs "missing.pem") unreadable not-pem))])
+      (define e (raised (lambda () (url->http-provider "https://127.0.0.1:1/" #:ca-file path))))
+      (check-pred exn:fail:web3? e)
+      (check-equal? (exn-message e)
+                    (format "url->http-provider: cannot read the certificate authority file ~a"
+                            path)))
+    (delete-file unreadable)
+    (delete-file not-pem))
+
+  ;; H9
+  (test-case "HTTPS: #:ca-file with #:ssl-context, or with an http URL, is refused"
+    (check-message
+     (raised (lambda ()
+               (url->http-provider "https://127.0.0.1:1/"
+                                   #:ssl-context (ssl-make-client-context)
+                                   #:ca-file ca-pem)))
+     (string-append "url->http-provider: not a certificate authority file: "
+                    "given together with #:ssl-context\n"
+                    "  argument: #:ca-file\n"
+                    "  given: a path"))
+    (check-refused (raised (lambda () (url->http-provider "http://127.0.0.1:1/" #:ca-file "ca.pem")))
+                   "not a certificate authority file: given with an http URL"
+                   '())
+    (check-not-exn (lambda () (url->http-provider "http://127.0.0.1:1/" #:ca-file #f)))))

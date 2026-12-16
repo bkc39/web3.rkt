@@ -1028,8 +1028,11 @@ the function's arguments before their conversion, in their specs' order.
 @subsection{HTTP Providers}
 
 @defproc[(url->http-provider [url string?]
+                             [#:headers headers (and/c (hash/c string? string?) immutable?)
+                              (hash)]
                              [#:ssl-context ssl-context ssl-client-context?
                               (ssl-secure-client-context)]
+                             [#:ca-file ca-file (or/c #f path-string?) #f]
                              [#:max-connections max-connections exact-positive-integer? 10]
                              [#:timeout timeout (or/c #f (and/c real? positive?)) 30])
          http-provider?]{
@@ -1038,12 +1041,30 @@ Returns a provider that sends JSON-RPC requests to @racket[url] over
 HTTP or HTTPS.  The path and query of @racket[url] are kept, so URLs
 that carry an API key in their path work as given.
 
+@racket[url] is an @tt{http} or @tt{https} URL with a host and, if it names one, a port from 1
+to 65535.  Its user-info, percent-decoded and split at the first @litchar{:}, is sent as
+@tt{Authorization: Basic} credentials.  Each of @racket[headers] is sent with every request, its
+name and value as Latin-1 octets; a @tt{Content-Type} or @tt{User-Agent} among them replaces the
+provider's (@tt{application/json} and @tt{net/http-client}'s).  A name that is not an
+HTTP token, two names equal ignoring case, @tt{Host}, @tt{Content-Length},
+@tt{Transfer-Encoding}, @tt{Connection}, @tt{Accept-Encoding}, @tt{Authorization} when
+@racket[url] has user-info, and a value with a CR, LF, NUL or a character beyond Latin-1 are
+refused.  A refused argument is described, never shown, and a refused header is named by its name
+alone; no message names the URL, the password or a header value.
+
+@racketblock[
+(url->http-provider "https://alice:s3cret@node.example/rpc"
+                    #:headers (hash "X-Api-Key" api-key))]
+
 An @tt{https} URL's connections use @racket[ssl-context], by default
 @racket[(ssl-secure-client-context)] as called when the provider is made: it checks the
 certificate against @racket[(ssl-default-verify-sources)] and the host name.  A refused
 handshake sends nothing and raises @racket[exn:fail:web3:transport] naming the host and port.
-A context from @racket[ssl-make-client-context] trusts a private certificate authority, or, with
-nothing loaded, any certificate.  An @tt{http} URL takes no @racket[ssl-context].
+With @racket[ca-file], a PEM file or a directory of hashed certificates, connections trust only
+the certificate authorities it holds, and check the host name; one that cannot be read raises
+@racket[exn:fail:web3] when the provider is made.  A context from @racket[ssl-make-client-context]
+with nothing loaded trusts any certificate.  An @tt{http} URL takes neither @racket[ssl-context]
+nor @racket[ca-file], and they cannot be given together.
 
 A failure to reach the node raises @racket[exn:fail:web3:transport], whose stage says how
 far the request got; an answer cut short, including a body shorter than its
@@ -1082,11 +1103,7 @@ requests in flight in threads that outlive it raise
 raises @racket[exn:fail:web3].
 
 @racketblock[
-(define private-ca (ssl-make-client-context 'auto))
-(ssl-load-verify-source! private-ca "ca.pem")
-(ssl-set-verify! private-ca #t)
-(ssl-set-verify-hostname! private-ca #t)
-(url->http-provider "https://node.internal:8545" #:ssl-context private-ca)]
+(url->http-provider "https://node.internal:8545" #:ca-file "ca.pem")]
 
 @examples[#:eval provider-eval
           (url->http-provider "https://127.0.0.1:8545"
@@ -1096,7 +1113,8 @@ raises @racket[exn:fail:web3].
 Recognizes providers made by @racket[url->http-provider].}
 
 @defproc[(http-provider-url [provider http-provider?]) string?]{
-The URL that @racket[provider] was made from.}
+The URL that @racket[provider] was made from, as given: with its user-info, path and query, so
+it holds whatever secret they do.  The provider prints as @racketresultfont{#<http-provider>}.}
 
 @subsection{Writing a Provider}
 

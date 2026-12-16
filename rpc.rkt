@@ -12,9 +12,19 @@
          racket/string
          (only-in syntax/location quote-module-name quote-srcloc)
          syntax/parse/define
+         (only-in "private/argument.rkt" closed-call/c)
          "private/exn.rkt"
          "private/hex.rkt"
          "private/http.rkt"
+         (only-in "private/http-options.rkt"
+                  ca-file/c
+                  ca-file->ssl-context
+                  headers/c
+                  http-url/c
+                  max-connections/c
+                  request-header-lines
+                  ssl-context/c
+                  timeout/c)
          "private/jsonrpc.rkt"
          "private/pool.rkt"
          (for-syntax casemate
@@ -40,13 +50,14 @@
           [rename close-provider provider-close (-> provider? void?)]
           [current-provider (parameter/c (or/c #f provider?))]
           [url->http-provider
-           (->i ([url string?])
-                (#:ssl-context [ssl-context (url) (if (https-url? url)
-                                                      ssl-client-context?
-                                                      ssl-context-needs-https)]
-                 #:max-connections [max-connections exact-positive-integer?]
-                 #:timeout [timeout timeout/c])
-                [_ http-provider?])]
+           (closed-call/c
+            (->i ([url http-url/c])
+                 (#:headers [headers (url) (headers/c url)]
+                  #:ssl-context [ssl-context (url) (ssl-context/c url)]
+                  #:ca-file [ca-file (url ssl-context) (ca-file/c url ssl-context)]
+                  #:max-connections [max-connections max-connections/c]
+                  #:timeout [timeout timeout/c])
+                 [_ http-provider?]))]
           [http-provider-url (-> http-provider? string?)]
           [mock-provider (-> mock-handler/c mock-provider?)]
           [mock-provider-calls (-> mock-provider? (listof (cons/c string? list?)))]
@@ -121,16 +132,10 @@
 (define (https-scheme? u)
   (equal? "https" (url-scheme u)))
 
-(define (https-url? url-string)
-  (https-scheme? (string->url url-string)))
-
-(define timeout/c (flat-named-contract 'timeout/c (or/c #f (and/c real? positive?))))
-
-(define ssl-context-needs-https
-  (flat-named-contract "#:ssl-context needs an https URL" (lambda (_) #f)))
-
 (define (url->http-provider url-string
+                           #:headers [headers (hash)]
                            #:ssl-context [ssl-context #f]
+                           #:ca-file [ca-file #f]
                            #:max-connections [max-connections 10]
                            #:timeout [timeout 30])
   (define u (string->url url-string))
