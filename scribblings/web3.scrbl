@@ -1053,13 +1053,10 @@ JSON-RPC error.  A 2xx answer that is not a JSON-RPC response to the request rai
 @racket[exn:fail:web3].  Messages name the node's host and port, never the URL, a header or
 the body.
 
-Each request has @racket[timeout] seconds, from the call until the last byte of the answer:
-waiting for a free connection, connecting, the handshake, writing the request and reading the
-answer, one deadline over them all.  When it passes, the connection is closed, its slot is freed
-and the request raises @racket[exn:fail:web3:timeout] at the stage it reached.  An answer read
-whole as the deadline passes is returned.  With @racket[#f] or @racket[+inf.0] a request waits
-as long as it takes.  A request that needs longer, such as a heavy trace, needs a provider with
-a longer @racket[timeout].
+Each request has @racket[timeout] seconds in all, from the call to the last byte of the answer.
+When they pass, its connection is closed and it raises @racket[exn:fail:web3:timeout] at the
+stage it had reached.  An answer read whole as they pass is returned.  With @racket[#f] or
+@racket[+inf.0] a request waits as long as it takes.
 
 @examples[#:eval provider-eval
           (with-handlers ([exn:fail:web3:transport? exn:fail:web3:transport-stage])
@@ -1075,10 +1072,11 @@ closed by @racket[provider-close] are replaced on the next request.
 Connections belong to a custodian made with the provider, under the custodian current when
 the provider was made, not to the custodian of the thread making a request.  A request whose
 thread is killed, directly or by a custodian shutdown, loses its connection, which is never
-reused and is closed by the provider's next request or by @racket[provider-close].  A broken
-request raises the break, and its connection is closed.  The other requests are untouched.
-A suspended request keeps its connection until it resumes or its deadline passes.  Once the custodian current when the
-provider was made is shut down, requests in flight in threads that outlive it raise
+reused and is closed by the provider's next request, by @racket[provider-close], or when the
+request's deadline passes.  A broken request raises the break, and its connection is closed.
+The other requests are untouched.  A suspended request keeps its connection until it resumes
+or its deadline passes.  Once the custodian current when the provider was made is shut down,
+requests in flight in threads that outlive it raise
 @racket[exn:fail:web3:transport] at the stage they reached and later ones at stage
 @racket['connect]; made under a custodian already shut down, @racket[url->http-provider]
 raises @racket[exn:fail:web3].
@@ -1205,11 +1203,8 @@ got:
 
 @defstruct*[(exn:fail:web3:timeout exn:fail:web3:transport)
             ([seconds (and/c real? positive?)])]{
-Raised when a request to a provider made by @racket[url->http-provider] takes more than its
-@racket[seconds].  @racket[stage] is the stage it had reached.  The message is
-@racket["method: no connection to host:port was free within seconds s"] at @racket['pool],
-@racket["method: could not connect to host:port within seconds s"] at @racket['connect] and
-@racket['tls], and @racket["method: host:port did not answer within seconds s"] after.}
+Raised when a request takes more than @racket[seconds].  @racket[stage] is the stage it had
+reached.}
 
 @defstruct*[(exn:fail:web3:http exn:fail:web3)
             ([method string?]
@@ -2474,10 +2469,10 @@ type 2 and another, the latest block decides: 2 when it has a base fee, else 0, 
 its receipt once mined.  While @racket[signer] signs, @racket[current-provider] is
 @racket[provider].  When filling or signing fails, or the transaction signed is not from the
 address it was filled for, nothing is sent.  The node's refusals, such as @tt{nonce too low},
-raise @racket[exn:fail:web3:rpc], with a revert decoded against @racket[errors].  Once the
-transaction may have left, a failure raises @racket[exn:fail:web3:sent] whose @racket[cause] is
-the error, as does a node that answers with another hash.  Waiting and failures are as for
-@racket[contract-send]: status 0 raises @racket[exn:fail:web3:transaction].
+raise @racket[exn:fail:web3:rpc], with a revert decoded against @racket[errors].  A send whose
+outcome is unknown, such as one the node answers with another hash, raises
+@racket[exn:fail:web3:sent].  Waiting and failures are as for @racket[contract-send]: status 0
+raises @racket[exn:fail:web3:transaction].
 
 Each call reads the pending nonce, so sends in a row from one signer get consecutive nonces.
 Sends from one signer in several threads at once may get the same one.}
@@ -2506,8 +2501,9 @@ fees, as for @racket[fill-transaction], and a revert there raises
 chain id only when @racket[chain-id] is given, and one other than the node's raises
 @racket[exn:fail:web3:fill].  Fields of a type other than @racket[type], or of two types, raise
 @racket[exn:fail:contract] before any request.  An answer that is not a hash raises
-@racket[exn:fail:web3:sent].  Waiting and failures are as for @racket[send-signed-transaction/receipt];
-a failed transaction is replayed without its nonce and fees.
+@racket[exn:fail:web3:sent].  Waiting and failures are as for
+@racket[send-signed-transaction/receipt]; a failed transaction is replayed without its nonce and
+fees.
 
 @examples[#:eval send-eval
           (define node-account
@@ -2576,32 +2572,31 @@ node's priority fee.  Nothing has been signed or sent.}
             ([tx-hash (or/c #f string?)]
              [transaction (or/c #f signed-transaction?)]
              [cause (or/c #f exn?)])]{
-Raised by the sends of this section, @racket[contract-send], @racket[deploy-contract] and the
-functions @racket[define-contract] makes when the transaction may have been sent and its outcome
-is unknown.  It may have been sent; send @racket[transaction] again rather than a new one, which
-can never pay twice.  The node refusing the same transaction as already known means the first
-one arrived.
+Raised by a send when the transaction may have been sent and its outcome is unknown.  Do not
+call the send again: that makes a new transaction, and both can be mined.  Send the same
+@racket[transaction] again, as below: it can only be mined once.  If the node answers that it
+already knows it, the first one arrived.  If it answers that the nonce is too low, a transaction
+with that nonce has been mined: look for the receipt of @racket[tx-hash].
 
-@racket[tx-hash] is the transaction's hash and @racket[transaction] the signed transaction; both
-are @racket[#f] when the node signed it and its answer to @tt{eth_sendTransaction} was lost.
-@racket[cause] is the error, unchanged, or @racket[#f] when the node answered something other
-than the hash.  @racket[exn->halt] and @racket[exn->abi-revert] return @racket[#f] for it.
+@racket[transaction] is @racket[#f] when the node signed the transaction, and @racket[tx-hash]
+is too when its answer was lost.  Then compare the account's nonce with what you expect before
+sending anything.
 
-Once the transaction has been handed to the provider, every failure is this, except those that
-say the node refused it or never got it, which are raised unchanged:
-@itemlist[
- @item{@racket[exn:fail:web3:rpc], unless it is an @racket[exn:fail:web3:rpc:http] with status
-       502, 503 or 504;}
- @item{@racket[exn:fail:web3:http] with a 4xx status;}
- @item{@racket[exn:fail:web3:transport], @racket[exn:fail:web3:timeout] included, at stage
-       @racket['pool], @racket['connect] or @racket['tls];}
- @item{@racket[exn:fail:contract], and breaks.}]
-Failing to wait for the receipt, and a receipt that cannot be read or has no status, are this
-too.  A transaction mined with status 0 raises @racket[exn:fail:web3:transaction].
+@racket[cause] is the error, or @racket[#f] when the node answered something other than the
+hash.
 
-The message is @racket["who: sent transaction hash, outcome unknown: message"], with the
-cause's message, or @racket["who: sent a transaction from address, outcome unknown: message"]
-when the node signed it, or @racket["who: sent transaction hash, but the node answered answer"].
+Failures that mean nothing was sent are raised unchanged: the node's refusals
+(@racket[exn:fail:web3:rpc]) and 4xx answers (@racket[exn:fail:web3:http]), and transport
+failures at stage @racket['pool], @racket['connect] or @racket['tls], timeouts included.  A
+JSON-RPC error with status 502, 503 or 504 comes from a gateway, not the node, and raises this.
+A break is raised unchanged, even if the transaction has left.  A transaction mined with status 0
+raises @racket[exn:fail:web3:transaction].  @racket[exn->halt] and @racket[exn->abi-revert]
+return @racket[#f] for this.
+
+The sends are @racket[send-signed-transaction], @racket[send-signed-transaction/receipt],
+@racket[send-transaction], @racket[send-transaction/receipt], @racket[contract-send],
+@racket[deploy-contract], @racket[deploy-contract/receipt], @racket[deploy-contract-instance]
+and the functions @racket[define-contract] makes.
 
 @examples[#:eval send-eval
           (define lost (box #t))
@@ -3543,14 +3538,15 @@ ended in.  A malformed or zero
 estimate raises @racket[exn:fail:web3] and nothing is sent.
 
 Once the transaction is sent, the receipt is awaited for up to 30 seconds.
-When sending, waiting or reading the receipt fails, it raises
-@racket[exn:fail:web3:sent] whose @racket[cause] is the error.
+The node's refusals are raised unchanged; a send whose outcome is unknown,
+such as one whose receipt never came, raises @racket[exn:fail:web3:sent].
 
 From a signer, the transaction is completed as by @racket[fill-transaction], with @racket[gas]
 as its gas limit and @racket[value] its value, so a @racket[gas] of 2@superscript{64} or more or
 a @racket[value] of 2@superscript{256} or more raises @racket[exn:fail:contract] before any
 request.  It is then signed by the signer and sent with @tt{eth_sendRawTransaction}.  From an
-address, the node signs it (@tt{eth_sendTransaction}).  Calls and estimates from a signer use its address.
+address, the node signs it (@tt{eth_sendTransaction}).  Calls and estimates from a signer use its
+address.
 
 @racketblock[
 (define receipt (contract-send token "transfer(address,uint256)" bob 250 #:from alice))

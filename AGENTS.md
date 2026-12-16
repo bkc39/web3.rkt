@@ -115,7 +115,10 @@ the `racket-deps` hash in `flake.nix` (the build prints the new one).
   until then or until its deadline passes.
 - A request runs in its caller's thread.  Only connecting runs in a
   thread of its own, which never writes to the node: a caller killed while
-  connecting has sent nothing.  No thread outlives its request.
+  connecting has sent nothing.  The pool owns the deadline: its alarm
+  thread ends with the request, but a killed caller's alarm and opener
+  stay, under the connection's custodian, until the provider's next
+  request, `provider-close` or the deadline closes it.
 - Once a send has handed the transaction to the provider, every failure is
   `exn:fail:web3:sent` except those `certainly-unsent?` in
   `private/sent.rkt` names; a failure it does not know counts as sent.
