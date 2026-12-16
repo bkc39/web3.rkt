@@ -1,12 +1,14 @@
 #lang racket/base
 
 ;; Once a transaction may have left, its outcome is unknown: failures are
-;; raised as exn:fail:web3:sent with the failure as its cause.
+;; raised as exn:fail:web3:sent with the failure as its cause, and breaks
+;; as exn:break:web3:sent.
 
 (require racket/match
          "exn.rkt")
 
 (provide call-after-sending
+         call-replaying
          call-sending
          sent-answer
          sent-from
@@ -23,32 +25,51 @@
     [(struct* exn:fail:web3:transport ([stage stage])) (and (memq stage '(pool connect tls)) #t)]
     [_ #f]))
 
+;; The breaks that end a program stay as they are: Racket and programs
+;; act on their types.
+(define (interruption? e)
+  (and (exn:break? e) (not (exn:break:hang-up? e)) (not (exn:break:terminate? e))))
+
+(define (call-raising-sent ->sent sent? thunk)
+  (with-handlers ([(lambda (e) (or (interruption? e) (sent? e)))
+                   (lambda (e) (raise (->sent e)))])
+    (begin0 (thunk)
+            ;; Raises a break held back while `thunk` had breaks disabled.
+            (break-enabled (break-enabled)))))
+
 (define (call-sending ->sent provider method send)
   (unless provider
     (raise-no-provider method))
-  (with-handlers ([(lambda (e) (and (exn:fail? e) (not (certainly-unsent? e))))
-                   (lambda (e) (raise (->sent e)))])
-    (send)))
+  (call-raising-sent ->sent
+                     (lambda (e) (and (exn:fail? e) (not (certainly-unsent? e))))
+                     send))
 
 (define (call-after-sending ->sent thunk)
-  (with-handlers ([exn:fail? (lambda (e) (raise (->sent e)))])
-    (thunk)))
+  (call-raising-sent ->sent exn:fail? thunk))
+
+(define (call-replaying ->sent thunk)
+  (call-raising-sent ->sent (lambda (_) #f) thunk))
 
 (define ((sent-transaction who tx-hash stx) cause)
-  (exn:fail:web3:sent (format "~a: sent transaction ~a, outcome unknown: ~a"
-                              who tx-hash (exn-message cause))
-                      (current-continuation-marks)
-                      tx-hash
-                      stx
-                      cause))
+  (sent who (format "transaction ~a" tx-hash) tx-hash stx cause))
 
 (define ((sent-from who address) cause)
-  (exn:fail:web3:sent (format "~a: sent a transaction from ~a, outcome unknown: ~a"
-                              who address (exn-message cause))
-                      (current-continuation-marks)
-                      #f
-                      #f
-                      cause))
+  (sent who (format "a transaction from ~a" address) #f #f cause))
+
+(define (sent who what tx-hash stx cause)
+  (match cause
+    [(exn:break _ marks continuation)
+     (exn:break:web3:sent (format "~a: interrupted, and ~a may have been sent" who what)
+                          marks
+                          continuation
+                          tx-hash
+                          stx)]
+    [_
+     (exn:fail:web3:sent (format "~a: sent ~a, outcome unknown: ~a" who what (exn-message cause))
+                         (current-continuation-marks)
+                         tx-hash
+                         stx
+                         cause)]))
 
 (define (sent-answer who tx-hash stx answer)
   (exn:fail:web3:sent (format "~a: sent transaction ~a, but the node answered ~e"

@@ -37,7 +37,8 @@
        #:rest list?
        result))
 
-(provide (struct-out exn:fail:web3:transaction)
+(provide (struct-out exn:break:web3:sent)
+         (struct-out exn:fail:web3:transaction)
          (struct-out exn:fail:web3:sent)
          define-contract
          contract-bindings-out

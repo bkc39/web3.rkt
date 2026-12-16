@@ -21,7 +21,8 @@
          (only-in "transaction.rkt" transaction?)
          (only-in (submod "transaction.rkt" internal) transaction-hash/c))
 
-(provide (struct-out exn:fail:web3:fill)
+(provide (struct-out exn:break:web3:sent)
+         (struct-out exn:fail:web3:fill)
          (struct-out exn:fail:web3:sent)
          (contract-out
           [call-transaction (filling-> from/c [#:block block-param/c] bytes?)]
