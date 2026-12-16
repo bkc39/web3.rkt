@@ -1,6 +1,4 @@
-;; The requests examples/17-mainnet.rkt makes, each with the answer a public
-;; Ethereum mainnet node gave at block 26641957 (0x1968625) on 2026-12-16.
-;; The swaps are four of the 26 in its answer.
+;; Recorded from Ethereum mainnet at block 26641957, with four of its 26 swaps.
 (("eth_blockNumber" () "0x1968625")
  ("eth_chainId" () "0x1")
  ("eth_call"

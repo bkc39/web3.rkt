@@ -26,11 +26,11 @@
     '("chain 1, block 26641957"
       "in the pool: 7550569.230692 USDC and 5569.007340708001398292 ether"
       "1 ether buys 1351.510171 USDC"
-      "swaps in the last 100 blocks"
-      "  128.260098967183244273 ether for 169626.141957 USDC"
-      "  18434.816194 USDC for 14.139748113375273028 ether"
-      "  137684.355018 USDC for 103.424741140601410414 ether"
-      "  856.996032 USDC for 0.63192506228807811 ether"))
+      "what the pool gained in each swap since block 26641858"
+      "  -169626.141957 USDC, 128.260098967183244273 ether"
+      "  18434.816194 USDC, -14.139748113375273028 ether"
+      "  137684.355018 USDC, -103.424741140601410414 ether"
+      "  856.996032 USDC, -0.63192506228807811 ether"))
 
   (example-tests "17-mainnet"
     (test-case "X1: the chain, the pool, a quote and its swaps, from answers recorded on mainnet"

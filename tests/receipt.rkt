@@ -148,6 +148,18 @@
     (check-equal? (waits 0.2) '(0.2 0.25 0.25 0.25 0.25 0.25 0.25 0.25))
     (check-equal? (waits 1.5) '(1.5 1.5 1.5 1.5 1.5 1.5 1.5 1.5)))
 
+  (test-case "wait-for-receipt does not wait past its timeout for a long interval"
+    (define slept '())
+    (define (sleep/noted s)
+      (set! slept (cons s slept))
+      (sleep (min s 1)))
+    (check-exn #rx"no receipt"
+               (lambda ()
+                 (parameterize ([current-receipt-sleep sleep/noted])
+                   (wait-for-receipt tx-hash #:interval 3600 #:timeout 0.05
+                                     #:provider (mock-provider (lambda (_method _params) 'null))))))
+    (check-true (andmap (lambda (s) (<= s 0.05)) slept) (format "~a" slept)))
+
   (test-case "every accessor the field table provides is in web3 and the manual"
     (check-in-web3-and-manual (provided-accessors "receipt" receipt-fields))
     (check-false (memq 'receipt-logs (exported-names 'web3/eth/receipt))))

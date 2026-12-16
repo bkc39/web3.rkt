@@ -932,10 +932,8 @@ See @filepath{examples/16-raw-contract.rkt}.
 
 @subsection[#:tag "guide-mainnet"]{A Public Node}
 
-This program reads Ethereum mainnet from a public node, with no key and no account: the chain
-and its latest block, what the Uniswap V2 pool of USDC and WETH holds, what one ether buys there,
-and the pool's swaps in the last 100 blocks.  Each read names that block, so all of them see the
-same state.  USDC has 6 decimals, ether 18.
+This program reads Ethereum mainnet from a public node, with no key and no account: what a
+Uniswap pool of USDC and ether holds, what one ether buys there, and the pool's latest swaps.
 
 @racketblock[
 (define-contract token
@@ -952,27 +950,25 @@ same state.  USDC has 6 decimals, ether 18.
 (define uniswap-router "0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D")
 (define usdc/weth "0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc")]
 
-The pool's first token is USDC.  A swap puts one token in and takes the other out, or in
-principle puts both in.
+A swap pays one token in and takes the other out.  The pool's first token is USDC, which has 6
+decimals.
 
 @racketblock[
+(define (pool-gain swap in out)
+  (- (event-log-ref swap in) (event-log-ref swap out)))
+
 (define (print-swap swap)
-  (match (map (lambda (name) (event-log-ref swap name))
-              '(amount0In amount1In amount0Out amount1Out))
-    [(list usdc-in 0 0 weth-out)
-     (printf "  ~a USDC for ~a ether\n" (wei->string usdc-in 6) (wei->string weth-out))]
-    [(list 0 weth-in usdc-out 0)
-     (printf "  ~a ether for ~a USDC\n" (wei->string weth-in) (wei->string usdc-out 6))]
-    [(list usdc-in weth-in usdc-out weth-out)
-     (printf "  ~a USDC and ~a ether for ~a USDC and ~a ether\n"
-             (wei->string usdc-in 6) (wei->string weth-in)
-             (wei->string usdc-out 6) (wei->string weth-out))]))]
+  (printf "  ~a USDC, ~a ether\n"
+          (wei->string (pool-gain swap 'amount0In 'amount0Out) 6)
+          (wei->string (pool-gain swap 'amount1In 'amount1Out))))]
 
-A hosted node's URL usually carries a key: keep it out of the source, in an environment variable
-such as @tt{ETH_RPC_URL}, which the program reads when it is set.
+A hosted node's URL usually carries a key, so keep it out of the source, for example in
+@tt{ETH_RPC_URL}.  Every read here names the same block, so they all see the same state.
 
 @racketblock[
-(with-provider (url->http-provider (or (getenv "ETH_RPC_URL") "https://ethereum-rpc.publicnode.com"))
+(define node
+  (url->http-provider (or (getenv "ETH_RPC_URL") "https://ethereum-rpc.publicnode.com")))
+(with-provider node
   (define head (eth-block-number))
   (printf "chain ~a, block ~a\n" (eth-chain-id) head)
   (printf "in the pool: ~a USDC and ~a ether\n"
@@ -981,30 +977,19 @@ such as @tt{ETH_RPC_URL}, which the program reads when it is set.
   (match-define (list _ bought)
     (router-get-amounts-out uniswap-router (ether->wei 1) (list weth usdc) #:block head))
   (printf "1 ether buys ~a USDC\n" (wei->string bought 6))
-  (printf "swaps in the last 100 blocks\n")
-  (for-each print-swap
-            (contract-logs usdc/weth pair-swap-event #:from-block (- head 99) #:to-block head)))]
+  (define start (- head 99))
+  (printf "what the pool gained in each swap since block ~a\n" start)
+  (for ([swap (in-list (contract-logs usdc/weth pair-swap-event
+                                      #:from-block start #:to-block head))])
+    (print-swap swap)))]
 
-Without @racket[#:from-block], @racket[contract-logs] asks for every block since the first,
-which a public node usually refuses: it limits the blocks one @tt{eth_getLogs} may cover.
-@racket[#:chunk] splits a long range into requests of that many blocks.
+Without @racket[#:from-block], @racket[contract-logs] asks for every block since the first.  A
+public node refuses that: many serve only recent blocks without a key, and most limit the blocks
+in one request.  @racket[#:chunk] splits a long range into requests of that many blocks.
 
-A hosted node fails in these ways:
-
-@tabular[#:style 'boxed
-         #:sep @hspace[2]
-         #:row-properties '(bottom-border ())
- (list (list @bold{the node} @bold{raises})
-       (list @elem{cannot be reached, or drops the connection}
-             @racket[exn:fail:web3:transport])
-       (list @elem{takes longer than the provider's timeout} @racket[exn:fail:web3:timeout])
-       (list @elem{answers with an HTTP error, such as 429 when it limits the rate}
-             @racket[exn:fail:web3:http])
-       (list @elem{refuses the request} @racket[exn:fail:web3:rpc]))]
-
-A timeout is also a transport failure, so a handler tests for it first.  A refusal that comes
-with an HTTP error status is an @racket[exn:fail:web3:rpc:http], a kind of
-@racket[exn:fail:web3:rpc].
+A hosted node can be out of reach, slow, busy or unwilling, and each raises an exception of its
+own.  A timeout is also a transport failure, and a refusal with an HTTP status also a refusal, so
+the narrower kind is tested first.
 
 @examples[#:eval mainnet-guide-eval
           (define (trouble e)
@@ -1012,6 +997,7 @@ with an HTTP error status is an @racket[exn:fail:web3:rpc:http], a kind of
               [(exn:fail:web3:timeout? e) "too slow"]
               [(exn:fail:web3:transport? e) "unreachable"]
               [(exn:fail:web3:http? e) (format "HTTP ~a" (exn:fail:web3:http-status e))]
+              [(exn:fail:web3:rpc:http? e) (format "HTTP ~a" (exn:fail:web3:rpc:http-status e))]
               [(exn:fail:web3:rpc? e) (format "refused: ~a" (exn:fail:web3:rpc-rpc-message e))]
               [else (raise e)]))
           (with-handlers ([exn:fail:web3? trouble])
@@ -1019,9 +1005,7 @@ with an HTTP error status is an @racket[exn:fail:web3:rpc:http], a kind of
           (with-handlers ([exn:fail:web3? trouble])
             (eth-block-number #:provider (mock-provider (hash))))]
 
-Reads that fail in a way that may pass are tried again, as @secref["retries"] describes; sends
-never are.  A send whose transaction may have gone out raises @racket[exn:fail:web3:sent]: see
-@secref["sending"] before sending it again.
+Reads are tried again by themselves when the node is busy: see @secref["retries"].
 
 See @filepath{examples/17-mainnet.rkt}.
 

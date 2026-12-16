@@ -237,7 +237,8 @@
                (format "~a: no receipt for ~a after ~as" who tx-hash timeout)
                (current-continuation-marks)))]
       [else
-       ((current-receipt-sleep) interval)
+       (define left (/ (- deadline (current-inexact-milliseconds)) 1000))
+       ((current-receipt-sleep) (min interval (max 0 left)))
        (loop (max interval (min 0.25 (* 2 interval))))])))
 
 (define/who (wait-for-receipt who
