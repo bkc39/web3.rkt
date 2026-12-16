@@ -255,6 +255,27 @@
       (check-pred exn:fail:web3? (and (exn:fail:web3:sent? e) (exn:fail:web3:sent-cause e))
                   (format "~a, ~e" name receipt))))
 
+  (test-case "a deploy mined with no contract address is :sent"
+    (define abi (contract-abi '() #:bytecode #"\x60\x80"))
+    (define deploys
+      (list (list "deploy-contract" (lambda (from) (deploy-contract #"\x60\x80" #:from from)))
+            (list "deploy-contract/receipt"
+                  (lambda (from) (deploy-contract/receipt #"\x60\x80" #:from from)))
+            (list "deploy-contract-instance" (lambda (from) (deploy-contract-instance abi #:from from)))))
+    (for* ([deploy (in-list deploys)]
+           [signed? (in-list '(#t #f))])
+      (match-define (list name thunk) deploy)
+      (define e (run-path signed?
+                          (lambda () (thunk (if signed? signer0 anvil-alice)))
+                          #:receipt (hash-set mined 'contractAddress 'null)))
+      (define label (format "~a, ~a" name (if signed? "signed here" "node-signed")))
+      (check-pred exn:fail:web3:sent? e label)
+      (when (exn:fail:web3:sent? e)
+        (match-define (list hash stx cause) (sent-fields e))
+        (check-equal? (signed-transaction? stx) signed? label)
+        (check-equal? hash (if stx (signed-transaction-hash stx) tx-hash) label)
+        (check-regexp-match #rx"malformed receipt contract address" (exn-message cause) label))))
+
   (test-case "a transaction mined with status 0 is exn:fail:web3:transaction, however its replay fails"
     (define replays
       (list (lambda (_params) (raise-rpc-error "eth_call" 3 "execution reverted" "0x"))
@@ -373,8 +394,8 @@
           `(,(make stage) sent))
       (,(exn:fail:web3:transport:custom "m: x" (marks) "m" "node" 8545 'connect #f) unsent)
       (,(exn:fail:web3:transport:custom "m: x" (marks) "m" "node" 8545 'body #f) sent)
-      (,(exn:fail:contract "m: x" (marks)) unsent)
-      (,(exn:fail:contract:arity "m: x" (marks)) unsent)
+      (,(exn:fail:contract "m: x" (marks)) sent)
+      (,(exn:fail:contract:arity "m: x" (marks)) sent)
       (,(exn:break "break" (marks) (call/ec values)) unsent)
       (,(exn:fail:web3 "m: x" (marks)) sent)
       (,(exn:fail:web3:transaction "m: x" (marks) #f #f #f) sent)
@@ -418,6 +439,31 @@
         [('unsent _)
          (check-false (exn:fail:web3:sent? e) name)
          (check-true (or (eq? e given) (exn:fail:web3:rpc:revert? e)) name)])))
+
+  (test-case "a custom provider failing as it answers the send it forwarded is :sent"
+    (struct forwarding (inner)
+      #:methods gen:provider
+      [(define (provider-request p method params)
+         (define answer (rpc-call method params #:provider (forwarding-inner p)))
+         (if (member method sends)
+             (hash-ref (hasheq) 'result)
+             answer))])
+    (for ([signed? (in-list '(#t #f))])
+      (define inner (mock-provider (if signed? (filling) (sending))))
+      (define p (forwarding inner))
+      (define e (if signed? (signed-send p) (node-send p)))
+      (check-pred exn:fail:web3:sent? e)
+      (check-pred exn:fail:contract? (and (exn:fail:web3:sent? e) (exn:fail:web3:sent-cause e)))
+      (check-equal? (count (lambda (call) (member (car call) sends)) (mock-provider-calls inner)) 1)))
+
+  (test-case "a send with no provider raises what rpc-call does, before anything is sent"
+    (define e (parameterize ([current-provider #f])
+                (outcome (lambda () (send-transaction anvil-alice anvil-bob #:value value
+                                                      #:gas-limit 21000)))))
+    (check-false (exn:fail:web3:sent? e))
+    (check-equal? (exn-message e)
+                  (exn-message (raised (lambda () (rpc-call "eth_sendTransaction" '()
+                                                            #:provider #f))))))
 
   (test-case "failures before the send pass unchanged, timeouts included"
     (define lost (timeout 'response))

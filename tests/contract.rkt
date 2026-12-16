@@ -299,34 +299,27 @@
     (check-malformed (hash "eth_call" "0xzz") call 'contract-call #rx"^eth_call: unexpected result")
     (define (of-transaction what)
       (format "^~a of transaction ~a from the node" what tx-hash))
-    (for ([receipt (list (hash-set mined 'status "0x2") (hash-set mined 'status 1)
-                         (hash-remove mined 'status)
-                         (hash-set (hash-remove mined 'status) 'root (filled-hash #\c)))])
-      (check-malformed (sending #:receipt receipt) send 'contract-send
-                       (of-transaction "contract-send: malformed receipt status")
-                       #:sent? #t))
-    (check-malformed (sending #:receipt (hash-set mined 'transactionHash (filled-hash #\b))) send
-                     'contract-send
-                     (of-transaction "contract-send: malformed receipt transaction hash")
-                     #:sent? #t)
-    (for ([address (list 'null "0x1234")]
-          [sent? (list #f #t)])
-      (check-malformed (sending #:receipt (hash-set mined 'contractAddress address))
-                       deploy 'deploy-contract
-                       (of-transaction "deploy-contract: malformed receipt contract address")
-                       #:sent? sent?))
-    (for ([receipt (list (hash-set failed 'blockNumber "zz") (hash-remove failed 'blockNumber))])
-      (check-malformed (sending #:receipt receipt) send 'contract-send
-                       (of-transaction "contract-send: malformed receipt block number")
-                       #:sent? #t))
-    (check-malformed (sending #:receipt 42) send 'contract-send
-                     (of-transaction "contract-send: malformed receipt")
-                     #:sent? #t)
     (define bad-log (hash-set (first (hash-ref mined 'logs)) 'data "0x1"))
-    (check-malformed (sending #:receipt (hash-set mined 'logs (list bad-log))) send 'contract-send
-                     (format "^contract-send: malformed log data in receipt logs 0 of transaction ~a"
-                             tx-hash)
-                     #:sent? #t))
+    (define unreadable-receipts
+      `((,(hash-set mined 'status "0x2") ,send "contract-send: malformed receipt status")
+        (,(hash-set mined 'status 1) ,send "contract-send: malformed receipt status")
+        (,(hash-remove mined 'status) ,send "contract-send: malformed receipt status")
+        (,(hash-set (hash-remove mined 'status) 'root (filled-hash #\c)) ,send
+         "contract-send: malformed receipt status")
+        (,(hash-set mined 'transactionHash (filled-hash #\b)) ,send
+         "contract-send: malformed receipt transaction hash")
+        (,(hash-set mined 'contractAddress 'null) ,deploy
+         "deploy-contract: malformed receipt contract address")
+        (,(hash-set mined 'contractAddress "0x1234") ,deploy
+         "deploy-contract: malformed receipt contract address")
+        (,(hash-set failed 'blockNumber "zz") ,send "contract-send: malformed receipt block number")
+        (,(hash-remove failed 'blockNumber) ,send "contract-send: malformed receipt block number")
+        (42 ,send "contract-send: malformed receipt")
+        (,(hash-set mined 'logs (list bad-log)) ,send "contract-send: malformed log data in receipt logs 0")))
+    (for ([row (in-list unreadable-receipts)])
+      (match-define (list receipt thunk what) row)
+      (check-malformed (sending #:receipt receipt) thunk 'contract-send (of-transaction what)
+                       #:sent? #t)))
 
   (test-case "a send returns its receipt when fields it does not use are legacy or anvil's"
     (define mined-log (first (hash-ref mined 'logs)))

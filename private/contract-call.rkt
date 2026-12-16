@@ -8,7 +8,7 @@
          (only-in "../eth/receipt.rkt" receipt-contract-address)
          "../rpc.rkt"
          "exn.rkt"
-         "node.rkt"
+         (only-in "node.rkt" node-data->bytes)
          "send.rkt"
          (only-in "signer.rkt" signer?))
 
@@ -87,9 +87,7 @@
   (define data
     (bytes-append (init-code->bytes init-code)
                   (abi-encode/who who (abi-signature-inputs sig) args)))
-  (define-values (tx-hash receipt)
+  (define-values (_tx-hash receipt)
     (submit who (required-sender who from)
             #:to #f #:data data #:value value #:gas gas #:errors errors #:provider provider))
-  (values (or (receipt-contract-address receipt)
-              (raise-node-missing who (of-transaction "receipt contract address" tx-hash)))
-          receipt))
+  (values (receipt-contract-address receipt) receipt))

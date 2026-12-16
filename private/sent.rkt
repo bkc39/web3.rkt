@@ -8,6 +8,7 @@
 
 (provide call-after-sending
          call-sending
+         sent-answer
          sent-from
          sent-transaction)
 
@@ -16,20 +17,21 @@
 ;; have sent it.
 (define (certainly-unsent? e)
   (match e
-    [(exn:fail:web3:rpc:http _ _ _ _ _ _ status _) (not (memv status '(502 503 504)))]
+    [(struct* exn:fail:web3:rpc:http ([status status])) (not (memv status '(502 503 504)))]
     [(? exn:fail:web3:rpc?) #t]
-    [(exn:fail:web3:http _ _ _ _ _ status _ _) (<= 400 status 499)]
-    [(exn:fail:web3:transport _ _ _ _ _ stage _) (and (memq stage '(pool connect tls)) #t)]
-    [(? exn:fail:contract?) #t]
+    [(struct* exn:fail:web3:http ([status status])) (<= 400 status 499)]
+    [(struct* exn:fail:web3:transport ([stage stage])) (and (memq stage '(pool connect tls)) #t)]
     [_ #f]))
 
-(define (call-sending sent send)
+(define (call-sending ->sent provider method send)
+  (unless provider
+    (raise-no-provider method))
   (with-handlers ([(lambda (e) (and (exn:fail? e) (not (certainly-unsent? e))))
-                   (lambda (e) (raise (sent e)))])
+                   (lambda (e) (raise (->sent e)))])
     (send)))
 
-(define (call-after-sending sent thunk)
-  (with-handlers ([exn:fail? (lambda (e) (raise (sent e)))])
+(define (call-after-sending ->sent thunk)
+  (with-handlers ([exn:fail? (lambda (e) (raise (->sent e)))])
     (thunk)))
 
 (define ((sent-transaction who tx-hash stx) cause)
@@ -47,3 +49,11 @@
                       #f
                       #f
                       cause))
+
+(define (sent-answer who tx-hash stx answer)
+  (exn:fail:web3:sent (format "~a: sent transaction ~a, but the node answered ~e"
+                              who tx-hash answer)
+                      (current-continuation-marks)
+                      tx-hash
+                      stx
+                      #f))
