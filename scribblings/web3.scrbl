@@ -547,8 +547,9 @@ name.  The token that logs here is deployed as in @secref["guide-contracts"].
 
 @racket[receipt-logs] gives a receipt's logs, and @racket[get-logs] fetches the logs a
 @racket[log-filter] matches: from an address, of an event, with given values of its indexed
-arguments.  The token's deploy is a transfer from the zero address, so every transfer is three
-here, and one of them is to bob.
+arguments.  A filter reads the latest block unless given @racket[#:from-block].  The token's
+deploy is a transfer from the zero address, so every transfer is three here, and one of them is
+to bob.
 
 @racketblock[
 (with-anvil ()
@@ -562,10 +563,14 @@ here, and one of them is to bob.
     (print-transfer (decode-log transfer-event raw))
     (contract-send token transfer carol 100)
     (printf "every transfer\n")
-    (for ([entry (in-list (get-logs (log-filter #:address token #:event transfer-event)))])
+    (define transfers
+      (log-filter #:address token #:event transfer-event #:from-block "earliest"))
+    (for ([entry (in-list (get-logs transfers))])
       (print-transfer entry))
     (printf "to bob\n")
-    (define to-bob (log-filter #:address token #:event transfer-event #:where (hasheq 'to bob)))
+    (define to-bob
+      (log-filter #:address token #:event transfer-event #:where (hasheq 'to bob)
+                  #:from-block "earliest"))
     (for ([entry (in-list (get-logs to-bob))])
       (print-transfer entry))))]
 
@@ -606,7 +611,8 @@ As in @secref["guide-contracts"], bob's transfer of 1000 is refused with
             (token-symbol gold) (token-balance-of gold alice) (token-balance-of gold bob))
     (with-handlers ([exn:fail:web3? print-refusal])
       (token-transfer gold alice 1000 #:from bob))
-    (for ([entry (in-list (contract-logs gold token-transfer-event #:where (hasheq 'to bob)))])
+    (for ([entry (in-list (contract-logs gold token-transfer-event #:where (hasheq 'to bob)
+                                         #:from-block "earliest"))])
       (printf "transfer to bob ~a\n" (event-log-ref entry 'value)))))]
 
 @racket[contract-instance] binds an ABI read at run time to an address instead.
@@ -983,9 +989,8 @@ A hosted node's URL usually carries a key, so keep it out of the source, for exa
                                       #:from-block start #:to-block head))])
     (print-swap swap)))]
 
-Without @racket[#:from-block], @racket[contract-logs] asks for every block since the first.  A
-public node refuses that: many serve only recent blocks without a key, and most limit the blocks
-in one request.  @racket[#:chunk] splits a long range into requests of that many blocks.
+Many public nodes serve only recent blocks without a key, and most limit the blocks in one
+request for logs.  @racket[#:chunk] splits a long range into requests of that many blocks.
 
 A hosted node can be out of reach, slow, busy or unwilling, and each raises an exception of its
 own.  A timeout is also a transport failure, and a refusal with an HTTP status also a refusal, so
@@ -1141,6 +1146,9 @@ given, nor @tt{Authorization} when @racket[url] has a user.
 (url->http-provider "https://node.example/rpc" #:headers (hash "X-Api-Key" api-key))]
 
 No message or printed provider shows the URL, the password or a header's value.
+
+Over @tt{http} everything is sent unencrypted, including passwords, keys in the URL and headers.
+Use it for a node on your own machine or private network, and @tt{https} for any other.
 
 An @tt{https} URL's connections use @racket[ssl-context], by default
 @racket[(ssl-secure-client-context)] as called when the provider is made: it checks the
@@ -3874,12 +3882,13 @@ call that would revert raises @racket[exn:fail:web3:rpc:revert].}
 @defproc[(contract-logs [target (or/c address? contract-instance?)]
                         [event (or/c #f abi-event-spec/c symbol?) #f]
                         [#:where where hash? (hasheq)]
-                        [#:from-block from block-param/c "earliest"]
+                        [#:from-block from block-param/c "latest"]
                         [#:to-block to block-param/c "latest"]
                         [#:chunk chunk (or/c #f exact-positive-integer?) #f]
                         [#:provider provider (or/c #f provider?) (current-provider)])
          (listof log?)]{
-The logs @racket[target] emitted, as @racket[get-logs] gives them:
+The logs @racket[target] emitted from block @racket[from] to @racket[to], by default in the
+latest block only, as @racket[get-logs] gives them:
 @racket[event]'s, filtered by @racket[where], or all of them, decoded with
 an instance's events.  A name is allowed only with an instance, and
 @racket[where] only with an @racket[event]; anything else is a contract
@@ -4121,7 +4130,7 @@ position; a key that names no parameter is a contract violation.}
                                               address?
                                               (non-empty-listof address?))
                                 #f]
-                     [#:from-block from block-param/c "earliest"]
+                     [#:from-block from block-param/c "latest"]
                      [#:to-block to block-param/c "latest"]
                      [#:block-hash block-hash (or/c #f (and/c string? #px"^0x[0-9a-fA-F]{64}$")) #f]
                      [#:topics topics (and/c (listof (or/c #f
@@ -4136,6 +4145,9 @@ Logs from @racket[address] in a block range or one block, with
 for @racket[event-topics].  @racket[block-hash] excludes the range,
 @racket[topics] excludes @racket[event], and @racket[where] must be
 empty without @racket[event].
+
+The default range is the latest block.  For every block since the first, give
+@racket[#:from-block "earliest"]; for a range that ends before the latest block, give both ends.
 
 @examples[#:eval event-eval
           (log-filter->jsexpr
@@ -4160,6 +4172,9 @@ The logs matching @racket[f], in chain order, decoded with
 range is fetched in requests of @racket[chunk] blocks; a request the
 node refuses as too large is halved and retried.  Splitting a range reads
 its tags as block numbers, @racket["pending"] as the latest block.
+
+With @racket[#:chunk], a range from a numbered block that its end has not reached has no logs, so
+a program can poll for new blocks.  Without it the node answers, and most refuse such a range.
 
 @examples[#:eval event-eval
           (define node (mock-provider (hash "eth_getLogs" (list transfer-json))))
