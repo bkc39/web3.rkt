@@ -11,7 +11,7 @@
                   http-conn-send!)
          (only-in openssl ports->ssl-ports ssl-abandon-port)
          (only-in racket/list filter-map)
-         (only-in racket/port make-input-port/read-to-peek open-output-nowhere port->bytes)
+         (only-in racket/port make-input-port/read-to-peek open-output-nowhere)
          (only-in racket/tcp tcp-abandon-port tcp-connect)
          racket/match
          syntax/parse/define
@@ -135,6 +135,7 @@
 ;; Racket versions die printing body bytes: their error port is discarded.
 (define (http-exchange! c path request-headers data)
   (match-define (connection conn _in watching) c)
+  (define give-up (custodian-shut-down-evt))
   (set-box! watching (watch #f #f))
   (parameterize ([current-error-port (open-output-nowhere)])
     (with-stage c 'request
@@ -144,13 +145,38 @@
                        #:content-decode '(gzip)
                        #:data data))
     (define-values (status header-lines body-in) (final-answer c))
-    (define body (with-stage c 'body (port->bytes body-in)))
+    (define body (read-body c body-in give-up))
     (define w (unbox watching))
     (when (and (watch-ended? w) (framed? header-lines))
       (close-connection! c)
       (fail 'body (watch-cause w)))
     (define headers (header-lines->headers header-lines))
     (http-answer status headers (decode-body headers body))))
+
+(define (custodian-shut-down-evt)
+  (with-handlers ([exn:fail:contract? (lambda (_) always-evt)])
+    (make-custodian-box (current-custodian) #t)))
+
+;; The client copies the body through a thread under the current
+;; custodian, so a shutdown stops the copy short of the end of the body.
+;; `read-bytes-avail!-evt` on the client's body port never becomes ready
+;; once its pipe is full: the port itself is the event.
+(define (read-body c in give-up)
+  (define buffer (make-bytes 4096))
+  (define out (open-output-bytes))
+  (define body
+    (with-stage c 'body
+      (let read-more ()
+        (match (read-bytes-avail!* buffer in)
+          [(? eof-object?) (get-output-bytes out)]
+          [0 (and (eq? (sync in give-up) in) (read-more))]
+          [n
+           (write-bytes buffer out 0 n)
+           (read-more)]))))
+  (unless body
+    (close-connection! c)
+    (fail 'body #f))
+  body)
 
 (define (final-answer c)
   (define-values (status-line header-lines body-in)

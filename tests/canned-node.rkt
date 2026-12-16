@@ -25,6 +25,7 @@
          error-body
          exn-fields
          failed-call
+         most-open-ports
          node-port
          open-ports
          result-body
@@ -110,6 +111,19 @@
       [(custodian? v) (open-ports v)]
       [else 0])))
 
+;; The most ports `custodian` managed at once while `thunk` ran.
+(define (most-open-ports custodian thunk)
+  (define most 0)
+  (define sampler
+    (thread (lambda ()
+              (let sample ()
+                (set! most (max most (open-ports custodian)))
+                (sleep 0)
+                (sample)))))
+  (thunk)
+  (kill-thread sampler)
+  most)
+
 (define (read-request in)
   (define-values (length head)
     (for/fold ([n 0] [head '()] #:result (values n (reverse head)))
@@ -189,13 +203,15 @@
                                   (values #f #f))])
        (ports->ssl-ports in out #:mode 'accept #:context server-context #:close-original? #t))]))
 
-;; `accepted` runs in each connection's thread before its handshake.
+;; `accepted` runs in each connection's thread before its handshake, and
+;; `serving` after it, before the first request is read.
 (define (call-with-canned-node replies proc
                                #:tls? [tls? #f]
                                #:connect [connect url->http-provider]
                                #:path [path "/"]
                                #:heads [heads (box '())]
                                #:accepted [accepted void]
+                               #:serving [serving void]
                                #:refused [refused (make-semaphore)])
   (define server-custodian (make-custodian))
   (define lock (make-semaphore 1))
@@ -235,6 +251,7 @@
     (accepted)
     (define-values (in out) (server-ports tls? tcp-in tcp-out refused))
     (when in
+      (serving)
       (define closed! (serve in out))
       (close-input-port in)
       (with-handlers ([exn:fail? void]) (close-output-port out))

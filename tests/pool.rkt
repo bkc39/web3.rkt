@@ -4,11 +4,13 @@
 ;; at each step, closes racing returns, and the ports left open.
 
 (module+ test
-  (require racket/list
+  (require (only-in ffi/unsafe/custodian register-custodian-shutdown)
+           racket/list
            racket/tcp
            rackunit
            web3/private/pool
-           (only-in "canned-node.rkt" breakable-thread open-ports within))
+           (only-in (submod web3/private/pool internal) connection-pool-idle)
+           (only-in "canned-node.rkt" breakable-thread most-open-ports open-ports within))
 
   (define server (make-custodian))
 
@@ -70,7 +72,7 @@
         (connection-pool-close! pool)
         (check-equal? (open-ports owner) 0))))
 
-  (test-case "provider-close closes a dead holder's ports with nobody waiting"
+  (test-case "connection-pool-close! closes a dead holder's ports with nobody waiting"
     (define-values (pool owner) (stopped-at 'holding))
     (check-equal? (open-ports owner) 2)
     (connection-pool-close! pool)
@@ -126,7 +128,7 @@
       (check-equal? (connection-pool-idle pool) '() (format "round ~a" i))
       (check-equal? (open-ports owner) 0 (format "round ~a" i))))
 
-  (test-case "provider-close from inside a request returns, and the request's connection is closed"
+  (test-case "connection-pool-close! inside a request returns, and closes the request's connection"
     (define-values (pool owner) (pool-of 1))
     (use pool)
     (check-equal? (within 1 (lambda ()
@@ -166,31 +168,55 @@
     (custodian-shutdown-all owner)
     (check-exn exn:fail:pool? (lambda () (within 2 (lambda () (use pool))))))
 
+  (test-case "a pool made under a custodian already shut down raises exn:fail:pool"
+    (define dead (make-custodian))
+    (custodian-shutdown-all dead)
+    (parameterize ([current-custodian dead])
+      (check-exn exn:fail:pool? (lambda () (connection-pool 1 connect live?)))))
+
+  (test-case "a break during connection-pool-close! is raised after it, and the slots are free"
+    (define breaking (box #f))
+    (define (open-breaking-the-closer)
+      (register-custodian-shutdown 'connection
+                                   (lambda (_) (cond [(unbox breaking) => break-thread])))
+      (connect))
+    (define-values (pool _owner) (pool-of 1 #:open open-breaking-the-closer))
+    (use pool)
+    (define outcome (make-channel))
+    (define closer
+      (thread (lambda ()
+                (set-box! breaking (current-thread))
+                (channel-put outcome (with-handlers ([exn:break? (lambda (_) 'broken)])
+                                       (connection-pool-close! pool)
+                                       'closed))
+                (sync never-evt))))
+    (check-equal? (sync outcome) 'broken)
+    (set-box! breaking #f)
+    (check-true (live? (within 2 (lambda () (use pool)))))
+    (connection-pool-close! pool)
+    (kill-thread closer))
+
   (test-case "under random kills and breaks, ports stay within the limit and all close"
     (define-values (pool owner) (pool-of 3))
-    (define most (box 0))
-    (define sampler
-      (thread (lambda ()
-                (let sample ()
-                  (set-box! most (max (unbox most) (open-ports owner)))
-                  (sleep 0)
-                  (sample)))))
-    (for ([round (in-range 20)])
-      (define users
-        (for/list ([_ (in-range 12)])
-          (breakable-thread
-           (lambda ()
-             (for ([_ (in-range 20)])
-               (with-handlers ([exn:break? void])
-                 (use pool (lambda (_) (for ([_ (in-range (random 3))]) (sleep 0))))))))))
-      (for ([t (in-list (shuffle users))]
-            [i (in-range 8)])
-        (for ([_ (in-range (random 4))]) (sleep 0))
-        (if (even? i) (kill-thread t) (break-thread t)))
-      (for-each thread-wait users)
-      (check-true (<= (length (connection-pool-idle pool)) 3)))
-    (kill-thread sampler)
-    (check-true (<= (unbox most) 6) (format "at most 3 connections, saw ~a ports" (unbox most)))
+    (define most
+      (most-open-ports
+       owner
+       (lambda ()
+         (for ([round (in-range 20)])
+           (define users
+             (for/list ([_ (in-range 12)])
+               (breakable-thread
+                (lambda ()
+                  (for ([_ (in-range 20)])
+                    (with-handlers ([exn:break? void])
+                      (use pool (lambda (_) (for ([_ (in-range (random 3))]) (sleep 0))))))))))
+           (for ([t (in-list (shuffle users))]
+                 [i (in-range 8)])
+             (for ([_ (in-range (random 4))]) (sleep 0))
+             (if (even? i) (kill-thread t) (break-thread t)))
+           (for-each thread-wait users)
+           (check-true (<= (length (connection-pool-idle pool)) 3))))))
+    (check-true (<= most 6) (format "at most 3 connections, saw ~a ports" most))
     (check-equal? (within 2 (lambda ()
                               (for/list ([_ (in-range 3)])
                                 (live? (use pool)))))

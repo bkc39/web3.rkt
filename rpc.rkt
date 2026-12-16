@@ -61,7 +61,8 @@
 
 (module+ test
   (require racket/tcp
-           rackunit))
+           rackunit
+           (only-in (submod "private/pool.rkt" internal) connection-pool-idle)))
 
 ;;;; providers
 
@@ -132,14 +133,15 @@
   (define host (url-host u))
   (define port (or (url-port u) (if https? 443 80)))
   (define context (provider-ssl-context https? ssl-context))
-  (http-provider url-string
-                 path
-                 host
-                 port
-                 (connection-pool max-connections
-                                  (lambda () (open-connection host port context))
-                                  connection-reusable?)
-                 (box 0)))
+  (define pool
+    (with-handlers ([exn:fail:pool?
+                     (lambda (_)
+                       (raise-web3-error 'url->http-provider
+                                         "the current custodian has been shut down"))])
+      (connection-pool max-connections
+                       (lambda () (open-connection host port context))
+                       connection-reusable?)))
+  (http-provider url-string path host port pool (box 0)))
 
 (define (provider-ssl-context https? ssl-context)
   (cond
@@ -158,33 +160,34 @@
 
 ;; Messages name the host and port only: the URL may carry an API key.
 (define (call-with-transport-failures method host port thunk)
-  (define (transport-failure stage cause)
-    (raise (exn:fail:web3:transport (transport-message method host port stage cause)
-                                    (current-continuation-marks)
+  (define where (format "~a:~a" host port))
+  (define (transport-failure stage cause [message (transport-message method where stage cause)])
+    (raise (exn:fail:web3:transport message (current-continuation-marks)
                                     method host port stage cause)))
   (with-handlers ([exn:fail:exchange:garbled?
                    (lambda (_)
-                     (raise-web3-error method "the answer from ~a:~a is not HTTP" host port))]
+                     (raise-web3-error method "the answer from ~a is not HTTP" where))]
                   [exn:fail:exchange?
                    (match-lambda
                      [(struct* exn:fail:exchange ([stage stage] [cause cause]))
                       (transport-failure stage cause)])]
-                  [exn:fail:pool? (lambda (e) (transport-failure 'connect e))])
+                  [exn:fail:pool?
+                   (lambda (e)
+                     (transport-failure
+                      'connect e
+                      (format "~a: cannot connect to ~a: the provider's custodian is shut down"
+                              method where)))])
     (thunk)))
 
-(define (transport-message method host port stage cause)
-  (define where (format "~a:~a" host port))
+(define (transport-message method where stage cause)
   (define (connection-to what)
     (format "~a: the connection to ~a ~a" method where what))
-  (match* (stage cause)
-    [('connect (? exn:fail:pool?))
-     (format "~a: cannot connect to ~a: the custodian current when the provider was made ~a"
-             method where "has been shut down")]
-    [('connect _) (format "~a: ~a" method (exn-message cause))]
-    [('tls _) (format "~a: TLS handshake with ~a failed: ~a" method where (exn-message cause))]
-    [('request _) (connection-to "failed while sending the request")]
-    [('response _) (connection-to "ended before an answer")]
-    [('body _) (connection-to "ended in the middle of the answer")]))
+  (match stage
+    ['connect (format "~a: ~a" method (exn-message cause))]
+    ['tls (format "~a: TLS handshake with ~a failed: ~a" method where (exn-message cause))]
+    ['request (connection-to "failed while sending the request")]
+    ['response (connection-to "ended before an answer")]
+    ['body (connection-to "ended in the middle of the answer")]))
 
 ;;;; mock
 

@@ -313,6 +313,16 @@
                 [secret secrets])
            (check-false (string-contains? text secret) secret))))))
 
+  (test-case "HTTP: an answer longer than the client's buffers is read whole"
+    (define long-answer (make-string 100000 #\a))
+    (call-with-canned-node
+     (list echo (lambda (r) (answer 200 '() (result-body (hash-ref r 'id) long-answer))))
+     (lambda (p _seen)
+       (check-equal? (within 5 (lambda () (rpc-call "echo" (list long-answer) #:provider p)))
+                     long-answer)
+       (check-equal? (within 5 (lambda () (rpc-call "eth_chainId" '() #:provider p)))
+                     long-answer))))
+
   (test-case "HTTP: a gzip-encoded answer is decoded"
     (call-with-canned-node
      (list (lambda (r) (answer 200 '("Content-Encoding: gzip")
@@ -385,11 +395,14 @@
   (test-case "HTTP: a request killed while reading its body does not block the next"
     (check-equal? (interrupted-request kill-thread held-body) "0x2"))
 
+  ;; The first two replies wait for each other, so two requests overlap.
   (define (check-shared-provider #:tls? [tls? #f] #:connect [connect url->http-provider])
     (define (questions t)
       (for/list ([i (in-range 5)]) (format "~a.~a" t i)))
+    (define arrived (make-semaphore))
+    (define release (make-semaphore))
     (call-with-canned-node
-     (make-list 40 echo)
+     (append (make-list 2 (held arrived release echo)) (make-list 38 echo))
      #:tls? tls?
      #:connect (lambda (url) (connect url #:max-connections 4))
      (lambda (p seen)
@@ -401,14 +414,17 @@
                                   (for/list ([q (in-list (questions t))])
                                     (with-handlers ([exn:fail:web3? exn-message])
                                       (rpc-call "echo" (list q) #:provider p))))))))
+       (check-equal? (for/list ([_ (in-range 2)]) (and (sync/timeout 5 arrived) #t)) '(#t #t))
+       (semaphore-post release)
+       (semaphore-post release)
        (for-each thread-wait askers)
        (check-equal? (vector->list answers) (map questions (range 8)))
        (define-values (requests connections) (seen))
        (check-equal? (length requests) 40)
-       (check-true (<= 1 connections 4))
+       (check-true (<= 2 connections 4))
        (check-false (check-duplicates (map (lambda (r) (hash-ref r 'id)) requests))))))
 
-  (test-case "P3: threads sharing a provider each get their own answer"
+  (test-case "HTTP: threads sharing a provider each get their own answer, on 2 to 4 connections"
     (check-shared-provider))
 
   (define (roots->sources roots)
@@ -596,5 +612,5 @@
        (define-values (requests connections) (seen))
        (check-equal? (list (length requests) connections) '(2 2)))))
 
-  (test-case "P3: a trusting context serves concurrent callers"
+  (test-case "HTTPS: a trusting context serves concurrent callers"
     (check-shared-provider #:tls? #t #:connect (connector '(explicit test-pem unchecked)))))
