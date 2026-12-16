@@ -3,6 +3,7 @@
 (require racket/match)
 
 (provide (struct-out exn:fail:pool)
+         (struct-out exn:fail:pool:timeout)
          call-with-pooled-connection
          connection-pool
          connection-pool-close!)
@@ -11,6 +12,7 @@
   (provide connection-pool-idle))
 
 (struct exn:fail:pool exn:fail ())
+(struct exn:fail:pool:timeout exn:fail ())
 
 (struct connection-pool (max-connections open reusable? custodian state)
   #:constructor-name new-connection-pool
@@ -43,7 +45,7 @@
 (define (connection-pool-idle pool)
   (map pooled-connection (pool-state-idle (unbox (connection-pool-state pool)))))
 
-(define (call-with-pooled-connection pool proc)
+(define (call-with-pooled-connection pool proc #:deadline [deadline #f])
   (define breaks? (break-enabled))
   (define connection #f)
   (define finished? #f)
@@ -54,7 +56,7 @@
       (lambda ()
         (set! connection (if (and reused ((connection-pool-reusable? pool) reused))
                              reused
-                             (replace-connection! pool holding breaks?)))
+                             (replace-connection! pool holding breaks? deadline)))
         (begin0 (parameterize ([current-custodian (holder-custodian holding)])
                   (parameterize-break breaks? (proc connection)))
           (set! finished? #t)))
@@ -106,12 +108,12 @@
 (define (holder-evt h)
   (choice-evt (thread-dead-evt (holder-thread h)) (semaphore-peek-evt (holder-released h))))
 
-(define (replace-connection! pool holding breaks?)
+(define (replace-connection! pool holding breaks? deadline)
   (shut-down! (list holding))
   (define custodian (make-pool-custodian (connection-pool-custodian pool)))
   (set-holder-custodian! holding custodian)
   (parameterize ([current-custodian custodian])
-    (parameterize-break breaks? ((connection-pool-open pool)))))
+    (parameterize-break breaks? ((connection-pool-open pool) deadline))))
 
 (define (give-back! pool holding connection)
   (define given-back?

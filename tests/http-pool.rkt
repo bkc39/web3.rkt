@@ -251,7 +251,7 @@
   ;; Big enough to fill the socket's buffers while the node reads nothing.
   (define long-question (make-string (* 16 1024 1024) #\a))
 
-  (test-case "a request stops at the stage it reached when the provider's custodian is shut down"
+  (test-case "a request stops at the stage it reached when the provider's custodian is shut down, and is no timeout"
     (for* ([tls? (in-list '(#f #t))]
            [stage (in-list '(request response body))])
       (test-case (format "~a, ~a" (if tls? "TLS" "HTTP") stage)
@@ -275,6 +275,7 @@
            (semaphore-post release)
            (define e (within 5 (lambda () (answer-of a))))
            (check-pred exn:fail:web3:transport? e)
+           (check-false (exn:fail:web3:timeout? e))
            (check-eq? (exn:fail:web3:transport-stage e) stage)
            (check-eq? (exn:fail:web3:transport-stage (within 2 (lambda () (failed-call p))))
                       'connect))))))

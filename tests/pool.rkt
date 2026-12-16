@@ -29,7 +29,7 @@
 
   (struct connection (in out))
 
-  (define (connect)
+  (define (connect [_deadline #f])
     (define-values (in out) (tcp-connect "127.0.0.1" port))
     (connection in out))
 
@@ -53,8 +53,8 @@
         (sync never-evt)))
     (define-values (pool owner)
       (pool-of 1 #:open (case step
-                          [(before-connecting) (lambda () (wait-here) (connect))]
-                          [(after-connecting) (lambda () (begin0 (connect) (wait-here)))]
+                          [(before-connecting) (lambda (_deadline) (wait-here) (connect))]
+                          [(after-connecting) (lambda (_deadline) (begin0 (connect) (wait-here)))]
                           [else connect])))
     (define holder
       (thread (lambda () (use pool (if (eq? step 'holding) (lambda (_) (wait-here)) void)))))
@@ -149,6 +149,37 @@
     (check-not-eq? outer inner)
     (connection-pool-close! pool))
 
+  (test-case "with 1 slot a request inside a request on its thread waits for itself until its deadline"
+    (define-values (pool _owner) (pool-of 1))
+    (define (in-200-ms)
+      (+ (current-inexact-monotonic-milliseconds) 200))
+    (define e
+      (within 5 (lambda ()
+                  (call-with-pooled-connection
+                   pool
+                   (lambda (_)
+                     (with-handlers ([exn:fail:pool:timeout? values])
+                       (call-with-pooled-connection pool values #:deadline (in-200-ms))))))))
+    (check-pred exn:fail:pool:timeout? e)
+    (connection-pool-close! pool))
+
+  (test-case "a deadline that passed before a slot is free is a timeout, and one never passing is none"
+    (define-values (pool _owner) (pool-of 1))
+    (define entered (make-semaphore))
+    (define go (make-semaphore))
+    (define holder (thread (lambda () (use pool (lambda (_) (semaphore-post entered) (sync go))))))
+    (sync entered)
+    (check-exn exn:fail:pool:timeout?
+               (lambda ()
+                 (within 2 (lambda ()
+                             (call-with-pooled-connection
+                              pool values
+                              #:deadline (current-inexact-monotonic-milliseconds))))))
+    (semaphore-post go)
+    (check-true (live? (within 2 (lambda () (call-with-pooled-connection pool values #:deadline #f)))))
+    (thread-wait holder)
+    (connection-pool-close! pool))
+
   (test-case "a holder whose custodian is shut down loses its slot"
     (define-values (pool owner) (pool-of 1))
     (define requester (make-custodian))
@@ -176,7 +207,7 @@
 
   (test-case "a break during connection-pool-close! is raised once, as it returns, freeing the slots"
     (define breaking (box #f))
-    (define (open-breaking-the-closer)
+    (define (open-breaking-the-closer _deadline)
       (register-custodian-shutdown 'connection
                                    (lambda (_) (cond [(unbox breaking) => break-thread])))
       (connect))

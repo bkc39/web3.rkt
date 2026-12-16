@@ -26,6 +26,7 @@
          (struct-out exn:fail:web3:rpc)
          (struct-out exn:fail:web3:rpc:http)
          (struct-out exn:fail:web3:transport)
+         (struct-out exn:fail:web3:timeout)
          (struct-out exn:fail:web3:http)
          gen:provider
          provider?
@@ -43,7 +44,8 @@
                 (#:ssl-context [ssl-context (url) (if (https-url? url)
                                                       ssl-client-context?
                                                       ssl-context-needs-https)]
-                 #:max-connections [max-connections exact-positive-integer?])
+                 #:max-connections [max-connections exact-positive-integer?]
+                 #:timeout [timeout timeout/c])
                 [_ http-provider?])]
           [http-provider-url (-> http-provider? string?)]
           [mock-provider (-> mock-handler/c mock-provider?)]
@@ -92,7 +94,7 @@
 
 ;;;; HTTP
 
-(struct http-provider (url path host port pool last-id)
+(struct http-provider (url path host port pool timeout last-id)
   #:methods gen:provider
   [(define (provider-request p method params)
      (match-define (struct* http-provider ([path path] [host host] [port port] [pool pool])) p)
@@ -118,12 +120,15 @@
 (define (https-url? url-string)
   (https-scheme? (string->url url-string)))
 
+(define timeout/c (flat-named-contract 'timeout/c (or/c #f (and/c real? positive?))))
+
 (define ssl-context-needs-https
   (flat-named-contract "#:ssl-context needs an https URL" (lambda (_) #f)))
 
 (define (url->http-provider url-string
                            #:ssl-context [ssl-context #f]
-                           #:max-connections [max-connections 10])
+                           #:max-connections [max-connections 10]
+                           #:timeout [timeout 30])
   (define u (string->url url-string))
   (define https? (https-scheme? u))
   (define path
@@ -139,9 +144,9 @@
                        (raise-web3-error 'url->http-provider
                                          "the current custodian has been shut down"))])
       (connection-pool max-connections
-                       (lambda () (open-connection host port context))
+                       (lambda (_deadline) (open-connection host port context))
                        connection-reusable?)))
-  (http-provider url-string path host port pool (box 0)))
+  (http-provider url-string path host port pool timeout (box 0)))
 
 (define (provider-ssl-context https? ssl-context)
   (cond
