@@ -19,7 +19,7 @@
                                #:retry-exn? retry-exn/c)
                               retry-policy?))]
           [retry-policy? (-> any/c boolean?)]
-          [retry-provider (closed-call/c (->* (provider/c) (policy/c) retry-provider?))]
+          [retry-provider (closed-call/c (->* (inner-provider/c) (policy/c) retry-provider?))]
           [retry-provider? (-> any/c boolean?)]
           [read-method? (closed-call/c (-> method/c boolean?))]
           [retryable-exn? (closed-call/c (-> exn/c boolean?))])
@@ -60,8 +60,8 @@
 (define exn/c
   (argument/c 'exn/c "an exception" exn? (lambda (_) "not an exception")))
 
-(define provider/c
-  (argument/c 'provider/c "a provider" provider? (lambda (_) "not a provider")))
+(define inner-provider/c
+  (argument/c (quote inner-provider/c) "a provider" provider? (lambda (_) "not a provider")))
 
 (define policy/c
   (argument/c 'policy/c "a retry policy" (lambda (v) (retry-policy? v))
@@ -101,13 +101,18 @@
 (define reads (for/hash ([m (in-list read-methods)]) (values m #t)))
 
 (define (read-method? method)
-  (error 'read-method? "not implemented"))
+  (hash-ref reads method #f))
 
 (define (retryable-status? status)
   (and (memv status '(429 502 503 504)) #t))
 
 (define (retryable-exn? e)
-  (error 'retryable-exn? "not implemented"))
+  (match e
+    [(? exn:fail:web3:timeout?) #f]
+    [(struct* exn:fail:web3:transport ([stage stage])) (and (memq stage '(request response body)) #t)]
+    [(struct* exn:fail:web3:http ([status status])) (retryable-status? status)]
+    [(struct* exn:fail:web3:rpc:http ([status status])) (retryable-status? status)]
+    [_ #f]))
 
 ;;;; waiting
 
@@ -157,7 +162,9 @@
 ;;;; retrying
 
 (define (call-with-retries policy method attempt)
-  (attempt))
+  (if (and policy ((retry-policy-retry-method? policy) method))
+      (retrying policy attempt 1)
+      (attempt)))
 
 ;; Nothing is held while waiting: the wait runs after the handler has
 ;; returned, and a failure not retried propagates as it was raised.

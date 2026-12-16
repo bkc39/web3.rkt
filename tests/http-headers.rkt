@@ -233,7 +233,7 @@
     (check-regexp-match
      (pregexp (string-append "^url->http-provider: contract violation\n"
                              "  expected: keywords #:ca-file, #:headers, #:max-connections, "
-                             "#:ssl-context, #:timeout\n"
+                             "#:retry, #:ssl-context, #:timeout\n"
                              "  given: keyword #:header\n"))
      message))
 
@@ -347,10 +347,11 @@
           [#f '()])))
     (values (cons (get-output-string errors) logged) raised-list))
 
-  (define (secret-provider url #:timeout [timeout 30])
+  (define (secret-provider url #:timeout [timeout 30] #:retry [retry (retry-policy)])
     (url->http-provider (with-user-info url user-info)
                         #:headers (hash "X-Api-Key" header-secret)
-                        #:timeout timeout))
+                        #:timeout timeout
+                        #:retry retry))
 
   (test-case "HTTP credentials: no failure shows the password, a header value or the URL"
     (define-values (outputs failures)
@@ -380,7 +381,7 @@
            (call-with-canned-node
             kinds
             #:path "/v3/url-s3cret?apikey=query-s3cret"
-            #:connect (lambda (url) (secret-provider url #:timeout 1))
+            #:connect (lambda (url) (secret-provider url #:timeout 1 #:retry #f))
             (lambda (p _seen)
               (check-unseen (list (format "~v" p) (format "~s" p) (format "~a" p)))
               (for/list ([_ (in-list kinds)])

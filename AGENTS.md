@@ -123,6 +123,9 @@ the `racket-deps` hash in `flake.nix` (the build prints the new one).
   thread ends with the request, but a killed caller's alarm and opener
   stay, under the connection's custodian, until the provider's next
   request, `provider-close` or the deadline closes it.
+- Only the reads in `private/retry.rkt`'s table are retried, judged by the
+  method name; a send is tried once.  Tests never wait for a backoff: they
+  set the `internal` sleep and random source, or `#:retry #f`.
 - Once a send has handed the transaction to the provider, every failure is
   `exn:fail:web3:sent` except those `certainly-unsent?` in
   `private/sent.rkt` names; a failure it does not know counts as sent.

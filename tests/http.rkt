@@ -17,6 +17,9 @@
 
   (define token "0x00000000000000000000000000000000000c0de0")
 
+  (define (once url)
+    (url->http-provider url #:retry #f))
+
   (define (gzip-bytes s)
     (define out (open-output-bytes))
     (gzip-through-ports (open-input-bytes (if (bytes? s) s (string->bytes/utf-8 s))) out #f 0)
@@ -80,6 +83,7 @@
         (301 ("Location: https://elsewhere.example/") "")))
     (call-with-canned-node
      (append (for/list ([row (in-list rows)]) (apply answer row)) (list (echo-id "0x2")))
+     #:connect once
      (lambda (p seen)
        (for ([row (in-list rows)])
          (match-define (list status headers body) row)
@@ -103,6 +107,7 @@
     (define body (build-string 5000 (lambda (i) (integer->char (+ 97 (modulo i 26))))))
     (call-with-canned-node
      (list (answer 503 '() body))
+     #:connect once
      (lambda (p _seen)
        (check-equal? (exn:fail:web3:http-body (failed-call p))
                      (subbytes (string->bytes/utf-8 body) 0 1024)))))
@@ -112,6 +117,7 @@
      (list (lambda (r) (answer 429 '("Retry-After: 1")
                                (error-body (hash-ref r 'id) -32005 "daily request count exceeded")))
            (lambda (r) (answer 200 '() (error-body (hash-ref r 'id) -32005 "busy"))))
+     #:connect once
      (lambda (p _seen)
        (define e (failed-call p))
        (check-pred exn:fail:web3:rpc:http? e)
@@ -194,6 +200,7 @@
     (call-with-canned-node
      (list (headed #"HTTP/1.1 100 Continue\r\nConnection: close\r\n\r\n" #f (echo-id "0x1"))
            (echo-id "0x2"))
+     #:connect once
      (lambda (p _seen)
        (check-equal? (exn-fields (failed-call p)) (list "eth_chainId" "127.0.0.1" (node-port p) 'response))
        (check-equal? (rpc-call "eth_chainId" '() #:provider p) "0x2"))))
@@ -248,6 +255,7 @@
   (test-case "HTTP: a connection that ends before or during the answer is exn:fail:web3:transport"
     (call-with-canned-node
      (append (map (match-lambda [(list bytes _) (raw bytes)]) cut-answers) (list (echo-id "0x2")))
+     #:connect once
      (lambda (p seen)
        (for ([row (in-list cut-answers)])
          (match-define (list _ stage) row)
@@ -260,6 +268,7 @@
     (define errors (open-output-string))
     (call-with-canned-node
      (list (raw #"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n50\r\n{\"body-secret"))
+     #:connect once
      (lambda (p _seen)
        (parameterize ([current-error-port errors])
          (check-cut p (failed-call p) 'body))
@@ -314,6 +323,7 @@
            (raw #"HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n{\"body-secret\"")
            (lambda (r) (answer 500 '() (error-body (hash-ref r 'id) -32000 "limit"))))
      #:path "/v3/s3cr3t-key?apikey=hunter2"
+     #:connect once
      (lambda (p _seen)
        (for ([_ (in-range 4)])
          (define e (failed-call p))
@@ -613,7 +623,10 @@
     (call-with-canned-node
      (list (raw #"HTTP/1.1 200 OK\r\nContent-Length: 60\r\n\r\n{\"jso") (echo-id "0x2"))
      #:tls? #t
-     #:connect (connector '(explicit test-pem unchecked))
+     #:connect (lambda (url)
+                 (url->http-provider url
+                                     #:ssl-context (client-context 'test-pem 'unchecked)
+                                     #:retry #f))
      (lambda (p seen)
        (check-cut p (failed-call p) 'body)
        (check-equal? (rpc-call "eth_chainId" '() #:provider p) "0x2")
