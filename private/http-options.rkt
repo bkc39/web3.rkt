@@ -13,7 +13,7 @@
          (only-in racket/contract unsupplied-arg?)
          (only-in racket/list check-duplicates)
          racket/match
-         (only-in "argument.rkt" argument/c)
+         (only-in "argument.rkt" argument/c count/c)
          (only-in "exn.rkt" raise-web3-error))
 
 (provide ca-file/c
@@ -153,8 +153,7 @@
 ;;;; the other arguments
 
 (define max-connections/c
-  (argument/c 'max-connections/c "a count of connections" exact-positive-integer?
-              (lambda (_) "not an exact positive integer")))
+  (count/c 'max-connections/c "a count of connections"))
 
 (define timeout/c
   (argument/c 'timeout/c "a timeout"

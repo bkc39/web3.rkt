@@ -29,15 +29,7 @@
          "private/jsonrpc.rkt"
          "private/pool.rkt"
          "private/provider.rkt"
-         (only-in "private/retry.rkt"
-                  call-with-retries
-                  read-method?
-                  retry/c
-                  retry-policy
-                  retry-policy?
-                  retry-provider
-                  retry-provider?
-                  retryable-exn?)
+         "private/retry.rkt"
          (for-syntax casemate
                      (only-in racket/list check-duplicates)
                      racket/base
@@ -56,12 +48,7 @@
          with-provider
          define-jsonrpc-endpoint
          hex-string?
-         read-method?
-         retry-policy
-         retry-policy?
-         retry-provider
-         retry-provider?
-         retryable-exn?
+         (except-out (all-from-out "private/retry.rkt") call-with-retries retry/c)
          (contract-out
           [rename send-request provider-request (-> provider? string? (listof jsexpr?) any)]
           [rename close-provider provider-close (-> provider? void?)]
@@ -122,7 +109,8 @@
   [(define (provider-request p method params)
      (call-with-retries (http-provider-retry p)
                         method
-                        (lambda () (request-once p method params))))
+                        (lambda () (request-once p method params))
+                        #:stopped? (lambda () (connection-pool-dead? (http-provider-pool p)))))
    (define (provider-close p)
      (connection-pool-close! (http-provider-pool p)))])
 

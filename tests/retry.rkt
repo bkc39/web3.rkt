@@ -1,8 +1,8 @@
 #lang racket/base
 
 ;; Retries: retry-policy, retry-provider and the HTTP provider's #:retry,
-;; against mock providers and canned-node.rkt's node.  No test waits for a
-;; backoff: the sleep and the jitter's random source are parameters.
+;; against mock providers and canned-node.rkt's node.  Only the break test
+;; waits for a backoff: the sleep and the jitter's random source are parameters.
 
 (module+ test
   (require (only-in racket/file file->string)
@@ -116,8 +116,8 @@
       (check-eq? outcome e method)
       (check-equal? (list (calls node) slept) '(1 ()) method)))
 
-  (define (after-header value #:max-delay [max-delay 30] #:name [name "retry-after"])
-    (define e (http-failure 503 (list (cons name value))))
+  (define (after-header value #:max-delay [max-delay 30])
+    (define e (http-failure 503 (list (cons "retry-after" value))))
     (define node (failing e))
     (define-values (outcome slept)
       (run (lambda () (request node #:policy (retry-policy #:max-delay max-delay)))))
@@ -131,8 +131,9 @@
     (check-equal? (take (after-header "Wed, 21 Oct 2015 07:28:00 GMT") 3)
                   (list "0x1" (list (backoff 1)) 2)))
 
-  (test-case "Retry-After: spaces, leading zeros, any length, its first value, any case"
-    (define many-digits (make-string 100000 #\9))
+  (define many-digits (make-string 100000 #\9))
+
+  (test-case "Retry-After: spaces, leading zeros, any length and its first value are read"
     (define many-zeros (string-append (make-string 100000 #\0) "3"))
     (for ([row (in-list `((" 3 " (3.0))
                           ("0003" (3.0))
@@ -146,14 +147,17 @@
       (match-define (list value slept) row)
       (check-equal? (take (after-header value) 3) (list "0x1" slept 2)
                     (substring value 0 (min 10 (string-length value)))))
-    (check-equal? (take (after-header "4" #:name "Retry-After") 3) '("0x1" (4.0) 2))
-    (match-define (list outcome _slept tries e) (after-header many-digits))
-    (check-eq? outcome e)
-    (check-equal? tries 1)
-    (check-equal? (take (after-header many-digits #:max-delay +inf.0) 3) '("0x1" (+inf.0) 2))
     (define first-wins (http-failure 503 '(("retry-after" . "2") ("retry-after" . "9"))))
-    (define-values (outcome* slept) (run (lambda () (request (failing first-wins)))))
-    (check-equal? (list outcome* slept) '("0x1" (2.0))))
+    (define-values (outcome slept) (run (lambda () (request (failing first-wins)))))
+    (check-equal? (list outcome slept) '("0x1" (2.0))))
+
+  (test-case "Retry-After: a wait above #:max-delay, however long, raises at once"
+    (for ([value (list "31" many-digits)])
+      (match-define (list outcome slept tries e) (after-header value))
+      (check-eq? outcome e)
+      (check-equal? (list slept tries) '(() 1)))
+    (check-equal? (take (after-header "30") 3) '("0x1" (30.0) 2))
+    (check-equal? (take (after-header many-digits #:max-delay +inf.0) 3) '("0x1" (+inf.0) 2)))
 
   (test-case "a large #:attempts and #:max-delay +inf.0 keep the delays numbers"
     (define (delays backoff)
@@ -239,16 +243,27 @@
       (mock-provider (lambda (_method _params)
                        (semaphore-post called)
                        (raise (http-failure 503)))))
-    (define outcome (box #f))
-    (define t
-      (thread (lambda ()
-                (set-box! outcome
-                          (with-handlers ([(lambda (_) #t) values])
-                            (request node #:policy (retry-policy #:backoff 3600)))))))
+    (define t (breakable-thread (lambda () (request node #:policy (retry-policy #:backoff 3600)))))
     (sync called)
     (break-thread t)
     (within 5 (lambda () (await-end t)))
-    (check-pred exn:break? (unbox outcome))
+    (check-equal? (calls node) 1))
+
+  (test-case "a break while #:retry-exn? decides ends the request"
+    (define deciding (make-semaphore))
+    (define release (make-semaphore))
+    (define node (failing (http-failure 503)))
+    (define (slow _e)
+      (semaphore-post deciding)
+      (sync release)
+      #t)
+    (define t (breakable-thread (lambda () (request node #:policy (retry-policy #:retry-exn? slow)))))
+    (sync deciding)
+    (break-thread t)
+    (define ended? (or (sync/timeout 5 (thread-dead-evt t)) (thread-dead? t)))
+    (semaphore-post release)
+    (await-end t)
+    (check-not-false ended?)
     (check-equal? (calls node) 1))
 
   (test-case "R11: refused policies blame the caller and describe what they refuse"
@@ -286,6 +301,19 @@
                         "eth_sign" "anvil_mine" "ETH_CHAINID" "eth_chainId " ""))])
       (check-false (read-method? m) m)))
 
+  (test-case "every eth_get endpoint web3/eth binds is a read, but eth_getFilterChanges"
+    (dynamic-require 'web3/eth #f)
+    (define-values (variables syntaxes) (module->exports 'web3/eth))
+    (define methods
+      (for*/list ([phase (in-list (append variables syntaxes))]
+                  [export (in-list (cdr phase))]
+                  #:when (regexp-match? #rx"^eth-get-" (symbol->string (car export))))
+        (match-define (list* prefix verb words) (regexp-split #rx"-" (symbol->string (car export))))
+        (apply string-append prefix "_" verb (map string-titlecase words))))
+    (check-not-false (member "eth_getTransactionByBlockNumberAndIndex" methods))
+    (for ([m (in-list (remove "eth_getFilterChanges" methods))])
+      (check-true (read-method? m) m)))
+
   (test-case "the manual's retry example gives what it shows"
     (define busy 2)
     (define node
@@ -310,6 +338,9 @@
   (define (busy request)
     (answer 503 '() "<p>busy</p>"))
 
+  (define (retrying url)
+    (url->http-provider url #:retry (retry-policy)))
+
   (test-case "R6: #:retry #f tries once; by default a 503 and then an answer gives the answer"
     (call-with-canned-node
      (list busy (echo-id "0x1"))
@@ -321,7 +352,16 @@
      (list busy (echo-id "0x1"))
      (lambda (p seen)
        (define-values (outcome slept) (run (lambda () (rpc-call "eth_chainId" '() #:provider p))))
-       (check-equal? (list outcome slept (counts seen)) (list "0x1" (list (backoff 1)) 2)))))
+       (check-equal? (list outcome slept (counts seen)) (list "0x1" (list (backoff 1)) 2)))
+     #:connect (lambda (url) (url->http-provider url))))
+
+  (test-case "a Retry-After header from the node sets the wait"
+    (call-with-canned-node
+     (list (answer 503 '("Retry-After: 2") "") (echo-id "0x1"))
+     (lambda (p seen)
+       (define-values (outcome slept) (run (lambda () (rpc-call "eth_chainId" '() #:provider p))))
+       (check-equal? (list outcome slept (counts seen)) '("0x1" (2.0) 2)))
+     #:connect retrying))
 
   (test-case "every retryable answer and drop of the node is retried, each with a request id of its own"
     (for ([reply (list (answer 429 '("Retry-After: 0") "")
@@ -338,7 +378,8 @@
          (define-values (outcome _slept) (run (lambda () (rpc-call "eth_chainId" '() #:provider p))))
          (check-equal? outcome "0x1")
          (define-values (requests _connections) (seen))
-         (check-equal? (length (remove-duplicates (map (lambda (q) (hash-ref q 'id)) requests))) 2)))))
+         (check-equal? (length (remove-duplicates (map (lambda (q) (hash-ref q 'id)) requests))) 2))
+       #:connect retrying)))
 
   (test-case "retry-provider over an HTTP provider whose own retries are off"
     (call-with-canned-node
@@ -346,8 +387,23 @@
      (lambda (p seen)
        (define-values (outcome slept)
          (run (lambda () (rpc-call "eth_chainId" '() #:provider (retry-provider p)))))
-       (check-equal? (list outcome (length slept) (counts seen)) '("0x1" 2 3)))
-     #:connect (lambda (url) (url->http-provider url #:retry #f))))
+       (check-equal? (list outcome (length slept) (counts seen)) '("0x1" 2 3)))))
+
+  (test-case "a provider whose custodian is shut down while it waits raises the next attempt's failure"
+    (define owner (make-custodian))
+    (call-with-canned-node
+     (list busy (echo-id "0x1"))
+     (lambda (p seen)
+       (define slept 0)
+       (define outcome
+         (parameterize ([current-retry-sleep (lambda (_)
+                                               (set! slept (add1 slept))
+                                               (custodian-shutdown-all owner))])
+           (with-handlers ([exn:fail? values]) (rpc-call "eth_chainId" '() #:provider p))))
+       (check-pred exn:fail:web3:transport? outcome)
+       (check-eq? (exn:fail:web3:transport-stage outcome) 'connect)
+       (check-equal? (list slept (counts seen)) '(1 1)))
+     #:connect (lambda (url) (parameterize ([current-custodian owner]) (retrying url)))))
 
   (test-case "waiting between attempts holds no connection"
     (define waiting (make-semaphore))
@@ -369,7 +425,7 @@
        (await-end t)
        (check-equal? (unbox outcome) "0x1")
        (check-equal? (counts seen) 3))
-     #:connect (lambda (url) (url->http-provider url #:max-connections 1))))
+     #:connect (lambda (url) (url->http-provider url #:max-connections 1 #:retry (retry-policy)))))
 
   (test-case "each attempt has a deadline of its own"
     (call-with-canned-node
@@ -379,4 +435,4 @@
          (parameterize ([current-retry-sleep (lambda (_) (sleep 3))])
            (with-handlers ([exn:fail? values]) (rpc-call "eth_chainId" '() #:provider p))))
        (check-equal? (list outcome (counts seen)) '("0x1" 2)))
-     #:connect (lambda (url) (url->http-provider url #:timeout 2)))))
+     #:connect (lambda (url) (url->http-provider url #:timeout 2 #:retry (retry-policy))))))

@@ -3,8 +3,8 @@
 (require (only-in racket/contract -> ->* any/c contract-out)
          (only-in racket/generic define/generic)
          racket/match
-         (only-in racket/string string-trim)
-         (only-in "argument.rkt" argument/c closed-call/c)
+         (only-in racket/string string-contains? string-trim)
+         (only-in "argument.rkt" argument/c closed-call/c count/c)
          "exn.rkt"
          (only-in "provider.rkt" gen:provider provider-close provider-request provider?))
 
@@ -31,9 +31,11 @@
            current-retry-sleep
            read-methods))
 
-(define attempts/c
-  (argument/c 'attempts/c "a count of attempts" exact-positive-integer?
-              (lambda (_) "not an exact positive integer")))
+(struct retry-policy (attempts backoff max-delay jitter retry-method? retry-exn?)
+  #:constructor-name new-retry-policy
+  #:omit-define-syntaxes)
+
+(define attempts/c (count/c 'attempts/c "a count of attempts"))
 
 (define seconds/c
   (argument/c 'seconds/c "a delay" (lambda (v) (and (real? v) (>= v 0)))
@@ -43,16 +45,13 @@
   (argument/c 'jitter/c "a jitter" (lambda (v) (and (real? v) (<= 0 v 1)))
               (lambda (_) "not a real number from 0 to 1")))
 
-(define (unary? v)
-  (and (procedure? v) (procedure-arity-includes? v 1)))
-
-(define retry-method/c
-  (argument/c 'retry-method/c "a predicate on method names" unary?
+(define (predicate/c name noun)
+  (argument/c name noun
+              (lambda (v) (and (procedure? v) (procedure-arity-includes? v 1)))
               (lambda (_) "not a procedure of one argument")))
 
-(define retry-exn/c
-  (argument/c 'retry-exn/c "a predicate on exceptions" unary?
-              (lambda (_) "not a procedure of one argument")))
+(define retry-method/c (predicate/c 'retry-method/c "a predicate on method names"))
+(define retry-exn/c (predicate/c 'retry-exn/c "a predicate on exceptions"))
 
 (define method/c
   (argument/c 'method/c "a method name" string? (lambda (_) "not a string")))
@@ -61,21 +60,16 @@
   (argument/c 'exn/c "an exception" exn? (lambda (_) "not an exception")))
 
 (define inner-provider/c
-  (argument/c (quote inner-provider/c) "a provider" provider? (lambda (_) "not a provider")))
+  (argument/c 'inner-provider/c "a provider" provider? (lambda (_) "not a provider")))
 
 (define policy/c
-  (argument/c 'policy/c "a retry policy" (lambda (v) (retry-policy? v))
-              (lambda (_) "not a retry policy")))
+  (argument/c 'policy/c "a retry policy" retry-policy? (lambda (_) "not a retry policy")))
 
 (define retry/c
   (argument/c 'retry/c "a retry policy or #f" (lambda (v) (or (not v) (retry-policy? v)))
               (lambda (_) "neither #f nor a retry policy")))
 
 ;;;; policies
-
-(struct retry-policy (attempts backoff max-delay jitter retry-method? retry-exn?)
-  #:constructor-name new-retry-policy
-  #:omit-define-syntaxes)
 
 (define (retry-policy #:attempts [attempts 5]
                       #:backoff [backoff 0.125]
@@ -91,9 +85,11 @@
     "eth_hashrate" "eth_gasPrice" "eth_maxPriorityFeePerGas" "eth_blobBaseFee" "eth_feeHistory"
     "eth_accounts" "eth_blockNumber" "eth_getBalance" "eth_getStorageAt"
     "eth_getTransactionCount" "eth_getProof" "eth_getBlockTransactionCountByHash"
-    "eth_getBlockTransactionCountByNumber" "eth_getCode" "eth_getBlockByNumber"
+    "eth_getBlockTransactionCountByNumber" "eth_getUncleCountByBlockHash"
+    "eth_getUncleCountByBlockNumber" "eth_getCode" "eth_getBlockByNumber"
     "eth_getBlockByHash" "eth_getBlockReceipts" "eth_getTransactionByBlockHashAndIndex"
-    "eth_getTransactionByBlockNumberAndIndex" "eth_call" "eth_estimateGas"
+    "eth_getTransactionByBlockNumberAndIndex" "eth_getUncleByBlockHashAndIndex"
+    "eth_getUncleByBlockNumberAndIndex" "eth_call" "eth_estimateGas"
     "eth_createAccessList" "eth_getTransactionByHash" "eth_getTransactionReceipt"
     "eth_getRawTransactionByHash" "eth_getLogs" "eth_getFilterLogs"
     "debug_traceCall" "debug_traceTransaction" "trace_call" "trace_transaction"))
@@ -102,6 +98,9 @@
 
 (define (read-method? method)
   (hash-ref reads method #f))
+
+(define (send-method? method)
+  (string-contains? method "_send"))
 
 (define (retryable-status? status)
   (and (memv status '(429 502 503 504)) #t))
@@ -116,38 +115,31 @@
 
 ;;;; waiting
 
-;; The jitter's own generator, so a program that seeds the current one
-;; draws the same numbers whether or not a request was retried.
+;; Its own generator, so seeding the current one draws the same numbers whether or not a request was retried.
 (define jitter-generator (make-pseudo-random-generator))
 
 (define current-retry-random (make-parameter (lambda () (random jitter-generator))))
 (define current-retry-sleep (make-parameter sleep))
 
-(define (header-value headers name)
-  (match (and (list? headers)
-              (findf (lambda (h) (and (pair? h) (string? (car h)) (string-ci=? (car h) name)))
-                     headers))
-    [(cons _ (? string? value)) value]
-    [_ #f]))
+(define longest-wait-digits 18)
 
-;; More than 18 digits is longer than any program will wait.
 (define (delta-seconds value)
   (define digits (string-trim value))
   (define significant (string-trim digits "0" #:right? #f #:repeat? #t))
   (cond
     [(not (regexp-match? #px"^[0-9]+$" digits)) #f]
-    [(> (string-length significant) 18) +inf.0]
+    [(> (string-length significant) longest-wait-digits) +inf.0]
     [(string=? significant "") 0]
     [else (string->number significant)]))
 
 (define (retry-after e)
-  (define headers
-    (match e
-      [(struct* exn:fail:web3:http ([headers headers])) headers]
-      [(struct* exn:fail:web3:rpc:http ([headers headers])) headers]
-      [_ '()]))
-  (define value (header-value headers "retry-after"))
-  (and value (delta-seconds value)))
+  (match e
+    [(or (struct* exn:fail:web3:http ([headers headers]))
+         (struct* exn:fail:web3:rpc:http ([headers headers])))
+     (match (assoc "retry-after" headers)
+       [(cons _ value) (delta-seconds value)]
+       [#f #f])]
+    [_ #f]))
 
 (define (backoff-delay backoff max-delay k)
   (if (zero? backoff)
@@ -161,27 +153,30 @@
 
 ;;;; retrying
 
-(define (call-with-retries policy method attempt)
-  (if (and policy ((retry-policy-retry-method? policy) method))
-      (retrying policy attempt 1)
+(define (call-with-retries policy method attempt #:stopped? [stopped? (lambda () #f)])
+  (if (and policy
+           (not (send-method? method))
+           ((retry-policy-retry-method? policy) method))
+      (retrying policy stopped? attempt 1)
       (attempt)))
 
-;; Nothing is held while waiting: the wait runs after the handler has
-;; returned, and a failure not retried propagates as it was raised.
-(define (retrying policy attempt k)
-  (define (again? e)
-    (define after (retry-after e))
+;; `with-handlers*`, since `with-handlers` would run the handler, and so
+;; the wait, with breaks disabled.
+(define (retrying policy stopped? attempt k)
+  (define (again? e after)
     (and (< k (retry-policy-attempts policy))
-         (exn:fail? e)
+         (not (stopped?))
          ((retry-policy-retry-exn? policy) e)
          (not (and after (> after (retry-policy-max-delay policy))))))
-  (define next
-    (with-handlers ([again? (lambda (e)
-                              (lambda ()
-                                (pause! policy k (retry-after e))
-                                (retrying policy attempt (add1 k))))])
-      (call-with-values attempt (lambda results (lambda () (apply values results))))))
-  (next))
+  (with-handlers* ([exn:fail?
+                    (lambda (e)
+                      (define after (retry-after e))
+                      (cond
+                        [(again? e after)
+                         (pause! policy k after)
+                         (retrying policy stopped? attempt (add1 k))]
+                        [else (raise e)]))])
+    (attempt)))
 
 ;;;; providers
 

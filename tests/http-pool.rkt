@@ -9,6 +9,7 @@
            racket/match
            rackunit
            web3
+           (only-in (submod web3/private/retry internal) current-retry-sleep)
            "canned-node.rkt"
            (only-in "util.rkt" check-blames-here raised))
 
@@ -32,13 +33,13 @@
   ;; exception or break it raised, or #f while it runs.
   (struct asker (thread outcome))
 
-  (define (ask p question #:under [custodian (current-custodian)])
+  (define (ask p question #:under [custodian (current-custodian)] #:method [method "echo"])
     (define outcome (box #f))
     (asker (thread (lambda ()
                      (set-box! outcome
                                (with-handlers ([(lambda (_) #t) values])
                                  (parameterize ([current-custodian custodian])
-                                   (rpc-call "echo" (list question) #:provider p))))))
+                                   (rpc-call method (list question) #:provider p))))))
            outcome))
 
   (define (answer-of a)
@@ -252,7 +253,7 @@
   ;; short strings, since 8.8 encodes a long one in quadratic time.
   (define long-question (make-list (* 16 1024) (make-string 1024 #\a)))
 
-  (test-case "a request stops at the stage it reached when the provider's custodian is shut down, and is no timeout"
+  (test-case "a read stops at the stage it reached when the provider's custodian is shut down, is no timeout and is not retried"
     (for* ([tls? (in-list '(#f #t))]
            [stage (in-list '(request response body))])
       (test-case (format "~a, ~a" (if tls? "TLS" "HTTP") stage)
@@ -269,7 +270,10 @@
          #:serving (if (eq? stage 'request) hold void)
          #:connect (pooled-under owner ((if tls? pooled/tls pooled) 10))
          (lambda (p _seen)
-           (define a (ask p (if (eq? stage 'request) long-question "a")))
+           (define slept '())
+           (define a
+             (parameterize ([current-retry-sleep (lambda (d) (set! slept (cons d slept)))])
+               (ask p (if (eq? stage 'request) long-question "a") #:method "eth_call")))
            (sync reached)
            (sync (system-idle-evt))
            ;; On 8.8 the socket holds back a small write after another until
@@ -281,6 +285,7 @@
            (check-pred exn:fail:web3:transport? e)
            (check-false (exn:fail:web3:timeout? e))
            (check-eq? (exn:fail:web3:transport-stage e) stage)
+           (check-equal? slept '())
            (check-eq? (exn:fail:web3:transport-stage (within 2 (lambda () (failed-call p))))
                       'connect))))))
 

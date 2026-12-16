@@ -347,11 +347,11 @@
           [#f '()])))
     (values (cons (get-output-string errors) logged) raised-list))
 
-  (define (secret-provider url #:timeout [timeout 30] #:retry [retry (retry-policy)])
+  (define (secret-provider url #:timeout [timeout 30])
     (url->http-provider (with-user-info url user-info)
                         #:headers (hash "X-Api-Key" header-secret)
                         #:timeout timeout
-                        #:retry retry))
+                        #:retry #f))
 
   (test-case "HTTP credentials: no failure shows the password, a header value or the URL"
     (define-values (outputs failures)
@@ -381,7 +381,7 @@
            (call-with-canned-node
             kinds
             #:path "/v3/url-s3cret?apikey=query-s3cret"
-            #:connect (lambda (url) (secret-provider url #:timeout 1 #:retry #f))
+            #:connect (lambda (url) (secret-provider url #:timeout 1))
             (lambda (p _seen)
               (check-unseen (list (format "~v" p) (format "~s" p) (format "~a" p)))
               (for/list ([_ (in-list kinds)])

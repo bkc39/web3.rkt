@@ -6,7 +6,8 @@
          (struct-out exn:fail:pool:timeout)
          call-with-pooled-connection
          connection-pool
-         connection-pool-close!)
+         connection-pool-close!
+         connection-pool-dead?)
 
 (module* internal #f
   (provide connection-pool-idle))
@@ -41,6 +42,9 @@
                      (raise (exn:fail:pool "the custodian has been shut down"
                                            (exn-continuation-marks e))))])
     (make-custodian parent)))
+
+(define (connection-pool-dead? pool)
+  (custodian-shut-down? (connection-pool-custodian pool)))
 
 (define (connection-pool-idle pool)
   (map pooled-connection (pool-state-idle (unbox (connection-pool-state pool)))))
