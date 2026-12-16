@@ -30,22 +30,27 @@
   [storage-proofs (list-field (record-field jsexpr->storage-proof/who storage-proof?))
                   #:key storageProof])
 
+(define (misplaced-index storage-proofs slots)
+  (for/first ([storage-proof (in-list storage-proofs)]
+              [slot (in-list slots)]
+              [index (in-naturals)]
+              #:unless (= (storage-proof-slot storage-proof) slot))
+    index))
+
 (define (jsexpr->account-proof-of who v address slots _block)
   (define proof (jsexpr->account-proof/who who v))
   (define storage-proofs (account-proof-storage-proofs proof))
-  (define misplaced
-    (for/first ([storage-proof (in-list storage-proofs)]
-                [slot (in-list slots)]
-                [index (in-naturals)]
-                #:unless (= (storage-proof-slot storage-proof) slot))
-      (list (format "storage proof slot in account proof storage proofs ~a" index)
-            (hash-ref (storage-proof->jsexpr storage-proof) 'key))))
   (cond
     [(not (string-ci=? (account-proof-address proof) address))
      (raise-node-malformed who "account proof address" (hash-ref v 'address))]
     [(not (= (length storage-proofs) (length slots)))
      (raise-node-malformed who "account proof storage proofs" (hash-ref v 'storageProof))]
-    [misplaced (apply raise-node-malformed who misplaced)]
+    [(misplaced-index storage-proofs slots)
+     => (lambda (index)
+          (raise-node-malformed
+           who
+           (format "storage proof slot in account proof storage proofs ~a" index)
+           (hash-ref (storage-proof->jsexpr (list-ref storage-proofs index)) 'key)))]
     [else proof]))
 
 (module* internal #f

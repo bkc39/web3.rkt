@@ -108,8 +108,6 @@
     (define json (make-list (random 4 prng) withdrawal-json))
     (list json (lambda (v) (equal? (map withdrawal->jsexpr v) json))))
 
-  (match-define (list storage-proof-json) (hash-ref account-proof-json 'storageProof))
-
   (define (storage-proofs-sample prng)
     (define json (make-list (random 4 prng) storage-proof-json))
     (list json (lambda (v) (equal? (map storage-proof->jsexpr v) json))))

@@ -1,7 +1,5 @@
 #lang racket/base
 
-(require (only-in racket/match match-define))
-
 (provide account-proof-json
          account-proof-json/keys
          block-json
@@ -11,6 +9,7 @@
          pending-block-json
          receipt-json
          root-receipt-json
+         storage-proof-json
          transaction-info-json/0
          transaction-info-json/1
          transaction-info-json/2
@@ -176,8 +175,13 @@
   (hash-set (hash-remove receipt-json 'status)
             'root "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"))
 
+(define storage-proof-json
+  '#hasheq((key . "0x0000000000000000000000000000000000000000000000000000000000000003")
+           (proof . ("0xe3a120c2575a0e9e593c00f959f8c92f12db2869c3395a3b0502d05e2516446f71f85b63"))
+           (value . "0x63")))
+
 (define account-proof-json
-  '#hasheq((accountProof
+  `#hasheq((accountProof
             . ("0xf90191a00a699d20f95a8ac475ef0cf447d12ba97d881fffd3baa6a4509a9dfb8f8da886a01689b2a5203afd9ea0a0ca3765e4a538c7176e53eac1f8307a344ffc3c61765580a0d4d73c7f221617e0bfb2d26079b1c2011f3670e79cf1cb67042ee1f20055c79aa037658e942168bc0b2a5e6b7278ff4aadd9e919f7ae5768dc98b36eb3761508c1a07e56f2f326dc0a6bb22a0fdc58af094cd465ab4a27c9aaaef9413be1da26cb57a0677b979f0c18af4c8b4368a597e98966481bcd12f7ba840fc06aa1bc0b65dd6180a04b29efa44ecf50c19b34950cf1d0f05e00568bcc873120fbea9a4e8439de0962a0d0a1bfe5b45d2d863a794f016450a4caca04f3b599e8d1652afca8b752935fd880a0bf9b09e442e044778b354abbadb5ec049d7f5e8b585c3966d476c4fbc9a181d280a0790246e443226568e8e28a7a70e77c5054bb012bdf72e505ee44786476232a47a0213ebe73c28294598d6317486f3cdecd5409542531cf7dfbba30cc1710dda25fa0e5c557a0ce3894afeb44c37f3d24247f67dc76a174d8cacc360c1210eef60a7680"
                "0xf851a0aec789c3ba1ee156598acd6685bbf908d219a8eb220abbb92d58b7469e2de3d08080808080808080808080a09c190b615e7b7c7447f630cfad7a2f99d31205f206af72f0bea13e1a2dd47bd080808080"
                "0xf869a020956037ac9963a790efcf5b112adb3962a55fc6449ecfae3518ffe7567e9267b846f8448080a0d31c9cc683276903edda1ff6d3630cb20cd38098294ff49df15fca0f71b06195a0c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"))
@@ -186,15 +190,10 @@
            (codeHash . "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470")
            (nonce . "0x0")
            (storageHash . "0xd31c9cc683276903edda1ff6d3630cb20cd38098294ff49df15fca0f71b06195")
-           (storageProof
-            . (#hasheq((key . "0x0000000000000000000000000000000000000000000000000000000000000003")
-                       (proof
-                        . ("0xe3a120c2575a0e9e593c00f959f8c92f12db2869c3395a3b0502d05e2516446f71f85b63"))
-                       (value . "0x63"))))))
+           (storageProof . (,storage-proof-json))))
 
 (define (account-proof-json/keys keys)
-  (match-define (list storage-proof) (hash-ref account-proof-json 'storageProof))
   (hash-set account-proof-json
             'storageProof
             (for/list ([key (in-list keys)])
-              (hash-set storage-proof 'key key))))
+              (hash-set storage-proof-json 'key key))))

@@ -237,10 +237,10 @@ Results come back decoded where the encoding is unambiguous:
        word is 32 bytes, which @racket[bytes->natural] reads as a number;}
  @item{receipts, blocks, transactions on chain, fee histories, logs and account proofs are
        values with accessors, @racket[receipt?], @racket[block?], @racket[transaction-info?],
-       @racket[fee-history?], @racket[log?] and @racket[account-proof?]: their addresses are checksummed, their hashes
-       lowercase @racket["0x..."] strings and their data bytes, and the node's object is kept,
-       not copied, in @racket[receipt->jsexpr], @racket[block->jsexpr] and the like, so it must
-       not be mutated;}
+       @racket[fee-history?], @racket[log?] and @racket[account-proof?]: their addresses are
+       checksummed, their hashes lowercase @racket["0x..."] strings and their data bytes, and the
+       node's object is kept, not copied, in @racket[receipt->jsexpr], @racket[block->jsexpr] and
+       the like, so it must not be mutated;}
  @item{logs from @racket[get-logs] and @racket[receipt-logs] are @racket[log?] values;
        @racket[eth-get-logs] returns the node's JSON;}
  @item{other results, such as access lists and filter changes, are @racket[jsexpr?]
@@ -1626,16 +1626,17 @@ raises @racket[exn:fail:web3].
                         [block block-param/c]
                         [#:provider provider (or/c #f provider?) (current-provider)])
          account-proof?]{
-The Merkle proof of @racket[address] and of its storage @racket[slots] at @racket[block], sent as
-32-byte words.  An answer for another address, or without one storage proof per slot in order,
-raises @racket[exn:fail:web3]; the proof itself is not verified.
+The Merkle proof of @racket[address] and of its storage @racket[slots] at @racket[block].  The
+slots are sent as 32-byte words.  An answer for another address, or without one storage proof per
+slot in order, raises @racket[exn:fail:web3]; the proof itself is not verified.
 
 @examples[#:eval results-eval
           (define node (mock-provider (hash "eth_getProof" proof-json)))
-          (define proof (eth-get-proof (hash-ref proof-json 'address) '(3) "latest" #:provider node))
+          (define account (hash-ref proof-json 'address))
+          (define proof (eth-get-proof account '(3) "latest" #:provider node))
           proof
           (map storage-proof-value (account-proof-storage-proofs proof))
-          (eval:error (eth-get-proof (hash-ref proof-json 'address) '(4) "latest" #:provider node))]}
+          (eval:error (eth-get-proof account '(4) "latest" #:provider node))]}
 
 @defproc[(eth-get-code [address address?]
                        [block block-param/c]
@@ -2099,9 +2100,8 @@ proofs.}
               @defproc[(account-proof-storage-hash [p account-proof?]) #,hash-string-contract]
               @defproc[(account-proof-nodes [p account-proof?]) (listof bytes?)]
               @defproc[(account-proof-storage-proofs [p account-proof?]) (listof storage-proof?)])]{
-The fields of an account proof, each the node's field of the same name in camelCase, but for the
-nodes, its @tt{accountProof}, RLP from the state root down, and the storage proofs, its
-@tt{storageProof}.}
+The node's fields, in camelCase.  The nodes, RLP from the state root down, are its
+@tt{accountProof}, and the storage proofs its @tt{storageProof}.}
 
 @defproc[(jsexpr->account-proof [v any/c]) account-proof?]{
 An account proof from the node's JSON.  Raises @racket[exn:fail:web3], naming the field, for

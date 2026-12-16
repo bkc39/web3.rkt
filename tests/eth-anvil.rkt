@@ -104,6 +104,8 @@
      (test-case "A7: a proof hangs from the state root and carries the slot's value"
        (with-anvil ()
          (anvil-set-storage-at contract 3 (bytes->hex-string (word 99)))
+         (anvil-set-balance contract 7)
+         (rpc-call "anvil_setNonce" (list contract "0x2"))
          (anvil-mine)
          (define proof (eth-get-proof contract '(3) "latest"))
          (define (digest bs)
@@ -116,6 +118,7 @@
          (check-equal? (digest (eth-get-code contract "latest")) (account-proof-code-hash proof))
          (check-equal? (list (storage-proof-slot storage-proof) (storage-proof-value storage-proof))
                        '(3 99))
+         (check-equal? (list (account-proof-balance proof) (account-proof-nonce proof)) '(7 2))
          (check-equal? (account-proof-address proof) "0x00000000000000000000000000000000000c0De0")))
 
      (test-case "A8: an access list names the slot a call writes"
