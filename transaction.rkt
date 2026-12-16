@@ -9,6 +9,7 @@
          (only-in "account.rkt" recover-address signature signature-low-s? signature?)
          (only-in (submod "account.rkt" private) sign-digest/who)
          (only-in "address.rkt" address->checksum-string checksum-address?)
+         (only-in "private/equality.rkt" equal+hash-by)
          "private/exn.rkt"
          (only-in "private/field-contracts.rkt"
                   access-list/c bytes32/c hash-string/c to/c uint256/c uint64/c)
@@ -148,11 +149,6 @@
   (match (regexp-split #rx"-" (symbol->string name))
     ['("gas" "limit") 'gas]
     [(cons head tail) (string->symbol (apply string-append head (map string-titlecase tail)))]))
-
-(define (equal+hash-by key)
-  (list (lambda (this other _) (equal? (key this) (key other)))
-        (lambda (this _) (equal-hash-code (key this)))
-        (lambda (this _) (equal-secondary-hash-code (key this)))))
 
 (struct transaction (type fields payload preimage)
   #:constructor-name unsigned-transaction

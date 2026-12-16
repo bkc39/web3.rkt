@@ -121,6 +121,20 @@
       (check-equal? (signature->bytes (bytes->signature bs)) bs)
       (check-equal? (signature->bytes (bytes->signature (with-last-byte bs y))) bs)))
 
+  (test-case "reflection gives neither a signature's constructor nor its fields"
+    (define sig (sign-digest (car (car cases)) (cdr (car cases))))
+    (define-values (type _) (struct-info sig))
+    (check-false type)
+    (check-equal? (struct->vector sig) #(struct:signature ...)))
+
+  (test-case "signatures are equal, and hash alike, when r, s and the parity are"
+    (define sig (signature 5 6 1))
+    (check-equal? sig (signature 5 6 1))
+    (check-equal? (equal-hash-code sig) (equal-hash-code (signature 5 6 1)))
+    (check-equal? (hash-ref (hash sig 'found) (signature 5 6 1) #f) 'found)
+    (for ([other (list (signature 6 6 1) (signature 5 7 1) (signature 5 6 0) (signature 6 5 1))])
+      (check-not-equal? sig other)))
+
   (test-case "65 bytes are r, s and v, big-endian"
     (for ([c (in-list cases)])
       (match-define (cons k d) c)
