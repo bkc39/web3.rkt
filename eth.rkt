@@ -88,7 +88,8 @@
                 receipt?)]))
 
 (module* internal #f
-  (provide wait-for-receipt/who))
+  (provide current-receipt-sleep
+           wait-for-receipt/who))
 
 (define (empty-data->null v)
   (if (equal? v "0x") 'null v))
@@ -222,6 +223,7 @@
 (define-jsonrpc-endpoint eth_uninstallFilter (-> hex-string? boolean?))
 
 (define receipt-poll-interval 0.002)
+(define current-receipt-sleep (make-parameter sleep))
 
 ;; A node may answer eth_sendTransaction before the receipt is queryable.
 (define (poll-receipt who tx-hash timeout interval provider)
@@ -235,8 +237,9 @@
                (format "~a: no receipt for ~a after ~as" who tx-hash timeout)
                (current-continuation-marks)))]
       [else
-       (sleep interval)
-       (loop (min 0.25 (* 2 interval)))])))
+       (define left (/ (- deadline (current-inexact-milliseconds)) 1000))
+       ((current-receipt-sleep) (min interval (max 0 left)))
+       (loop (max interval (min 0.25 (* 2 interval))))])))
 
 (define/who (wait-for-receipt who
                               tx-hash

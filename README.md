@@ -73,6 +73,7 @@ locally, and `raco docs web3` opens it.
 [`examples/`](examples/) has numbered programs, one flow each.
 `racket examples/NN-name.rkt` runs its `main`, which prints a few lines;
 the ones that need a node start their own local anvil.
+`17-mainnet.rkt` reads mainnet from a public node.
 
 ```
 racket examples/00-provider.rkt
