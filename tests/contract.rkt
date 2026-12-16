@@ -204,7 +204,7 @@
                             "eth_call: other")
                       (list (lambda (_) (raise (exn:fail:network "connection reset" (current-continuation-marks))))
                             "connection reset")
-                      (list 42 "eth_call: unexpected result 42")))])
+                      (list 42 "eth_call: malformed return data from the node: 42")))])
       (match-define (list replay message) row)
       (define-values (e _calls) (mined-failure replay))
       (check-pred exn:fail:web3:transaction? e message)
@@ -295,8 +295,10 @@
     (define (call) (contract-call token "balanceOf(address)(uint256)" anvil-bob))
     (define (send) (contract-send token "transfer(address,uint256)" anvil-bob 1 #:from anvil-alice))
     (define (deploy) (deploy-contract #"\x60\x80" #:from anvil-alice))
-    (check-malformed (hash "eth_call" "0x123") call 'contract-call)
-    (check-malformed (hash "eth_call" "0xzz") call 'contract-call #rx"^eth_call: unexpected result")
+    (check-malformed (hash "eth_call" "0x123") call 'contract-call
+                     #rx"^eth_call: malformed return data from the node: \"0x123\"$")
+    (check-malformed (hash "eth_call" "0xzz") call 'contract-call
+                     #rx"^eth_call: malformed return data from the node: \"0xzz\"$")
     (define (of-transaction what)
       (format "^~a of transaction ~a from the node" what tx-hash))
     (define bad-log (hash-set (first (hash-ref mined 'logs)) 'data "0x1"))

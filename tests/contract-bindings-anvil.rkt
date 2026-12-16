@@ -51,7 +51,7 @@
 
          (test-case "a bound deploy creates the contract at its CREATE address"
            (check-equal? gold (create-address anvil-alice before))
-           (check-equal? (string-downcase (eth-get-code gold "latest"))
+           (check-equal? (bytes->hex-string (eth-get-code gold "latest"))
                          (hash-ref (hash-ref (call-with-input-file token-file read-json) 'deployedBytecode)
                                    'object)))
 

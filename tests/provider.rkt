@@ -153,7 +153,7 @@
     (with-provider p
       (check-equal? (eth-get-balance me 5) 255)
       (check-equal? (eth-get-balance me "latest") 255)
-      (check-equal? (eth-get-storage-at me 16 "pending") "0x2a")
+      (check-equal? (eth-get-storage-at me 16 "pending") (word->bytes 42))
       (check-equal? (eth-get-block-transaction-count-by-hash block-hash) 0)
       (check-equal? (eth-get-block-transaction-count-by-number 255) 3)
       (check-false (eth-get-block-by-number "latest" #:full-transactions? #t))
@@ -188,7 +188,7 @@
     (check-equal? (unexpected (lambda () (eth-block-number #:provider p)))
                   "eth_blockNumber: unexpected result \"0xzz\"")
     (check-equal? (unexpected (lambda () (eth-send-raw-transaction "0x01" #:provider p)))
-                  "eth_sendRawTransaction: unexpected result 42")
+                  "eth_sendRawTransaction: malformed transaction hash from the node: 42")
     (check-equal? (unexpected (lambda () (eth-accounts #:provider p)))
                   "eth_accounts: malformed account from the node: \"0xaa\"")
     (check-equal? (unexpected (lambda () (eth-gas-price #:provider p)))

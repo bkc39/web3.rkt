@@ -11,9 +11,10 @@
          racket/string
          (only-in syntax/location quote-module-name quote-srcloc)
          syntax/parse/define
-         (only-in "private/argument.rkt" closed-call/c)
+         (only-in "private/argument.rkt" argument/c closed-call/c)
          "private/exn.rkt"
-         "private/hex.rkt"
+         (except-in "private/hex.rkt" bytes->natural)
+         (only-in "private/hex.rkt" [bytes->natural range->natural])
          "private/http.rkt"
          (only-in "private/http-options.rkt"
                   ca-file/c
@@ -72,7 +73,8 @@
           [rpc-call (->* (string? (listof jsexpr?))
                          (#:provider (or/c #f provider?))
                          any)]
-          [hex-string->number (-> hex-string? exact-nonnegative-integer?)])
+          [hex-string->number (-> hex-string? exact-nonnegative-integer?)]
+          [bytes->natural (closed-call/c (-> bytes-argument/c exact-nonnegative-integer?))])
          number->hex-string
          bytes->hex-string
          hex-string->bytes)
@@ -364,6 +366,11 @@
 
 (define (hex-string? v)
   (and (string? v) (regexp-match? #px"^0x[0-9a-fA-F]*$" v)))
+
+(define bytes-argument/c (argument/c 'bytes? "bytes" bytes? (lambda (_) "not a byte string")))
+
+(define (bytes->natural bs)
+  (range->natural bs))
 
 (define (hex-string->number s)
   (if (string=? s "0x") 0 (string->number (substring s 2) 16)))

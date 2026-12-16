@@ -58,7 +58,7 @@
     (define before (and to (eth-get-balance to "latest")))
     (define stx (sign-transaction (key key-index) (build kind sender to)))
     (define tx (signed-transaction-transaction stx))
-    (define hash (eth-send-raw-transaction (bytes->hex-string (signed-transaction->bytes stx))))
+    (define hash (eth-send-raw-transaction (signed-transaction->bytes stx)))
     (check-equal? hash (signed-transaction-hash stx))
     (define receipt (wait-for-receipt hash))
     (check-true (receipt-succeeded? receipt))
@@ -92,7 +92,7 @@
          (check-exn exn:fail:web3:raw-transaction? (lambda () (bytes->signed-transaction twin)))
          (define hash
            (with-handlers ([exn:fail:web3:rpc? (lambda (_) #f)])
-             (eth-send-raw-transaction (bytes->hex-string twin))))
+             (eth-send-raw-transaction twin)))
          (when hash
            (check-not-equal? hash (signed-transaction-hash stx))
            (wait-for-receipt hash)

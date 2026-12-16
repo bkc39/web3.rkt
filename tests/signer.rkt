@@ -347,11 +347,11 @@
   (define raw-refusals
     `((message "hello" ,(signature-hex (sign-message key1 "hello")) (signer wrong-signer))
       (message "hello" ,(bytes->hex-string (make-bytes 64 1)) (signer malformed))
-      (message "hello" "0xabc" (signer malformed))
+      (message "hello" "0xabc" (other ,exn:fail:web3? "^eth_sign: malformed signature"))
       (message "hello" ,(signature-with-v hello-signature 37)
                (other ,exn:fail:web3:signature? "^signer-sign-message: invalid signature"))
       (message "hello" ,(signature-hex (other-s hello-signature)) (signer high-s))
-      (message "hello" 42 (other ,exn:fail:web3? "^eth_sign: unexpected result"))
+      (message "hello" 42 (other ,exn:fail:web3? "^eth_sign: malformed signature"))
       (transaction ,example-eip1559
                    ,(raw-hex (sign-transaction
                               key0 (transaction-of 'eip1559 (hash-set (transaction-fields
@@ -368,8 +368,10 @@
                                            "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266$")))
       (transaction ,example-eip1559 ,(substring (raw-hex example-signed) 0 100)
                    (other ,exn:fail:web3:rlp? "^signer-sign-transaction: "))
-      (transaction ,example-eip1559 "0xabc" (signer malformed))
-      (transaction ,example-eip1559 (5) (other ,exn:fail:web3? "^eth_signTransaction: unexpected"))
+      (transaction ,example-eip1559 "0xabc"
+                   (other ,exn:fail:web3? "^eth_signTransaction: malformed raw transaction"))
+      (transaction ,example-eip1559 (5)
+                   (other ,exn:fail:web3? "^eth_signTransaction: malformed raw transaction"))
       (transaction ,example-eip1559 "0x03"
                    (other ,(lambda (e) (and (exn:fail:web3:raw-transaction? e)
                                             (eq? (exn:fail:web3:raw-transaction-reason e) 'type)))
@@ -553,8 +555,10 @@
 
   (test-case "P1: eth-sign sends the address and data, and checks the answer"
     (define provider (mock-provider (hash "eth_sign" "0xab")))
-    (check-equal? (eth-sign anvil-alice "0x68" #:provider provider) "0xab")
-    (check-equal? (mock-provider-calls provider) `(("eth_sign" ,anvil-alice "0x68")))
+    (check-equal? (eth-sign anvil-alice "0x68" #:provider provider) #"\253")
+    (check-equal? (eth-sign anvil-alice #"h" #:provider provider) #"\253")
+    (check-equal? (mock-provider-calls provider)
+                  `(("eth_sign" ,anvil-alice "0x68") ("eth_sign" ,anvil-alice "0x68")))
     (check-exn exn:fail:web3?
                (lambda () (eth-sign anvil-alice "0x68" #:provider (mock-provider (hash "eth_sign" 5)))))
     (check-exn exn:fail:contract? (lambda () (eth-sign 5 "0x" #:provider provider))))
@@ -565,10 +569,11 @@
       (raised-or-value
        (lambda ()
          (eth-sign-transaction tx #:provider (mock-provider (hash "eth_signTransaction" result))))))
-    (check-equal? (answer "0x02ab") "0x02ab")
-    (check-equal? (answer (hasheq 'raw "0x02ab" 'tx (hasheq))) "0x02ab")
-    (for ([result (list (hasheq 'tx (hasheq)) (hasheq 'raw 5) 5 'null)])
+    (check-equal? (answer "0x02ab") #"\2\253")
+    (check-equal? (answer (hasheq 'raw "0x02AB" 'tx (hasheq))) #"\2\253")
+    (for ([result (list (hasheq 'tx (hasheq)) (hasheq 'raw 5) 5 'null "0x2ab")])
       (define e (answer result))
       (check-pred exn:fail:web3? e)
       (when (exn? e)
-        (check-regexp-match #rx"^eth_signTransaction: unexpected result " (exn-message e))))))
+        (check-regexp-match #rx"^eth_signTransaction: malformed raw transaction from the node: "
+                            (exn-message e))))))

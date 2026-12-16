@@ -136,7 +136,23 @@
      (row "a block hash, which may be #f"
           (lambda () (log-filter #:block-hash "0xaa"))
           '("log-filter: not a hash: not 0x and 64 hex digits"
-            "argument: #:block-hash" "given: \"0xaa\""))))
+            "argument: #:block-hash" "given: \"0xaa\""))
+     (row "an odd number of hex digits as data"
+          (lambda () (eth-sign anvil-bob (string-append "0x" (make-string 65 #\a))))
+          '("eth-sign: not data: not 0x and an even number of hex digits"
+            "argument: 2nd" "given: a string of 67 characters"))
+     (row "a number as data"
+          (lambda () (eth-send-raw-transaction 42))
+          '("eth-send-raw-transaction: not data: neither bytes nor a string"
+            "argument: 1st" "given: an exact integer"))
+     (row "a transaction object's data"
+          (lambda () (eth-call (hasheq 'data "0xabc") "latest"))
+          '("eth-call: not data: not 0x and an even number of hex digits"
+            "argument: 1st" "field: data" "given: \"0xabc\""))
+     (row "bytes in a transaction object's field that is not data"
+          (lambda () (eth-call (hasheq 'value #"\1") "latest"))
+          '("eth-call: not a transaction object: its value field is not JSON"
+            "argument: 1st" "given: a hash table"))))
 
   (define (check-short-refusal e lines label)
     (check-pred exn:fail:contract:blame? e label)

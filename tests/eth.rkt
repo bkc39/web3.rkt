@@ -4,7 +4,7 @@
   (require json
            (only-in racket/contract flat-contract-predicate)
            (only-in racket/list list-set)
-           (only-in racket/match match match-define)
+           (only-in racket/match match match-define match-lambda)
            (only-in racket/string string-prefix? string-split)
            rackunit
            web3
@@ -13,7 +13,9 @@
                     full-block-json
                     receipt-json
                     transaction-info-json/0)
-           (only-in "util.rkt" check-blames-here filled-hash max-word raised))
+           (only-in "abi-gen.rkt" random-bytes)
+           (only-in "helpers/accounts.rkt" random-natural)
+           (only-in "util.rkt" check-blames-here filled-hash max-word raised seeded))
 
   (define addr "0x00000000000000000000000000000000000c0de0")
   (define mined-hash (hash-ref full-block-json 'hash))
@@ -34,6 +36,9 @@
   (define zero-word (filled-hash #\0))
   (define word-255 (string-append "0x" (make-string 62 #\0) "ff"))
   (define a-hash (filled-hash #\a))
+
+  (define (upcase-hex s)
+    (string-append "0x" (string-upcase (substring s 2))))
   (define b-hash (filled-hash #\b))
 
   (define endpoints
@@ -61,7 +66,16 @@
       [,eth-get-transaction-by-hash (,transaction-hash) "eth_getTransactionByHash"
                                     (,transaction-hash) ,transaction-info-json/0 ,a-transaction]
       [,eth-get-raw-transaction-by-hash (,a-hash) "eth_getRawTransactionByHash" (,a-hash)
-                                        "0x02f8" "0x02f8"]
+                                        "0x02F8" #"\2\370"]
+      [,eth-call (,a-tx "latest") "eth_call" (,a-tx "latest") "0x002a" #"\0*"]
+      [,eth-get-code (,addr 16) "eth_getCode" (,addr "0x10") "0x" #""]
+      [,eth-get-storage-at (,addr 1 "latest") "eth_getStorageAt" (,addr "0x1" "latest") "0x2a"
+                           ,(word->bytes 42)]
+      [,eth-sign (,addr #"hi") "eth_sign" (,addr "0x6869") "0xab" #"\253"]
+      [,eth-sign-transaction (,a-tx) "eth_signTransaction" (,a-tx) "0x02ab" #"\2\253"]
+      [,eth-send-raw-transaction (#"\2\253") "eth_sendRawTransaction" ("0x02ab") ,(upcase-hex a-hash)
+                                 ,a-hash]
+      [,web3-sha3 ("0x68") "web3_sha3" ("0x68") ,a-hash ,a-hash]
       [,eth-create-access-list (,a-tx "pending") "eth_createAccessList" (,a-tx "pending")
                                ,an-access-list ,an-access-list]
       [,eth-new-filter (,a-query) "eth_newFilter" (,a-query) "0x1f" "0x1f"]
@@ -105,7 +119,7 @@
       (match-define (list result _) (call-mocked procedure arguments method answer))
       (check-equal? result expected method)))
 
-  (test-case "E3: a missing typed object is #f, and a missing raw transaction 'null"
+  (test-case "E3: a missing typed object or raw transaction is #f"
     (for ([row (in-list `([,eth-get-block-receipts ("latest") "eth_getBlockReceipts" null]
                           [,eth-get-transaction-receipt (,a-hash) "eth_getTransactionReceipt" null]
                           [,eth-get-transaction-by-hash (,a-hash) "eth_getTransactionByHash" null]
@@ -115,23 +129,45 @@
                            (16 0) "eth_getTransactionByBlockNumberAndIndex" null]
                           [,eth-get-block-by-hash (,b-hash) "eth_getBlockByHash" null]
                           [,eth-get-block-by-number ("latest" #:full-transactions? #t)
-                                                    "eth_getBlockByNumber" null]))])
-      (match-define (list procedure arguments method answer) row)
-      (match-define (list result _) (call-mocked procedure arguments method answer))
-      (check-false result method))
-    (for ([row (in-list `([,eth-get-raw-transaction-by-hash (,a-hash) "eth_getRawTransactionByHash"
+                                                    "eth_getBlockByNumber" null]
+                          [,eth-get-raw-transaction-by-hash (,a-hash) "eth_getRawTransactionByHash"
                                                             null]
                           [,eth-get-raw-transaction-by-hash (,a-hash) "eth_getRawTransactionByHash"
                                                             "0x"]))])
       (match-define (list procedure arguments method answer) row)
       (match-define (list result _) (call-mocked procedure arguments method answer))
-      (check-equal? result 'null method)))
+      (check-false result method)))
+
+  (define sixty-five-digits (string-append "0x1" (make-string 64 #\0)))
 
   (define malformed
     `([,eth-get-raw-transaction-by-hash (,a-hash) "eth_getRawTransactionByHash" "0x123"
-                                        "eth_getRawTransactionByHash: unexpected result \"0x123\""]
+                                        "eth_getRawTransactionByHash: malformed raw transaction from the node: \"0x123\""]
       [,eth-get-raw-transaction-by-hash (,a-hash) "eth_getRawTransactionByHash" 42
-                                        "eth_getRawTransactionByHash: unexpected result 42"]
+                                        "eth_getRawTransactionByHash: malformed raw transaction from the node: 42"]
+      [,eth-call (,a-tx "latest") "eth_call" "0x123"
+                 "eth_call: malformed return data from the node: \"0x123\""]
+      [,eth-get-code (,addr "latest") "eth_getCode" 42
+                     "eth_getCode: malformed code from the node: 42"]
+      [,eth-get-storage-at (,addr 0 "latest") "eth_getStorageAt" "0x"
+                           "eth_getStorageAt: malformed storage word from the node: \"0x\""]
+      [,eth-get-storage-at (,addr 0 "latest") "eth_getStorageAt" ,sixty-five-digits
+                           ,(format "eth_getStorageAt: malformed storage word from the node: ~s"
+                                    sixty-five-digits)]
+      [,eth-get-storage-at (,addr 0 "latest") "eth_getStorageAt" "0xzz"
+                           "eth_getStorageAt: malformed storage word from the node: \"0xzz\""]
+      [,eth-get-storage-at (,addr 0 "latest") "eth_getStorageAt" null
+                           "eth_getStorageAt: malformed storage word from the node: 'null"]
+      [,eth-sign (,addr "0x68") "eth_sign" "0xabc"
+                 "eth_sign: malformed signature from the node: \"0xabc\""]
+      [,eth-sign-transaction (,a-tx) "eth_signTransaction" ,(hasheq 'tx (hasheq))
+                             "eth_signTransaction: malformed raw transaction from the node: '#hasheq((tx . #hasheq()))"]
+      [,eth-sign-transaction (,a-tx) "eth_signTransaction" ,(hasheq 'raw 5)
+                             "eth_signTransaction: malformed raw transaction from the node: 5"]
+      [,eth-send-raw-transaction ("0x02") "eth_sendRawTransaction" 42
+                                 "eth_sendRawTransaction: malformed transaction hash from the node: 42"]
+      [,web3-sha3 ("0x68") "web3_sha3" "0x12"
+                  "web3_sha3: malformed digest from the node: \"0x12\""]
       [,eth-fee-history (1 "latest" ()) "eth_feeHistory" "0x1"
                         "eth_feeHistory: unexpected result \"0x1\""]
       [,eth-fee-history (1 "latest" ()) "eth_feeHistory" null
@@ -190,7 +226,9 @@
   (test-case "E4: a malformed result raises exn:fail:web3 naming the method"
     (for ([row (in-list malformed)])
       (match-define (list procedure arguments method answer message) row)
-      (check-equal? (unexpected-message procedure arguments method answer) message)))
+      (check-equal? (unexpected-message procedure arguments method answer) message)
+      (define e (raised (lambda () (call-mocked procedure arguments method answer))))
+      (check-false (exn:fail:contract? e) message)))
 
   (define bad-arguments
     `([,eth-fee-history (0 "latest" ())]
@@ -271,8 +309,6 @@
     (check-equal? (mock-provider-calls node)
                   `(("eth_newFilter" ,a-query) ("eth_getFilterChanges" "0x01ab"))))
 
-  (define sixty-five-digits (string-append "0x1" (make-string 64 #\0)))
-
   (test-case "E10: quantities are strict"
     (for ([row (in-list `([,eth-blob-base-fee "eth_blobBaseFee"] [,eth-chain-id "eth_chainId"]))])
       (match-define (list procedure method) row)
@@ -318,9 +354,6 @@
 
   (define checksummed "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed")
   (define wrong-checksum "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD")
-
-  (define (upcase-hex s)
-    (string-append "0x" (string-upcase (substring s 2))))
 
   (define address-arguments
     `([,eth-get-balance 0 (,addr "latest")]
@@ -387,8 +420,8 @@
         (check-true (refused-before-any-call? procedure 1 arguments slot) name))))
 
   (test-case "anvil sends a storage value given as a number as its word, and code given as bytes"
-    (for ([value (list 255 word-255 0 zero-word)]
-          [sent (list word-255 word-255 zero-word zero-word)])
+    (for ([value (list 255 word-255 (word->bytes 255) 0 zero-word (word->bytes 0))]
+          [sent (list word-255 word-255 word-255 zero-word zero-word zero-word)])
       (check-equal? (sent-argument anvil-set-storage-at 2 (list addr 0 zero-word) value) sent
                     (format "~s" value)))
     (check-equal? (sent-argument anvil-set-storage-at 2 (list addr 0 zero-word) max-word)
@@ -397,10 +430,10 @@
           [sent (list "0x602a" "0x602a" "0x")])
       (check-equal? (sent-argument anvil-set-code 1 (list addr "0x00") code) sent
                     (format "~s" code)))
-    (for ([value (list -1 (expt 2 256) 1.5 'x)])
+    (for ([value (list -1 (expt 2 256) 1.5 'x (make-bytes 31 0) (make-bytes 33 0))])
       (check-true (refused-before-any-call? anvil-set-storage-at 2 (list addr 0 zero-word) value)
                   (format "~s" value)))
-    (for ([code (list 'x 42 "60")])
+    (for ([code (list 'x 42 "60" "0x602")])
       (check-true (refused-before-any-call? anvil-set-code 1 (list addr "0x00") code)
                   (format "~s" code))))
 
@@ -480,6 +513,7 @@
       [,eth-send-transaction (,a-tx) transaction]
       [,eth-sign-transaction (,a-tx) transaction]
       [,debug-trace-call (,a-tx "latest" ,(hasheq)) transaction]
+      [,trace-call (,a-tx ("trace") "latest") transaction]
       [,eth-get-logs (,a-query) filter]
       [,eth-new-filter (,a-query) filter]))
 
@@ -512,4 +546,106 @@
                     (exn-message e))
         (check-equal? (list argument field) (list "  argument: 1st" (format "  field: ~a" key))
                       name)
-        (check-equal? (sent-argument procedure 0 arguments good-object) good-object name)))))
+        (check-equal? (sent-argument procedure 0 arguments good-object) good-object name))))
+
+  (define (random-case prng hex)
+    (list->string (for/list ([c (in-string hex)] [i (in-naturals)])
+                    (if (and (> i 1) (zero? (random 2 prng))) (char-upcase c) c))))
+
+  (define data-samples
+    (let ([prng (seeded 1 0 6 2 0 0)])
+      (for/list ([size (in-list (append (list 0 1 32 65 70) (for/list ([_ (in-range 40)])
+                                                               (random 71 prng))))])
+        (define bs (random-bytes prng size))
+        (list bs (random-case prng (bytes->hex-string bs))))))
+
+  (test-case "data from the node is bytes, whatever the case of its hex"
+    (for ([sample (in-list data-samples)])
+      (match-define (list bs answer) sample)
+      (define name (format "~s" answer))
+      (for ([row (in-list `([,eth-call (,a-tx "latest") "eth_call" ,answer]
+                            [,eth-get-code (,addr "latest") "eth_getCode" ,answer]
+                            [,eth-sign (,addr "0x68") "eth_sign" ,answer]
+                            [,eth-sign-transaction (,a-tx) "eth_signTransaction" ,answer]
+                            [,eth-sign-transaction (,a-tx) "eth_signTransaction"
+                                                   ,(hasheq 'raw answer 'tx (hasheq))]))])
+        (match-define (list procedure arguments method node-answer) row)
+        (check-equal? (car (call-mocked procedure arguments method node-answer)) bs
+                      (format "~a ~a" method name)))
+      (check-equal? (car (call-mocked eth-get-raw-transaction-by-hash (list a-hash)
+                                      "eth_getRawTransactionByHash" answer))
+                    (and (positive? (bytes-length bs)) bs)
+                    name)))
+
+  (test-case "a storage word is 32 bytes, its leading zeros put back when the node drops them"
+    (define prng (seeded 2 5 6 2 5 6))
+    (for ([n (in-list (list 0 1 255 max-word (random-natural prng 32)))])
+      (define digits (number->string n 16))
+      (define odd-digits (if (odd? (string-length digits)) digits (string-append "0" digits)))
+      (define answers
+        (append (list (bytes->hex-string (word->bytes n)) (number->hex-string n)
+                      (random-case prng (bytes->hex-string (word->bytes n))))
+                (if (<= (string-length odd-digits) 64) (list (string-append "0x" odd-digits)) '())))
+      (for ([answer (in-list answers)])
+        (match-define (list word _)
+          (call-mocked eth-get-storage-at (list addr 0 "latest") "eth_getStorageAt" answer))
+        (check-equal? word (word->bytes n) answer)
+        (check-equal? (bytes->natural word) n answer))))
+
+  (define data-arguments
+    `([,eth-send-raw-transaction 0 ("0x")]
+      [,eth-sign 1 (,addr "0x")]
+      [,web3-sha3 0 ("0x")]
+      [,anvil-set-code 1 (,addr "0x")]))
+
+  (define transaction-endpoints
+    (filter (match-lambda [(list _ _ kind) (eq? kind 'transaction)]) object-endpoints))
+
+  (define (sent-field procedure arguments key value)
+    (match-define (cons object others) arguments)
+    (hash-ref (sent-argument procedure 0 arguments (hash-set object key value)) key))
+
+  (test-case "data is sent as lowercase hex whether given as bytes or hex, and hex as given"
+    (for ([sample (in-list data-samples)])
+      (match-define (list bs mixed) sample)
+      (define hex (bytes->hex-string bs))
+      (for ([row (in-list data-arguments)])
+        (match-define (list procedure position arguments) row)
+        (define name (format "~a ~s" (object-name procedure) hex))
+        (check-equal? (sent-argument procedure position arguments bs) hex name)
+        (check-equal? (sent-argument procedure position arguments hex) hex name)
+        (check-equal? (sent-argument procedure position arguments mixed) mixed name))
+      (for* ([endpoint (in-list transaction-endpoints)]
+             [key (in-list '(data input))])
+        (match-define (list procedure arguments _) endpoint)
+        (define name (format "~a ~a ~s" (object-name procedure) key hex))
+        (check-equal? (sent-field procedure arguments key bs) hex name)
+        (check-equal? (sent-field procedure arguments key hex) hex name)
+        (check-equal? (sent-field procedure arguments key mixed) mixed name))))
+
+  (define bad-data (list "0xabc" "0xzz" "abcd" 42 'x (string-append "0x" (make-string 65 #\a))))
+
+  (test-case "data that is not bytes or an even number of hex digits blames the caller unsent"
+    (for* ([row (in-list data-arguments)]
+           [bad (in-list bad-data)])
+      (match-define (list procedure position arguments) row)
+      (check-true (refused-before-any-call? procedure position arguments bad)
+                  (format "~a ~s" (object-name procedure) bad)))
+    (for* ([endpoint (in-list transaction-endpoints)]
+           [key (in-list '(data input))]
+           [bad (in-list bad-data)])
+      (match-define (list procedure (and arguments (cons object others)) _) endpoint)
+      (define name (format "~a ~a ~s" (object-name procedure) key bad))
+      (check-true (refused-before-any-call? procedure 0 arguments (hash-set object key bad)) name)
+      (define e (raised (lambda () (apply procedure (hash-set object key bad) others
+                                          #:provider (mock-provider (hash))))))
+      (match-define (list* _ argument field _) (string-split (exn-message e) "\n"))
+      (check-equal? (list argument field) (list "  argument: 1st" (format "  field: ~a" key))
+                    name)))
+
+  (test-case "a malformed answer is shown no longer than the error print width"
+    (define answer (string-append "0x" (make-string 200001 #\a)))
+    (define message (unexpected-message eth-call (list a-tx "latest") "eth_call" answer))
+    (check-regexp-match #rx"^eth_call: malformed return data from the node: " message)
+    (check-true (<= (string-length message) (+ 64 (error-print-width))) message)))
+
