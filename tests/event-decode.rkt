@@ -243,5 +243,5 @@
     (define node (mock-provider (hash "eth_getLogs" (list transfer-json))))
     (check-equal? (get-logs (log-filter #:event transfer) #:provider node) (list sent))
     (check-equal? (mock-provider-calls node)
-                  (list (list "eth_getLogs" (hasheq 'fromBlock "earliest" 'toBlock "latest"
+                  (list (list "eth_getLogs" (hasheq 'fromBlock "latest" 'toBlock "latest"
                                                     'topics (list transfer-topic)))))))

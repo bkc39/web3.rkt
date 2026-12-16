@@ -22,7 +22,7 @@
   (define block-hash (filled-hash #\c))
   (define x-topic (filled-hash #\1))
   (define y-topic (filled-hash #\2))
-  (define default-range '((fromBlock . "earliest") (toBlock . "latest")))
+  (define default-range '((fromBlock . "latest") (toBlock . "latest")))
 
   (define (jsexpr . fields)
     (make-immutable-hasheq (append fields default-range)))
@@ -131,7 +131,7 @@
       [(list "eth_getLogs" j) (list j)]
       [(cons method params) (cons method params)]))
 
-  (define transfers (log-filter #:event transfer))
+  (define transfers (log-filter #:event transfer #:from-block "earliest"))
 
   (define (numbered-block number)
     (hash-set block-json 'number number))
@@ -143,11 +143,21 @@
                   (("eth_blockNumber") ("0x0" "0x63") ("0x64" "0xc7") ("0xc8" "0xfa")))
       #s(chunking ,(log-filter #:from-block 10 #:to-block 10) 5 #hash() (("0xa" "0xa")))
       #s(chunking ,(log-filter #:from-block 7) 3 #hash((("eth_blockNumber") . "0x5")) (("eth_blockNumber")))
+      #s(chunking ,(log-filter) 3 #hash((("eth_blockNumber") . "0x5")) (("eth_blockNumber") ("0x5" "0x5")))
+      #s(chunking ,(log-filter #:to-block 4) 3 #hash((("eth_blockNumber") . "0x5"))
+                  (("eth_blockNumber") ("latest" "0x4")))
+      #s(chunking ,(log-filter #:to-block "safe") 3
+                  #hash((("eth_blockNumber") . "0x5")
+                        (("eth_getBlockByNumber" "safe" #f) . ,(numbered-block "0x3")))
+                  (("eth_blockNumber") ("eth_getBlockByNumber" "safe" #f) ("latest" "safe")))
+      #s(chunking ,(log-filter #:from-block 4 #:to-block "safe") 3
+                  #hash((("eth_getBlockByNumber" "safe" #f) . ,(numbered-block "0x3")))
+                  (("eth_getBlockByNumber" "safe" #f)))
       #s(chunking ,(log-filter #:from-block "safe" #:to-block "finalized") 10
                   #hash((("eth_getBlockByNumber" "safe" #f) . ,(numbered-block "0x3"))
                         (("eth_getBlockByNumber" "finalized" #f) . ,(numbered-block "0x5")))
                   (("eth_getBlockByNumber" "safe" #f) ("eth_getBlockByNumber" "finalized" #f) ("0x3" "0x5")))
-      #s(chunking ,(log-filter #:to-block "pending") 10
+      #s(chunking ,(log-filter #:from-block "earliest" #:to-block "pending") 10
                   #hash((("eth_blockNumber") . "0x1")
                         (("eth_getBlockByNumber" "pending" #f) . ,(numbered-block "0x2")))
                   (("eth_blockNumber") ("0x0" "0x1")))
@@ -194,7 +204,7 @@
       (logs-node (hash '("eth_blockNumber") "0x1"
                        '("eth_getBlockByNumber" "pending" #f) (hasheq 'number "0x2"))
                  #:fail? (span-over 1)))
-    (check-equal? (length (get-logs (log-filter #:to-block "pending") #:provider pending)) 2)
+    (check-equal? (length (get-logs (log-filter #:from-block "earliest" #:to-block "pending") #:provider pending)) 2)
     (check-equal? (map call-summary (mock-provider-calls pending))
                   '(("earliest" "pending") ("eth_blockNumber") ("0x0" "0x0") ("0x1" "0x1"))))
 
@@ -308,7 +318,7 @@
     (check-false (ormap event-log? (get-logs f #:events '() #:provider node))))
 
   (test-case "every keyword at its default is the same as none"
-    (check-equal? (log-filter->jsexpr (log-filter #:address #f #:from-block "earliest" #:to-block "latest"
+    (check-equal? (log-filter->jsexpr (log-filter #:address #f #:from-block "latest" #:to-block "latest"
                                                   #:block-hash #f #:topics '() #:event #f #:where (hasheq)))
                   (log-filter->jsexpr (log-filter)))
     (define (traffic thunk)

@@ -27,9 +27,13 @@
       (print-transfer (decode-log transfer-event raw))
       (contract-send token transfer carol 100)
       (printf "every transfer\n")
-      (for ([entry (in-list (get-logs (log-filter #:address token #:event transfer-event)))])
+      (define transfers
+        (log-filter #:address token #:event transfer-event #:from-block "earliest"))
+      (for ([entry (in-list (get-logs transfers))])
         (print-transfer entry))
       (printf "to bob\n")
-      (define to-bob (log-filter #:address token #:event transfer-event #:where (hasheq 'to bob)))
+      (define to-bob
+        (log-filter #:address token #:event transfer-event #:where (hasheq 'to bob)
+                    #:from-block "earliest"))
       (for ([entry (in-list (get-logs to-bob))])
         (print-transfer entry)))))

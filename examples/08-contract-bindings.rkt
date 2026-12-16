@@ -19,5 +19,6 @@
               (token-symbol gold) (token-balance-of gold alice) (token-balance-of gold bob))
       (with-handlers ([exn:fail:web3? print-refusal])
         (token-transfer gold alice 1000 #:from bob))
-      (for ([entry (in-list (contract-logs gold token-transfer-event #:where (hasheq 'to bob)))])
+      (for ([entry (in-list (contract-logs gold token-transfer-event #:where (hasheq 'to bob)
+                                           #:from-block "earliest"))])
         (printf "transfer to bob ~a\n" (event-log-ref entry 'value))))))

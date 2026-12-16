@@ -68,19 +68,23 @@
            (check-equal? (map event-log-name logs) '("Transfer"))
            (check-equal? (event-log-ref (car logs) 'value) 250)
            (check-equal? (contract-logs gold token-transfer-event #:where (hasheq 'to anvil-bob)) logs)
+           (check-equal? (contract-logs gold token-transfer-event #:where (hasheq 'to anvil-alice)) '())
            (check-equal? (map (lambda (l) (event-log-ref l 'value))
-                              (contract-logs (contract-instance token gold) 'Transfer))
+                              (contract-logs (contract-instance token gold) 'Transfer #:from-block "earliest"))
                          '(1000000 250)))
 
          (test-case "a bound event filters get-logs, and contract-logs takes any of several values"
            (define to-bob (get-logs (log-filter #:address gold #:event token-transfer-event
-                                                #:where (hasheq 'to anvil-bob))))
+                                                #:where (hasheq 'to anvil-bob)
+                                                #:from-block "earliest")))
            (check-equal? (map (lambda (l) (event-log-ref l 'value)) to-bob) '(250))
            (check-equal? to-bob
-                         (contract-logs gold token-transfer-event #:where (hasheq 'to anvil-bob)))
+                         (contract-logs gold token-transfer-event #:where (hasheq 'to anvil-bob)
+                                        #:from-block "earliest"))
            (check-equal? (map (lambda (l) (event-log-ref l 'to))
                               (contract-logs gold token-transfer-event
-                                             #:where (hasheq 'to (any-of anvil-alice anvil-bob))))
+                                             #:where (hasheq 'to (any-of anvil-alice anvil-bob))
+                                             #:from-block "earliest"))
                          (list anvil-alice anvil-bob)))
 
          (test-case "custom errors decode by name with no #:errors"

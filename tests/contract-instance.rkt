@@ -179,7 +179,7 @@
                 (lambda () (contract-logs instance 'Transfer #:where (hasheq 'to anvil-bob)))))
     (check-equal? calls
                   (list (list "eth_getLogs"
-                              (hasheq 'address token 'fromBlock "earliest" 'toBlock "latest"
+                              (hasheq 'address token 'fromBlock "latest" 'toBlock "latest"
                                       'topics (list transfer-topic 'null (topic-word anvil-bob))))))
     (check-equal? (map event-log-name (first named)) '("Transfer"))
     (define-values (all all-calls) (run-mock handler (lambda () (contract-logs instance))))

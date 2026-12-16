@@ -35,7 +35,7 @@
     (or (null? logs) (andmap place<=? (drop-right logs 1) (rest logs))))
 
   (define (token-logs token #:where [where (hasheq)])
-    (get-logs (log-filter #:address token #:event transfer #:where where)))
+    (get-logs (log-filter #:address token #:event transfer #:where where #:from-block "earliest")))
 
   (cond
     [(not (current-anvil-path))
@@ -97,7 +97,8 @@
              [other (fail (format "~a" other))]))
 
          (define (matches event where)
-           (length (get-logs (log-filter #:address events #:event event #:where where))))
+           (length (get-logs (log-filter #:address events #:event event #:where where
+                                         #:from-block "earliest"))))
 
          (test-case "dynamic indexed values are hashed, and filter by their hash"
            (define tagged-receipt (send-events "tag(string,bytes,string)" "hello" #"\1\2" "body"))
@@ -129,7 +130,8 @@
            (define noted (send-events "note(uint256)" 9))
            (check-equal? (arguments (receipt-logs noted #:events (list note four)))
                          (list (list anvil-alice 9) (list 1 2 3 9)))
-           (define found (get-logs (log-filter #:address events #:event note #:where (hasheq 'sender anvil-alice))))
+           (define found (get-logs (log-filter #:address events #:event note #:where (hasheq 'sender anvil-alice)
+                                               #:from-block "earliest")))
            (check-not-false (member (event-log-arguments (decode-log note (first (receipt-logs noted))))
                                     (arguments (filter event-log? found)))))
 
@@ -140,21 +142,36 @@
              (contract-send token "transfer(address,uint256)" to 5)))
 
          (test-case "a token's logs come in chain order, in any chunks, within their range"
-           (define all (get-logs (log-filter #:address token)))
+           (define every-block (log-filter #:address token #:from-block "earliest"))
+           (define all (get-logs every-block))
            (check-true (sorted? all))
            (check-equal? (map log-fields all)
                          (map log-fields
                               (append-map receipt-logs (append (list deployed sent) later (list deposited) mixed))))
            (for ([chunk (in-list '(1 2 3 7))])
-             (check-equal? (get-logs (log-filter #:address token) #:chunk chunk) all (format "chunk ~a" chunk)))
+             (check-equal? (get-logs every-block #:chunk chunk) all (format "chunk ~a" chunk)))
            (define start (receipt-block-number (first mixed)))
            (check-equal? (get-logs (log-filter #:address token #:from-block start #:to-block (+ start 2)))
                          (filter (lambda (l) (<= start (log-block-number l) (+ start 2))) all)))
 
+         (test-case "without a first block, the latest block's logs, chunked or not"
+           (define latest (log-filter #:address token))
+           (define expected (map log-fields (receipt-logs (last mixed))))
+           (for ([chunk (in-list '(#f 1 10))])
+             (check-equal? (map log-fields (get-logs latest #:chunk chunk)) expected (format "chunk ~a" chunk))))
+
+         (test-case "a range that ends before the latest block gets the node's answer, chunked or not"
+           (define (answer to chunk)
+             (with-handlers ([exn:fail:web3:rpc? exn-message])
+               (get-logs (log-filter #:address token #:to-block to) #:chunk chunk)))
+           (for* ([to (in-list '(1 "earliest"))]
+                  [chunk (in-list '(1 10))])
+             (check-equal? (answer to chunk) (answer to #f) (format "to ~a, chunk ~a" to chunk))))
+
          (test-case "a pending bound is the latest block, chunked or not"
-           (define f (log-filter #:address token #:to-block "pending"))
+           (define f (log-filter #:address token #:from-block "earliest" #:to-block "pending"))
            (define whole (get-logs f))
-           (check-equal? whole (get-logs (log-filter #:address token)))
+           (check-equal? whole (get-logs (log-filter #:address token #:from-block "earliest")))
            (for ([chunk (in-list '(1 10))])
              (check-equal? (get-logs f #:chunk chunk) whole (format "chunk ~a" chunk)))
            (check-equal? (get-logs (log-filter #:address token #:from-block "pending") #:chunk 10)
@@ -167,7 +184,8 @@
 
          (test-case "logs sharing topic 0 decode by their number of topics"
            (send-events "transferNft(address,uint256)" anvil-bob 7)
-           (define both (get-logs (log-filter #:event transfer) #:events (list transfer transfer-721)))
+           (define both
+             (get-logs (log-filter #:event transfer #:from-block "earliest") #:events (list transfer transfer-721)))
            (define-values (from-events from-token) (partition (lambda (l) (equal? (log-address l) events)) both))
            (check-equal? (arguments from-events) (list (list anvil-alice anvil-bob 7)))
            (check-false (null? from-token))
@@ -181,7 +199,7 @@
            (check-equal? (event-log-ref l 1) "hi"))
 
          (test-case "logs carry their block's timestamp and are not removed"
-           (for ([l (in-list (get-logs (log-filter)))])
+           (for ([l (in-list (get-logs (log-filter #:from-block "earliest")))])
              (check-equal? (log-block-timestamp l)
                            (block-timestamp (eth-get-block-by-number (log-block-number l))))
              (check-false (log-removed? l))))))]))

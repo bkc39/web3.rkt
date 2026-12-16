@@ -270,7 +270,7 @@
 
 (define/who (contract-logs who target [event #f]
                            #:where [where (hasheq)]
-                           #:from-block [from "earliest"]
+                           #:from-block [from "latest"]
                            #:to-block [to "latest"]
                            #:chunk [chunk #f]
                            #:provider [provider unset])

@@ -79,7 +79,7 @@
   #:property prop:custom-print-quotable 'never)
 
 (define (log-filter #:address [address #f]
-                    #:from-block [from "earliest"]
+                    #:from-block [from "latest"]
                     #:to-block [to "latest"]
                     #:block-hash [block-hash #f]
                     #:topics [topics '()]
@@ -165,11 +165,6 @@
         (tag->block-number who (log-filter-to f) provider)))
   (values from to))
 
-(define (fetch-range who from to span provider f)
-  (if (> from to)
-      '()
-      (fetch-logs who f from to #:chunk span #:provider provider)))
-
 (define (fetch-filter who f chunk provider)
   (define (whole)
     (read-logs who (eth-get-logs (log-filter->jsexpr f) #:provider provider)))
@@ -177,12 +172,18 @@
     (define-values (from to) (resolved-range who f provider))
     (if (>= from to)
         (raise e)
-        (fetch-range who from to (max 1 (quotient (+ (- to from) 1) 2)) provider f)))
+        (fetch-logs who f from to #:chunk (max 1 (quotient (+ (- to from) 1) 2)) #:provider provider)))
+  ;; A numbered first block past the end is one the chain has not reached,
+  ;; as when polling; any other backwards range is the node's to refuse.
+  (define (chunked)
+    (define-values (from to) (resolved-range who f provider))
+    (cond
+      [(<= from to) (fetch-logs who f from to #:chunk chunk #:provider provider)]
+      [(exact-integer? (log-filter-from f)) '()]
+      [else (whole)]))
   (cond
     [(log-filter-block-hash f) (whole)]
-    [chunk
-     (define-values (from to) (resolved-range who f provider))
-     (fetch-range who from to chunk provider f)]
+    [chunk (chunked)]
     [else (with-handlers ([log-limit-error? halved]) (whole))]))
 
 (define (filter-events f)
