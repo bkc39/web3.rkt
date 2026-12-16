@@ -174,27 +174,36 @@
     (parameterize ([current-custodian dead])
       (check-exn exn:fail:pool? (lambda () (connection-pool 1 connect live?)))))
 
-  (test-case "a break during connection-pool-close! is raised after it, and the slots are free"
+  (test-case "a break during connection-pool-close! is raised once, as it returns, freeing the slots"
     (define breaking (box #f))
     (define (open-breaking-the-closer)
       (register-custodian-shutdown 'connection
                                    (lambda (_) (cond [(unbox breaking) => break-thread])))
       (connect))
-    (define-values (pool _owner) (pool-of 1 #:open open-breaking-the-closer))
-    (use pool)
-    (define outcome (make-channel))
-    (define closer
-      (thread (lambda ()
-                (set-box! breaking (current-thread))
-                (channel-put outcome (with-handlers ([exn:break? (lambda (_) 'broken)])
-                                       (connection-pool-close! pool)
-                                       'closed))
-                (sync never-evt))))
-    (check-equal? (sync outcome) 'broken)
-    (set-box! breaking #f)
-    (check-true (live? (within 2 (lambda () (use pool)))))
-    (connection-pool-close! pool)
-    (kill-thread closer))
+    (define (outcome thunk)
+      (with-handlers ([exn:break? (lambda (_) 'broken)])
+        (thunk)
+        'returned))
+    (define (rest) (sleep 0.01))
+    (for ([breaks? (in-list '(#t #f))]
+          [expected (in-list '((broken returned returned) (returned broken returned)))])
+      (define-values (pool _owner) (pool-of 1 #:open open-breaking-the-closer))
+      (use pool)
+      (define outcomes (make-channel))
+      (define closer
+        (thread (lambda ()
+                  (set-box! breaking (current-thread))
+                  (channel-put outcomes
+                               (list (parameterize-break breaks?
+                                       (outcome (lambda () (connection-pool-close! pool))))
+                                     (outcome rest)
+                                     (outcome rest)))
+                  (sync never-evt))))
+      (check-equal? (sync outcomes) expected (format "breaks enabled: ~a" breaks?))
+      (set-box! breaking #f)
+      (check-true (live? (within 2 (lambda () (use pool)))))
+      (connection-pool-close! pool)
+      (kill-thread closer)))
 
   (test-case "under random kills and breaks, ports stay within the limit and all close"
     (define-values (pool owner) (pool-of 3))

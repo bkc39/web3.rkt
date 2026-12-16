@@ -1069,9 +1069,10 @@ thread is killed, directly or by a custodian shutdown, loses its connection, whi
 reused and is closed by the provider's next request or by @racket[provider-close].  A broken
 request raises the break, and its connection is closed.  The other requests are untouched.
 A suspended request keeps its connection until it resumes.  Once the custodian current when the
-provider was made is shut down, requests in flight raise @racket[exn:fail:web3:transport] at
-the stage they reached and later ones at stage @racket['connect]; made under a custodian
-already shut down, @racket[url->http-provider] raises @racket[exn:fail:web3].
+provider was made is shut down, requests in flight in threads that outlive it raise
+@racket[exn:fail:web3:transport] at the stage they reached and later ones at stage
+@racket['connect]; made under a custodian already shut down, @racket[url->http-provider]
+raises @racket[exn:fail:web3].
 
 @racketblock[
 (define private-ca (ssl-make-client-context 'auto))
