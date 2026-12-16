@@ -4,7 +4,8 @@
 ;; send path, against a mock provider and canned-node.rkt's node.
 
 (module+ test
-  (require racket/list
+  (require (only-in json jsexpr?)
+           racket/list
            racket/match
            rackunit
            web3
@@ -405,10 +406,12 @@
          (if signed?
              (check-pred exn:fail:web3:sent? e name)
              (check-equal? e v name))]
-        [('sent (answered _))
+        [('sent (answered v))
          (check-pred exn:fail:web3:sent? e name)
-         (when signed?
-           (check-false (and (exn:fail:web3:sent? e) (exn:fail:web3:sent-cause e)) name))]
+         (define cause (and (exn:fail:web3:sent? e) (exn:fail:web3:sent-cause e)))
+         (if (and signed? (jsexpr? v))
+             (check-false cause name)
+             (check-pred exn:fail:web3? cause name))]
         [('sent _)
          (check-pred exn:fail:web3:sent? e name)
          (check-eq? (and (exn:fail:web3:sent? e) (exn:fail:web3:sent-cause e)) given name)]

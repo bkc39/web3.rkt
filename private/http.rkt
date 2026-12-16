@@ -30,7 +30,7 @@
 
 (struct http-answer (status headers body))
 
-(struct connection (conn in watching))
+(struct connection (conn in watching [alarm #:mutable] [expired? #:mutable]))
 
 (struct watch (ended? cause) #:mutable)
 
@@ -68,15 +68,61 @@
    #f
    (lambda () (close-input-port in))))
 
+;;;; the deadline
+
+;; One per attempt, in a thread under the connection's custodian, which it
+;; shuts down when `deadline` passes or the caller dies.  `state` goes from
+;; 'armed to 'stopped by the caller or to 'fired by the alarm, never both.
+(struct alarm (thread state))
+
+(define (start-alarm deadline)
+  (define caller (current-thread))
+  (define custodian (current-custodian))
+  (define state (box 'armed))
+  (alarm (thread (lambda ()
+                   (sync (thread-dead-evt caller)
+                         (if deadline (alarm-evt deadline #t) never-evt))
+                   (when (box-cas! state 'armed 'fired)
+                     (custodian-shutdown-all custodian))))
+         state))
+
+;; Whether the alarm had fired.
+(define (stop-alarm! a)
+  (cond
+    [(box-cas! (alarm-state a) 'armed 'stopped)
+     (kill-thread (alarm-thread a))
+     #f]
+    [else #t]))
+
 ;;;; connections
 
-(define (open-connection host port ssl-context)
+;; A custodian shutdown does not wake a blocked `tcp-connect`, so the
+;; connection is made in a thread of its own under the connection's
+;; custodian, which a shutdown kills.  Only the caller writes to the node.
+(define (open-connection host port ssl-context deadline)
+  (define a (start-alarm deadline))
+  (define stage (box 'connect))
+  (define opened (box #f))
+  (sync (thread (lambda ()
+                  (set-box! opened
+                            (with-handlers ([(lambda (_) #t) (lambda (e) (lambda () (raise e)))])
+                              (define c (connect host port ssl-context stage))
+                              (lambda () c))))))
+  (match (unbox opened)
+    [#f (fail (unbox stage) #f)]
+    [result
+     (define c (result))
+     (set-connection-alarm! c a)
+     c]))
+
+(define (connect host port ssl-context stage)
   (define-values (tcp-in tcp-out)
     (with-handlers ([exn:fail? (lambda (e) (fail 'connect e))])
       (tcp-connect host port)))
   (define-values (in out abandon)
     (cond
       [ssl-context
+       (set-box! stage 'tls)
        (define-values (ssl-in ssl-out) (tls-handshake host ssl-context tcp-in tcp-out))
        (values ssl-in ssl-out ssl-abandon-port)]
       [else (values tcp-in tcp-out tcp-abandon-port)]))
@@ -84,7 +130,7 @@
   (define watched (watched-port in watching))
   (define conn (http-conn))
   (http-conn-open! conn host #:port port #:ssl? (list (and ssl-context #t) watched out abandon))
-  (connection conn watched watching))
+  (connection conn watched watching #f #f))
 
 (define (tls-handshake host ssl-context in out)
   (with-handlers ([(lambda (_) #t)
@@ -102,7 +148,8 @@
 ;; An idle connection has nothing to read: a byte or an end of file there
 ;; means the node has closed it, or will.
 (define (connection-reusable? c)
-  (and (http-conn-live? (connection-conn c))
+  (and (not (connection-expired? c))
+       (http-conn-live? (connection-conn c))
        (not (with-handlers ([exn:fail? (lambda (_) #t)])
               (byte-ready? (connection-in c))))))
 
@@ -128,13 +175,26 @@
   (cond
     [(eq? stage 'request) (fail stage e)]
     [(watch-ended? w) (fail stage (watch-cause w))]
+    [(custodian-shut-down? (current-custodian)) (fail stage e)]
     [(eq? stage 'response) (garbled)]
     [else #""]))
 
+;; An answer read whole is returned even when the alarm fires as it ends;
+;; the connection is then not reused.
+(define (http-exchange! c path request-headers data deadline)
+  (define a (or (connection-alarm c) (start-alarm deadline)))
+  (set-connection-alarm! c #f)
+  (dynamic-wind
+    void
+    (lambda () (exchange! c path request-headers data))
+    (lambda ()
+      (when (stop-alarm! a)
+        (set-connection-expired?! c #t)))))
+
 ;; The client's body readers run in threads of its own, which on some
 ;; Racket versions die printing body bytes: their error port is discarded.
-(define (http-exchange! c path request-headers data)
-  (match-define (connection conn _in watching) c)
+(define (exchange! c path request-headers data)
+  (match-define (connection conn _in watching _alarm _expired?) c)
   (define give-up (custodian-shut-down-evt))
   (set-box! watching (watch #f #f))
   (parameterize ([current-error-port (open-output-nowhere)])

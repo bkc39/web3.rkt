@@ -97,19 +97,23 @@
 (struct http-provider (url path host port pool timeout last-id)
   #:methods gen:provider
   [(define (provider-request p method params)
-     (match-define (struct* http-provider ([path path] [host host] [port port] [pool pool])) p)
+     (match-define (struct* http-provider ([path path] [host host] [port port] [pool pool]
+                                           [timeout timeout]))
+       p)
      (define id (next-id! p))
      (define request (jsexpr->bytes (hasheq 'jsonrpc "2.0" 'id id 'method method 'params params)))
+     (define deadline (timeout->deadline timeout))
      (define reply
        (call-with-transport-failures
-        method host port
+        method host port timeout deadline
         (lambda ()
           (call-with-pooled-connection
            pool
+           #:deadline deadline
            (lambda (connection)
              (answer->reply method host port id
                             (http-exchange! connection path '("Content-Type: application/json")
-                                            request)))))))
+                                            request deadline)))))))
      (reply->result method host port id reply))
    (define (provider-close p)
      (connection-pool-close! (http-provider-pool p)))])
@@ -144,7 +148,7 @@
                        (raise-web3-error 'url->http-provider
                                          "the current custodian has been shut down"))])
       (connection-pool max-connections
-                       (lambda (_deadline) (open-connection host port context))
+                       (lambda (deadline) (open-connection host port context deadline))
                        connection-reusable?)))
   (http-provider url-string path host port pool timeout (box 0)))
 
@@ -163,13 +167,33 @@
       (add1 previous)
       (next-id! p)))
 
+(define (timeout->deadline timeout)
+  (and timeout
+       (< timeout +inf.0)
+       (+ (current-inexact-monotonic-milliseconds) (* 1000 timeout))))
+
 ;; Messages name the host and port only: the URL may carry an API key.
-(define (call-with-transport-failures method host port thunk)
+;; Once the deadline has passed, a failure is a timeout, whatever its
+;; account of itself.
+(define (call-with-transport-failures method host port timeout deadline thunk)
   (define where (format "~a:~a" host port))
   (define (transport-failure stage cause [message (transport-message method where stage cause)])
     (raise (exn:fail:web3:transport message (current-continuation-marks)
                                     method host port stage cause)))
-  (with-handlers ([exn:fail:exchange:garbled?
+  (define (timed-out stage cause)
+    (raise (exn:fail:web3:timeout (timeout-message method where stage timeout)
+                                  (current-continuation-marks)
+                                  method host port stage cause timeout)))
+  (define (passed? e)
+    (and (exn:fail:exchange? e)
+         deadline
+         (>= (current-inexact-monotonic-milliseconds) deadline)))
+  (with-handlers ([exn:fail:pool:timeout? (lambda (_) (timed-out 'pool #f))]
+                  [passed?
+                   (match-lambda
+                     [(struct* exn:fail:exchange ([stage stage] [cause cause]))
+                      (timed-out stage cause)])]
+                  [exn:fail:exchange:garbled?
                    (lambda (_)
                      (raise-web3-error method "the answer from ~a is not HTTP" where))]
                   [exn:fail:exchange?
@@ -183,6 +207,13 @@
                       (format "~a: cannot connect to ~a: the provider's custodian is shut down"
                               method where)))])
     (thunk)))
+
+(define (timeout-message method where stage seconds)
+  (define s (if (and (exact? seconds) (not (integer? seconds))) (exact->inexact seconds) seconds))
+  (match stage
+    ['pool (format "~a: no connection to ~a was free within ~a s" method where s)]
+    [(or 'connect 'tls) (format "~a: could not connect to ~a within ~a s" method where s)]
+    [_ (format "~a: ~a did not answer within ~a s" method where s)]))
 
 (define (transport-message method where stage cause)
   (define (connection-to what)

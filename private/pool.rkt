@@ -50,7 +50,7 @@
   (define connection #f)
   (define finished? #f)
   (parameterize-break #f
-    (define-values (holding reused) (take! pool breaks?))
+    (define-values (holding reused) (take! pool breaks? deadline))
     (dynamic-wind
       void
       (lambda ()
@@ -76,8 +76,9 @@
         result
         (retry))))
 
-(define (take! pool breaks?)
+(define (take! pool breaks? deadline)
   (define wait (if breaks? sync/enable-break sync))
+  (define passed (if deadline (wrap-evt (alarm-evt deadline #t) (lambda (_) 'passed)) never-evt))
   (let retry ()
     (match (update-state! pool (hold-slot (connection-pool-max-connections pool)))
       [(list 'held holding connection) (values holding connection)]
@@ -85,8 +86,11 @@
        (discard! pool dead)
        (retry)]
       [(list 'full holders)
-       (apply wait (map holder-evt holders))
-       (retry)])))
+       (match (apply wait passed (map holder-evt holders))
+         ['passed
+          (raise (exn:fail:pool:timeout "no connection was free before the deadline"
+                                        (current-continuation-marks)))]
+         [_ (retry)])])))
 
 (define ((hold-slot max-connections) state)
   (match-define (pool-state generation idle holders) state)
