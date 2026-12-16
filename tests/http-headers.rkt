@@ -81,6 +81,7 @@
                           ("user:pa:ss" #"user:pa:ss")
                           ("%C3%BCser:p%C3%A4ss" ,(string->bytes/utf-8 "\u00fcser:p\u00e4ss"))
                           ("user:p%40ss%3A" #"user:p@ss:")
+                          ("us%25er:p%2F%3F%23" #"us%er:p/?#")
                           ("u:%FF%0D%0A" #"u:\377\r\n")))])
       (match-define (list user-info credentials) row)
       (define heads
@@ -303,6 +304,16 @@
       (match-define (list url line) row)
       (check-equal? (bytes->string/latin-1 (car (request-header-lines url (hash)))) line url)))
 
+  (test-case "HTTP: a message names an IPv6 node in brackets"
+    (define owner (make-custodian))
+    (define p
+      (parameterize ([current-custodian owner])
+        (url->http-provider "http://[::1]:8545/")))
+    (custodian-shutdown-all owner)
+    (check-equal? (exn-message (raised (lambda () (rpc-call "eth_chainId" '() #:provider p))))
+                  (string-append "eth_chainId: cannot connect to [::1]:8545: "
+                                 "the provider's custodian is shut down")))
+
   (define user-info "us3r:pa55w0rd")
   (define header-secret "h3ader-s3cret")
   (define secrets
@@ -439,25 +450,35 @@
   (test-case "HTTPS: #:ca-file's context is sealed"
     (check-pred exn:fail? (raised (lambda () (ssl-set-verify! (ca-file->ssl-context ca-pem) #f)))))
 
+  ;; Root can read a file whatever its mode.
+  (define (unreadable? path)
+    (not (memq 'read (file-or-directory-permissions path))))
+
   (test-case "HTTPS: a certificate authority file that cannot be read is exn:fail:web3"
-    (define unreadable (make-temporary-file "web3-ca-~a.pem" ca-pem))
-    (file-or-directory-permissions unreadable 0)
-    (define not-pem (make-temporary-file "web3-ca-~a.pem"))
-    (with-output-to-file not-pem #:exists 'truncate (lambda () (display "not a certificate")))
-    (define unreadable-dir (make-temporary-directory "web3-ca-~a"))
-    (copy-file (build-path ca-dir "7821ceda.0") (build-path unreadable-dir "7821ceda.0"))
-    (file-or-directory-permissions unreadable-dir 0)
-    (for ([path (in-list (list (build-path certs "missing.pem") (build-path certs "missing-dir")
-                               unreadable not-pem unreadable-dir))])
-      (define e (raised (lambda () (url->http-provider "https://127.0.0.1:1/" #:ca-file path))))
-      (check-pred exn:fail:web3? e)
-      (check-equal? (exn-message e)
-                    (format "url->http-provider: cannot read the certificate authority file ~a"
-                            path)))
-    (delete-file unreadable)
-    (delete-file not-pem)
-    (file-or-directory-permissions unreadable-dir #o700)
-    (delete-directory/files unreadable-dir))
+    (define scratch (make-temporary-directory "web3-ca-~a"))
+    (define locked-pem (build-path scratch "locked.pem"))
+    (define locked-dir (build-path scratch "locked"))
+    (define not-pem (build-path scratch "not.pem"))
+    (copy-file ca-pem locked-pem)
+    (copy-directory/files ca-dir locked-dir)
+    (display-to-file "not a certificate" not-pem)
+    (dynamic-wind
+     (lambda ()
+       (file-or-directory-permissions locked-pem 0)
+       (file-or-directory-permissions locked-dir 0))
+     (lambda ()
+       (for ([path (in-list (list* (build-path scratch "missing.pem")
+                                   (build-path scratch "missing")
+                                   not-pem
+                                   (filter unreadable? (list locked-pem locked-dir))))])
+         (define e (raised (lambda () (url->http-provider "https://127.0.0.1:1/" #:ca-file path))))
+         (check-pred exn:fail:web3? e)
+         (check-equal? (exn-message e)
+                       (format "url->http-provider: cannot read the certificate authority file ~a"
+                               path))))
+     (lambda ()
+       (file-or-directory-permissions locked-dir #o700)
+       (delete-directory/files scratch))))
 
   (test-case "HTTPS: #:ca-file with #:ssl-context, or with an http URL, is refused"
     (check-message

@@ -1041,9 +1041,11 @@ Returns a provider that sends JSON-RPC requests to @racket[url] over
 HTTP or HTTPS.  The path and query of @racket[url] are kept, so URLs
 that carry an API key in their path work as given.
 
-@racket[url] is an @tt{http} or @tt{https} URL in printable ASCII; percent-encode anything else.
-A user and password in it are sent as @tt{Authorization: Basic}, percent-decoded; write an
-@litchar["@"] in them as @tt{%40}.  The user cannot hold a @litchar{:}, even as @tt{%3A}.
+@racket[url] is an @tt{http} or @tt{https} URL in printable ASCII; percent-encode anything else
+in its path and query.  A user and password in it are sent as @tt{Authorization: Basic},
+percent-decoded.  In them, write @litchar{%}, @litchar{/}, @litchar{?}, @litchar{#} and
+@litchar["@"] as @tt{%25}, @tt{%2F}, @tt{%3F}, @tt{%23} and @tt{%40}.  The user cannot hold a
+@litchar{:}, even as @tt{%3A}.
 
 @racketblock[
 (url->http-provider "https://alice:s3cret@node.example/rpc")]

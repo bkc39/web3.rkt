@@ -20,6 +20,7 @@
                   ca-file/c
                   ca-file->ssl-context
                   headers/c
+                  host-and-port
                   http-url/c
                   max-connections/c
                   request-header-lines
@@ -181,7 +182,7 @@
 ;; Once the deadline has passed, a failure is a timeout, whatever its
 ;; account of itself.
 (define (call-with-transport-failures method host port timeout deadline thunk)
-  (define where (format "~a:~a" host port))
+  (define where (host-and-port host port))
   (define (transport-failure stage cause [message (transport-message method where stage cause)])
     (raise (exn:fail:web3:transport message (current-continuation-marks)
                                     method host port stage cause)))

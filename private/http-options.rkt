@@ -19,6 +19,7 @@
 (provide ca-file/c
          ca-file->ssl-context
          headers/c
+         host-and-port
          http-url/c
          max-connections/c
          request-header-lines
@@ -76,14 +77,15 @@
     [(list _ (and target (regexp #rx"^/"))) target]
     [(list _ target) (string-append "/" target)]))
 
+(define (host-and-port host port)
+  (define bracketed (if (regexp-match? #rx":" host) (string-append "[" host "]") host))
+  (if port (format "~a:~a" bracketed port) bracketed))
+
 (define (host-header url-string)
   (define u (string->url url-string))
-  (define host (if (regexp-match? #rx":" (url-host u))
-                   (string-append "[" (url-host u) "]")
-                   (url-host u)))
   (define port (url-port u))
   (define default-port (if (https-url? url-string) 443 80))
-  (cons "Host" (if (and port (not (= port default-port))) (format "~a:~a" host port) host)))
+  (cons "Host" (host-and-port (url-host u) (and port (not (= port default-port)) port))))
 
 ;;;; headers
 
@@ -187,7 +189,8 @@
   (with-handlers ([exn:fail? (lambda (_) #f)])
     (and (memq 'read (file-or-directory-permissions path)) #t)))
 
-;; What ssl-secure-client-context applies, with path in place of the default sources.
+;; What ssl-secure-client-context applies, with path in place of the default sources.  The openssl
+;; library sets its minimum of TLS 1.2 on no other context; this one takes OpenSSL's own minimum.
 (define (ca-file->ssl-context path)
   (define complete (path->complete-path path))
   (define context (ssl-make-client-context 'auto))
