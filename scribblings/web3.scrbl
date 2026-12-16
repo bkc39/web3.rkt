@@ -1028,8 +1028,11 @@ the function's arguments before their conversion, in their specs' order.
 @subsection{HTTP Providers}
 
 @defproc[(url->http-provider [url string?]
+                             [#:headers headers (and/c (hash/c string? string?) immutable?)
+                              (hash)]
                              [#:ssl-context ssl-context ssl-client-context?
                               (ssl-secure-client-context)]
+                             [#:ca-file ca-file (or/c #f path-string?) #f]
                              [#:max-connections max-connections exact-positive-integer? 10]
                              [#:timeout timeout (or/c #f (and/c real? positive?)) 30])
          http-provider?]{
@@ -1038,12 +1041,39 @@ Returns a provider that sends JSON-RPC requests to @racket[url] over
 HTTP or HTTPS.  The path and query of @racket[url] are kept, so URLs
 that carry an API key in their path work as given.
 
+@racket[url] is an @tt{http} or @tt{https} URL in printable ASCII; percent-encode anything else
+in its path and query.  A user and password in it are sent as @tt{Authorization: Basic},
+percent-decoded.  In them, write @litchar{%}, @litchar{/}, @litchar{?}, @litchar{#} and
+@litchar["@"] as @tt{%25}, @tt{%2F}, @tt{%3F}, @tt{%23} and @tt{%40}.  The user cannot hold a
+@litchar{:}, even as @tt{%3A}.
+
+@racketblock[
+(url->http-provider "https://alice:s3cret@node.example/rpc")]
+
+@racket[headers] are sent with every request, and a @tt{Content-Type} or @tt{User-Agent} among
+them replaces the default.  Values are printable ASCII, spaces and tabs.  @tt{Host},
+@tt{Content-Length}, @tt{Transfer-Encoding}, @tt{Connection} and @tt{Accept-Encoding} cannot be
+given, nor @tt{Authorization} when @racket[url] has a user.
+
+@racketblock[
+(define api-key (getenv "NODE_API_KEY"))
+(url->http-provider "https://node.example/rpc" #:headers (hash "X-Api-Key" api-key))]
+
+No message or printed provider shows the URL, the password or a header's value.
+
 An @tt{https} URL's connections use @racket[ssl-context], by default
 @racket[(ssl-secure-client-context)] as called when the provider is made: it checks the
 certificate against @racket[(ssl-default-verify-sources)] and the host name.  A refused
 handshake sends nothing and raises @racket[exn:fail:web3:transport] naming the host and port.
-A context from @racket[ssl-make-client-context] trusts a private certificate authority, or, with
-nothing loaded, any certificate.  An @tt{http} URL takes no @racket[ssl-context].
+A context from @racket[ssl-make-client-context] with nothing loaded trusts any certificate.
+
+@racket[ca-file] is a PEM file or a directory of hashed certificates: connections then trust
+only the authorities it holds, and check the host name.  If it cannot be read, making the
+provider raises @racket[exn:fail:web3].  An @tt{http} URL takes neither @racket[ssl-context] nor
+@racket[ca-file], and an @tt{https} URL takes one of them at most.
+
+@racketblock[
+(url->http-provider "https://node.internal:8545" #:ca-file "ca.pem")]
 
 A failure to reach the node raises @racket[exn:fail:web3:transport], whose stage says how
 far the request got; an answer cut short, including a body shorter than its
@@ -1081,13 +1111,6 @@ requests in flight in threads that outlive it raise
 @racket['connect]; made under a custodian already shut down, @racket[url->http-provider]
 raises @racket[exn:fail:web3].
 
-@racketblock[
-(define private-ca (ssl-make-client-context 'auto))
-(ssl-load-verify-source! private-ca "ca.pem")
-(ssl-set-verify! private-ca #t)
-(ssl-set-verify-hostname! private-ca #t)
-(url->http-provider "https://node.internal:8545" #:ssl-context private-ca)]
-
 @examples[#:eval provider-eval
           (url->http-provider "https://127.0.0.1:8545"
                               #:ssl-context (ssl-make-client-context 'auto))]}
@@ -1096,7 +1119,7 @@ raises @racket[exn:fail:web3].
 Recognizes providers made by @racket[url->http-provider].}
 
 @defproc[(http-provider-url [provider http-provider?]) string?]{
-The URL that @racket[provider] was made from.}
+The URL @racket[provider] was made from, as given, with any password or key in it.}
 
 @subsection{Writing a Provider}
 

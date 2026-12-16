@@ -12,9 +12,21 @@
          racket/string
          (only-in syntax/location quote-module-name quote-srcloc)
          syntax/parse/define
+         (only-in "private/argument.rkt" closed-call/c)
          "private/exn.rkt"
          "private/hex.rkt"
          "private/http.rkt"
+         (only-in "private/http-options.rkt"
+                  ca-file/c
+                  ca-file->ssl-context
+                  headers/c
+                  host-and-port
+                  http-url/c
+                  max-connections/c
+                  request-header-lines
+                  request-target
+                  ssl-context/c
+                  timeout/c)
          "private/jsonrpc.rkt"
          "private/pool.rkt"
          (for-syntax casemate
@@ -40,13 +52,14 @@
           [rename close-provider provider-close (-> provider? void?)]
           [current-provider (parameter/c (or/c #f provider?))]
           [url->http-provider
-           (->i ([url string?])
-                (#:ssl-context [ssl-context (url) (if (https-url? url)
-                                                      ssl-client-context?
-                                                      ssl-context-needs-https)]
-                 #:max-connections [max-connections exact-positive-integer?]
-                 #:timeout [timeout timeout/c])
-                [_ http-provider?])]
+           (closed-call/c
+            (->i ([url http-url/c])
+                 (#:headers [headers (url) (headers/c url)]
+                  #:ssl-context [ssl-context (url) (ssl-context/c url)]
+                  #:ca-file [ca-file (url ssl-context) (ca-file/c url ssl-context)]
+                  #:max-connections [max-connections max-connections/c]
+                  #:timeout [timeout timeout/c])
+                 [_ http-provider?]))]
           [http-provider-url (-> http-provider? string?)]
           [mock-provider (-> mock-handler/c mock-provider?)]
           [mock-provider-calls (-> mock-provider? (listof (cons/c string? list?)))]
@@ -94,10 +107,11 @@
 
 ;;;; HTTP
 
-(struct http-provider (url path host port pool timeout last-id)
+(struct http-provider (url path host port header-lines pool timeout last-id)
   #:methods gen:provider
   [(define (provider-request p method params)
-     (match-define (struct* http-provider ([path path] [host host] [port port] [pool pool]
+     (match-define (struct* http-provider ([path path] [host host] [port port]
+                                           [header-lines header-lines] [pool pool]
                                            [timeout timeout]))
        p)
      (define id (next-id! p))
@@ -112,8 +126,7 @@
            #:deadline deadline
            (lambda (connection)
              (answer->reply method host port id
-                            (http-exchange! connection path '("Content-Type: application/json")
-                                            request)))))))
+                            (http-exchange! connection path header-lines request)))))))
      (reply->result method host port id reply))
    (define (provider-close p)
      (connection-pool-close! (http-provider-pool p)))])
@@ -121,27 +134,18 @@
 (define (https-scheme? u)
   (equal? "https" (url-scheme u)))
 
-(define (https-url? url-string)
-  (https-scheme? (string->url url-string)))
-
-(define timeout/c (flat-named-contract 'timeout/c (or/c #f (and/c real? positive?))))
-
-(define ssl-context-needs-https
-  (flat-named-contract "#:ssl-context needs an https URL" (lambda (_) #f)))
-
 (define (url->http-provider url-string
+                           #:headers [headers (hash)]
                            #:ssl-context [ssl-context #f]
+                           #:ca-file [ca-file #f]
                            #:max-connections [max-connections 10]
                            #:timeout [timeout 30])
   (define u (string->url url-string))
   (define https? (https-scheme? u))
-  (define path
-    (cond
-      [(regexp-match #px"^[a-zA-Z]+://[^/]+(/.+)$" url-string) => cadr]
-      [else "/"]))
+  (define path (request-target url-string))
   (define host (url-host u))
   (define port (or (url-port u) (if https? 443 80)))
-  (define context (provider-ssl-context https? ssl-context))
+  (define context (provider-ssl-context https? ssl-context ca-file))
   (define pool
     (with-handlers ([exn:fail:pool?
                      (lambda (_)
@@ -150,14 +154,16 @@
       (connection-pool max-connections
                        (lambda () (open-connection host port context))
                        connection-reusable?)))
-  (http-provider url-string path host port pool timeout (box 0)))
+  (http-provider url-string path host port (request-header-lines url-string headers)
+                 pool timeout (box 0)))
 
-(define (provider-ssl-context https? ssl-context)
+(define (provider-ssl-context https? ssl-context ca-file)
   (cond
     [(not https?) #f]
     [ssl-context ssl-context]
     [(not ssl-available?)
      (raise-web3-error 'url->http-provider "TLS is not available: ~a" ssl-load-fail-reason)]
+    [ca-file (ca-file->ssl-context ca-file)]
     [else (ssl-secure-client-context)]))
 
 (define (next-id! p)
@@ -176,7 +182,7 @@
 ;; Once the deadline has passed, a failure is a timeout, whatever its
 ;; account of itself.
 (define (call-with-transport-failures method host port timeout deadline thunk)
-  (define where (format "~a:~a" host port))
+  (define where (host-and-port host port))
   (define (transport-failure stage cause [message (transport-message method where stage cause)])
     (raise (exn:fail:web3:transport message (current-continuation-marks)
                                     method host port stage cause)))

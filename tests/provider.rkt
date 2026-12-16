@@ -103,7 +103,8 @@
                         (url->http-provider "http://node.example/v3/s3cr3t-key?apikey=hunter2"
                                             #:ssl-context (ssl-make-client-context 'auto)))))
     (check-pred exn:fail:contract:blame? e)
-    (check-regexp-match #rx"#:ssl-context needs an https URL" (exn-message e))
+    (check-regexp-match #rx"not a TLS context: given with an http URL\n  argument: #:ssl-context\n"
+                        (exn-message e))
     (check-false (regexp-match? #rx"s3cr3t-key|hunter2|node[.]example" (exn-message e))))
 
   (test-case "a provider must implement provider-request"

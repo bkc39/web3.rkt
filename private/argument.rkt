@@ -9,17 +9,21 @@
                   blame-context
                   blame-contract
                   blame-positive
+                  blame-swap
                   blame-value
                   build-chaperone-contract-property
                   build-compound-type-name
                   contract-first-order
+                  contract-name
                   contract-out
                   flat-contract?
                   get/build-late-neg-projection
+                  make-contract
                   make-exn:fail:contract:blame
                   non-empty-listof
                   or/c
-                  prop:chaperone-contract)
+                  prop:chaperone-contract
+                  raise-blame-error)
          (only-in racket/match == match match-define)
          (only-in racket/string string-join string-prefix? string-trim)
          (only-in setup/path-to-relative path->relative-string/library)
@@ -33,6 +37,8 @@
          address-refusal
          argument/c
          argument-contract?
+         call-refusal
+         closed-call/c
          (contract-out
           [argument-list/c
            (->* (any/c string? #:most exact-nonnegative-integer?)
@@ -61,6 +67,7 @@
     [(null? v) "an empty list"]
     [(list? v) (format "a list of ~a element~a" (length v) (if (= (length v) 1) "" "s"))]
     [(hash? v) "a hash table"]
+    [(path? v) "a path"]
     [else "a value of another kind"]))
 
 ;; private/opaque.rkt registers the describer that knows secret and public keys, since this module
@@ -215,3 +222,68 @@
         (each item neg))
       v))
   (argument/c name noun accepts? reason #:project project))
+
+(define (keywords-text kws separator)
+  (if (null? kws)
+      "no keyword arguments"
+      (string-append (if (null? (cdr kws)) "keyword " "keywords ")
+                     (string-join (map (lambda (k) (format "~a" k)) kws) separator))))
+
+(define (count-text n)
+  (if (= n 1) "1 argument" (format "~a arguments" n)))
+
+(define (arity-text arity)
+  (cond
+    [(exact-integer? arity) (count-text arity)]
+    [(arity-at-least? arity) (format "at least ~a" (count-text (arity-at-least-value arity)))]
+    [else (string-join (map arity-text arity) " or ")]))
+
+(define (arity-includes? arity n)
+  (cond
+    [(exact-integer? arity) (= n arity)]
+    [(arity-at-least? arity) (>= n (arity-at-least-value arity))]
+    [else (for/or ([a (in-list arity)]) (arity-includes? a n))]))
+
+;; Racket refuses an unknown keyword, a missing one or a wrong count of arguments with a message
+;; that prints every argument.  The expected and given texts of the message that replaces it, or
+;; #f for a call to make; `accepted` is #f when any keyword is.
+(define (call-refusal kws n
+                      #:accepted accepted
+                      #:required required
+                      #:arity arity
+                      #:shown-arity [shown-arity arity]
+                      #:separator separator)
+  (define unknown (and accepted (for/first ([k (in-list kws)] #:unless (memq k accepted)) k)))
+  (define missing (for/first ([k (in-list required)] #:unless (memq k kws)) k))
+  (cond
+    [unknown (list (keywords-text accepted separator) (format "keyword ~a" unknown))]
+    [missing (list (format "keyword ~a" missing) (format "no keyword ~a" missing))]
+    [(not (arity-includes? arity n)) (list (arity-text shown-arity) (count-text n))]
+    [else #f]))
+
+;; A procedure under this contract refuses what call-refusal does, naming no argument.  Its own
+;; arity is hidden (procedure-arity answers at least 0): restoring it would have Racket check a call
+;; first, with its own message.
+(define (closed-call/c arrow)
+  (define project (get/build-late-neg-projection arrow))
+  (make-contract
+   #:name (contract-name arrow)
+   #:first-order (contract-first-order arrow)
+   #:late-neg-projection
+   (lambda (blame)
+     (define checked (project blame))
+     (lambda (f neg)
+       (define g (checked f neg))
+       (define-values (required accepted) (procedure-keywords g))
+       (define (call kws kw-args . args)
+         (match (call-refusal kws (length args)
+                              #:accepted accepted
+                              #:required required
+                              #:arity (procedure-arity g)
+                              #:separator ", ")
+           [(list expected given)
+            (raise-blame-error (blame-swap blame) #:missing-party neg f
+                               '(expected: "~a" given: "~a") expected given)]
+           [#f (keyword-apply g kws kw-args args)]))
+       (procedure-rename (make-keyword-procedure call (lambda args (apply call '() '() args)))
+                         (object-name f))))))
