@@ -1084,7 +1084,7 @@ JSON-RPC error.  A 2xx answer that is not a JSON-RPC response to the request rai
 @racket[exn:fail:web3].  Messages name the node's host and port, never the URL, a header or
 the body.
 
-Each request has @racket[timeout] seconds in all, from the call to the last byte of the answer.
+Each attempt has @racket[timeout] seconds in all, from its start to the last byte of the answer.
 When they pass, its connection is closed and it raises @racket[exn:fail:web3:timeout] at the
 stage it had reached.  An answer read whole as they pass is returned.  With @racket[#f] or
 @racket[+inf.0] a request waits as long as it takes.
@@ -1093,11 +1093,8 @@ stage it had reached.  An answer read whole as they pass is returned.  With @rac
           (with-handlers ([exn:fail:web3:transport? exn:fail:web3:transport-stage])
             (rpc-call "eth_chainId" '() #:provider (url->http-provider "http://127.0.0.1:1")))]
 
-Reads are tried again by @racket[retry] as @secref["retries"] describes; each attempt has
-@racket[timeout] seconds of its own.  With @racket[#f], every request is tried once.
-
-@racketblock[
-(url->http-provider "https://node.example/rpc" #:retry (retry-policy #:attempts 3))]
+Reads are tried up to five times by default, as @secref["retries"] describes, each attempt
+with @racket[timeout] seconds of its own.  With @racket[#:retry #f], every request is tried once.
 
 The provider can be shared between threads.  It opens up to @racket[max-connections]
 connections as they are needed, so requests from different threads run at once, each on a
@@ -1132,7 +1129,7 @@ The URL @racket[provider] was made from, as given, with any password or key in i
 
 A read that fails in a way that may pass, such as a node too busy to answer, is tried again
 after a pause.  The HTTP provider does this by default, and @racket[retry-provider] does it
-for any provider.  Other requests, sends among them, are tried once.
+for any provider.  Other requests are tried once, and sends always are, whatever the policy.
 
 @defproc[(retry-policy [#:attempts attempts exact-positive-integer? 5]
                        [#:backoff backoff (and/c real? (>=/c 0)) 0.125]
@@ -1141,21 +1138,20 @@ for any provider.  Other requests, sends among them, are tried once.
                        [#:retry-method? retry-method? (-> string? any/c) read-method?]
                        [#:retry-exn? retry-exn? (-> exn? any/c) retryable-exn?])
          retry-policy?]{
-How to retry.  A request whose method satisfies @racket[retry-method?] is made up to
-@racket[attempts] times, while each failure is an @racket[exn:fail?] that satisfies
-@racket[retry-exn?].  Before attempt @math{k+1} it waits
-@math{min(max-delay, backoff·2@superscript{k−1})·(1 − jitter·r)} seconds, with @math{r}
-drawn between 0 and 1 from a generator of its own, never @racket[current-pseudo-random-generator].
-By default the waits are at most 0.125, 0.25, 0.5 and 1 s.
+A request whose method satisfies @racket[retry-method?] is made up to @racket[attempts]
+times, as long as each failure satisfies @racket[retry-exn?].  The waits between attempts
+double from @racket[backoff] seconds up to @racket[max-delay], each shortened at random by up
+to @racket[jitter] of itself.  By default they are at most 0.125, 0.25, 0.5 and 1 s.
 
-A failure whose @tt{Retry-After} header is a whole number of seconds @math{n} waits at least
-@math{n}, or, when @math{n} is above @racket[max-delay], is raised at once.  A @tt{Retry-After}
-of any other form, such as a date, is ignored.  After the last attempt, the last failure is
-raised as it was.  Nothing is held while waiting, no connection in particular, and a break
-ends the wait and the request.
+If the node answers with a @tt{Retry-After} header in seconds, the wait is at least that long;
+if it asks for more than @racket[max-delay], the failure is raised at once.  After the last
+attempt, the last failure is raised.  A wait holds no connection, and a break ends it.
+
+A method with @tt{_send} in its name is always tried once, whatever @racket[retry-method?]
+says: sending it again could pay twice.
 
 @racketblock[
-(retry-policy #:attempts 3 #:max-delay 5)]}
+(url->http-provider "https://node.example/rpc" #:retry (retry-policy #:attempts 3))]}
 
 @defproc[(retry-policy? [v any/c]) boolean?]{
 Recognizes values made by @racket[retry-policy].}
@@ -1187,40 +1183,31 @@ Recognizes providers made by @racket[retry-provider].}
 @defproc[(read-method? [method string?]) boolean?]{
 Whether @racket[method] is one of these reads, which ask the node and change nothing:
 
-@tabular[#:sep @hspace[2]
-         (list (list @tt{web3_clientVersion} @tt{web3_sha3})
-               (list @tt{net_version} @tt{net_listening})
-               (list @tt{net_peerCount} @tt{eth_protocolVersion})
-               (list @tt{eth_syncing} @tt{eth_coinbase})
-               (list @tt{eth_chainId} @tt{eth_mining})
-               (list @tt{eth_hashrate} @tt{eth_gasPrice})
-               (list @tt{eth_maxPriorityFeePerGas} @tt{eth_blobBaseFee})
-               (list @tt{eth_feeHistory} @tt{eth_accounts})
-               (list @tt{eth_blockNumber} @tt{eth_getBalance})
-               (list @tt{eth_getStorageAt} @tt{eth_getTransactionCount})
-               (list @tt{eth_getProof} @tt{eth_getBlockTransactionCountByHash})
-               (list @tt{eth_getBlockTransactionCountByNumber} @tt{eth_getCode})
-               (list @tt{eth_getBlockByNumber} @tt{eth_getBlockByHash})
-               (list @tt{eth_getBlockReceipts} @tt{eth_getTransactionByBlockHashAndIndex})
-               (list @tt{eth_getTransactionByBlockNumberAndIndex} @tt{eth_call})
-               (list @tt{eth_estimateGas} @tt{eth_createAccessList})
-               (list @tt{eth_getTransactionByHash} @tt{eth_getTransactionReceipt})
-               (list @tt{eth_getRawTransactionByHash} @tt{eth_getLogs})
-               (list @tt{eth_getFilterLogs} @tt{debug_traceCall})
-               (list @tt{debug_traceTransaction} @tt{trace_call})
-               (list @tt{trace_transaction} ""))]
+@tt{web3_clientVersion}, @tt{web3_sha3}, @tt{net_version}, @tt{net_listening} and
+@tt{net_peerCount}.
 
-A method not in the table is not a read.
+@tt{eth_protocolVersion}, @tt{eth_syncing}, @tt{eth_coinbase}, @tt{eth_chainId},
+@tt{eth_mining}, @tt{eth_hashrate}, @tt{eth_gasPrice}, @tt{eth_maxPriorityFeePerGas},
+@tt{eth_blobBaseFee}, @tt{eth_feeHistory}, @tt{eth_accounts}, @tt{eth_blockNumber},
+@tt{eth_getBalance}, @tt{eth_getStorageAt}, @tt{eth_getTransactionCount}, @tt{eth_getProof},
+@tt{eth_getBlockTransactionCountByHash}, @tt{eth_getBlockTransactionCountByNumber},
+@tt{eth_getUncleCountByBlockHash}, @tt{eth_getUncleCountByBlockNumber}, @tt{eth_getCode},
+@tt{eth_getBlockByNumber}, @tt{eth_getBlockByHash}, @tt{eth_getBlockReceipts},
+@tt{eth_getTransactionByBlockHashAndIndex}, @tt{eth_getTransactionByBlockNumberAndIndex},
+@tt{eth_getUncleByBlockHashAndIndex}, @tt{eth_getUncleByBlockNumberAndIndex}, @tt{eth_call},
+@tt{eth_estimateGas}, @tt{eth_createAccessList}, @tt{eth_getTransactionByHash},
+@tt{eth_getTransactionReceipt}, @tt{eth_getRawTransactionByHash}, @tt{eth_getLogs} and
+@tt{eth_getFilterLogs}.
 
-@examples[#:eval provider-eval
-          (read-method? "eth_call")
-          (read-method? "eth_sendRawTransaction")]}
+@tt{debug_traceCall}, @tt{debug_traceTransaction}, @tt{trace_call} and @tt{trace_transaction}.
+
+Any other method is not a read.}
 
 @defproc[(retryable-exn? [e exn?]) boolean?]{
 Whether @racket[e] is an @racket[exn:fail:web3:http] or @racket[exn:fail:web3:rpc:http] with
 status 429, 502, 503 or 504, or an @racket[exn:fail:web3:transport] at stage
 @racket['request], @racket['response] or @racket['body] that is not an
-@racket[exn:fail:web3:timeout].  A refused connection, a timeout and an error the node
+@racket[exn:fail:web3:timeout].  A refused connection, a timeout and any other error the node
 answered are not retried.
 
 @racketblock[
@@ -1233,7 +1220,8 @@ A generic interface with the methods @racket[provider-request], which
 every implementation defines, and @racket[provider-close], which
 defaults to doing nothing.
 Report failures as @racket[exn:fail:web3:transport] or @racket[exn:fail:web3:http] so
-retries and sends treat them as the HTTP provider's.
+retries and sends treat them as the HTTP provider's, with headers as a list of pairs of
+strings, names in lower case.
 
 @racketblock[
 (struct logging (inner)
@@ -1663,7 +1651,8 @@ The logs matching @racket[filter], a hash table with keys such as
 Polls for the receipt of @racket[tx-hash], starting every
 @racket[interval] seconds and backing off to every quarter second.
 Raises @racket[exn:fail:web3] if no receipt appears within
-@racket[timeout] seconds, or if the receipt is not @racket[tx-hash]'s.}
+@racket[timeout] seconds, or if the receipt is not @racket[tx-hash]'s.
+Its last poll is a read like any other, so its retries may run past @racket[timeout].}
 
 @subsection{Filters}
 
