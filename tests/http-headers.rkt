@@ -233,7 +233,7 @@
     (check-regexp-match
      (pregexp (string-append "^url->http-provider: contract violation\n"
                              "  expected: keywords #:ca-file, #:headers, #:max-connections, "
-                             "#:ssl-context, #:timeout\n"
+                             "#:retry, #:ssl-context, #:timeout\n"
                              "  given: keyword #:header\n"))
      message))
 
@@ -350,7 +350,8 @@
   (define (secret-provider url #:timeout [timeout 30])
     (url->http-provider (with-user-info url user-info)
                         #:headers (hash "X-Api-Key" header-secret)
-                        #:timeout timeout))
+                        #:timeout timeout
+                        #:retry #f))
 
   (test-case "HTTP credentials: no failure shows the password, a header value or the URL"
     (define-values (outputs failures)

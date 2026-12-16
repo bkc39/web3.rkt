@@ -39,6 +39,7 @@
          argument-contract?
          call-refusal
          closed-call/c
+         count/c
          (contract-out
           [argument-list/c
            (->* (any/c string? #:most exact-nonnegative-integer?)
@@ -107,6 +108,9 @@
   (define ((refusing blame) v neg)
     (if (accepts? v) v (raise-refusal blame neg v noun (reason v))))
   (argument-contract name noun accepts? reason (or project refusing)))
+
+(define (count/c name noun)
+  (argument/c name noun exact-positive-integer? (lambda (_) "not an exact positive integer")))
 
 (define (shown v)
   (if (and (string? v) (regexp-match? #px"^0x[0-9a-fA-F]{0,40}$" v))

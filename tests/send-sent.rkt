@@ -45,12 +45,6 @@
   (define (node-script answers [overrides (hash)])
     (make-list 12 (answering answers overrides)))
 
-  (define (requests-of seen method)
-    (define-values (requests _connections) (seen))
-    (for/list ([r (in-list requests)]
-               #:when (equal? (hash-ref r 'method) method))
-      (hash-ref r 'params)))
-
   (define (signed-send p #:procedure [procedure send-transaction])
     (outcome (lambda () (procedure signer0 anvil-bob #:value value #:provider p))))
 
@@ -91,6 +85,42 @@
          (check-pred exn:fail:web3:sent? e)
          (match-define (list _ _ cause) (sent-fields e))
          (check-pred kind? cause)))))
+
+  (test-case "R8: a send answered 503 is tried once and raises :sent, though reads are retried"
+    (call-with-canned-node
+     (node-script (filling) (hash "eth_sendRawTransaction" (answer 503 '() "<p>busy</p>")))
+     #:connect url->http-provider
+     (lambda (p seen)
+       (define e (signed-send p))
+       (check-pred exn:fail:web3:sent? e)
+       (check-equal? (exn:fail:web3:http-status (exn:fail:web3:sent-cause e)) 503)
+       (check-equal? (length (requests-of seen "eth_sendRawTransaction")) 1))))
+
+  (define everything (retry-policy #:retry-method? (lambda (_) #t) #:backoff 0))
+
+  (test-case "a send is tried once whatever the policy, through the HTTP provider and retry-provider"
+    (define busy (answer 503 '() "<p>busy</p>"))
+    (for* ([row (in-list `((,signed-send ,filling "eth_sendRawTransaction")
+                           (,node-send ,sending "eth_sendTransaction")))]
+           [wrap (in-list (list values
+                                (lambda (p) (retry-provider p everything))
+                                (lambda (p) (retry-provider (retry-provider p everything) everything))))])
+      (match-define (list send answers method) row)
+      (call-with-canned-node
+       (node-script (answers) (hash method busy))
+       #:connect (lambda (url) (url->http-provider url #:retry everything))
+       (lambda (p seen)
+         (define e (send (wrap p)))
+         (check-pred exn:fail:web3:sent? e method)
+         (check-equal? (length (requests-of seen method)) 1 method)))))
+
+  (test-case "a method without \"send\" in its name is retried under the same policy"
+    (call-with-canned-node
+     (list (answer 503 '() "<p>busy</p>") (echo-id "0x1"))
+     #:connect (lambda (url) (url->http-provider url #:retry everything))
+     (lambda (p seen)
+       (check-equal? (rpc-call "evm_mine" '() #:provider p) "0x1")
+       (check-equal? (length (requests-of seen "evm_mine")) 2))))
 
   (test-case "S3: refusals of the send pass through unchanged"
     (define (rpc-error status code message [data #f])

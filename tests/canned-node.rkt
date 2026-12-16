@@ -32,6 +32,7 @@
          most-open-ports
          node-port
          open-ports
+         requests-of
          result-body
          test-pem
          where
@@ -244,10 +245,16 @@
 ;; `accepted` runs in each connection's thread before its handshake, and
 ;; `serving` after it, before the first request is read.  `certificate`
 ;; is the node's chain and key files.
+(define (requests-of seen method)
+  (define-values (requests _connections) (seen))
+  (for/list ([r (in-list requests)]
+             #:when (equal? (hash-ref r 'method) method))
+    (hash-ref r 'params)))
+
 (define (call-with-canned-node replies proc
                                #:tls? [tls? #f]
                                #:certificate [certificate (list test-pem test-pem)]
-                               #:connect [connect url->http-provider]
+                               #:connect [connect (lambda (url) (url->http-provider url #:retry #f))]
                                #:address [address "127.0.0.1"]
                                #:path [path "/"]
                                #:heads [heads (box '())]

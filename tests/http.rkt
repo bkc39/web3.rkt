@@ -454,12 +454,13 @@
       [`(default ,roots)
        (lambda (url #:max-connections [max-connections 10])
          (parameterize ([ssl-default-verify-sources (roots->sources roots)])
-           (url->http-provider url #:max-connections max-connections)))]
+           (url->http-provider url #:max-connections max-connections #:retry #f)))]
       [`(explicit ,roots ,host-names)
        (lambda (url #:max-connections [max-connections 10])
          (url->http-provider url
                              #:ssl-context (client-context roots host-names)
-                             #:max-connections max-connections))]))
+                             #:max-connections max-connections
+                             #:retry #f))]))
 
   (define refusal-texts
     (hash 'chain #rx"certificate verify failed"
