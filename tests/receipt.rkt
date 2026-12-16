@@ -6,6 +6,7 @@
            rackunit
            web3/eth/receipt
            (only-in (submod web3/eth/receipt internal) receipt-fields)
+           (only-in (submod web3/eth internal) current-receipt-sleep)
            (only-in web3/eth eth-get-block-receipts eth-get-transaction-receipt wait-for-receipt)
            (only-in web3/eth/log jsexpr->log log-address log-block-timestamp log?)
            (only-in web3/event receipt-logs)
@@ -131,6 +132,21 @@
                                       (wait-for-receipt
                                        tx-hash
                                        #:provider (answering (hash-set receipt-json 'gasUsed "zz")))))))
+
+  (test-case "wait-for-receipt backs off to a quarter second, and never below its interval"
+    (define (waits interval)
+      (define polls 0)
+      (define node
+        (mock-provider (lambda (_method _params)
+                         (set! polls (add1 polls))
+                         (if (< polls 9) 'null receipt-json))))
+      (define slept '())
+      (parameterize ([current-receipt-sleep (lambda (s) (set! slept (cons s slept)))])
+        (wait-for-receipt tx-hash #:interval interval #:provider node))
+      (reverse slept))
+    (check-equal? (waits 0.002) '(0.002 0.004 0.008 0.016 0.032 0.064 0.128 0.25))
+    (check-equal? (waits 0.2) '(0.2 0.25 0.25 0.25 0.25 0.25 0.25 0.25))
+    (check-equal? (waits 1.5) '(1.5 1.5 1.5 1.5 1.5 1.5 1.5 1.5)))
 
   (test-case "every accessor the field table provides is in web3 and the manual"
     (check-in-web3-and-manual (provided-accessors "receipt" receipt-fields))

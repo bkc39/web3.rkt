@@ -1651,7 +1651,8 @@ The logs matching @racket[filter], a hash table with keys such as
                            [#:provider provider (or/c #f provider?) (current-provider)])
          receipt?]{
 Polls for the receipt of @racket[tx-hash], starting every
-@racket[interval] seconds and backing off to every quarter second.
+@racket[interval] seconds and backing off to every quarter second, or keeping
+@racket[interval] when it is longer.
 Raises @racket[exn:fail:web3] if no receipt appears within
 @racket[timeout] seconds, or if the receipt is not @racket[tx-hash]'s.
 Its last poll is a read like any other, so its retries may run past @racket[timeout].}
