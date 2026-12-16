@@ -27,9 +27,11 @@ racket examples/00-provider.rkt
 | `14-sending.rkt` | a key the node does not hold: a contract deploy and send, an ether transfer |
 | `15-blocks.rkt` | a block of three kinds of transfer, its transactions, one rebuilt and its sender recovered, a fee history |
 | `16-raw-contract.rkt` | hand-assembled code with no ABI: deployed from a key, called with raw bytes, a revert's bytes, a halt as a symbol, a send's trace and its gas beside the estimate |
+| `17-mainnet.rkt` | Ethereum mainnet from a public node, or `ETH_RPC_URL`: a pool's balances, a quote and its last swaps, all read at one block |
 
-03, 04, 05 and 09 to 12 need no node; the others start their own local
-[anvil](https://book.getfoundry.sh/anvil/), so nothing here touches a real
+03, 04, 05 and 09 to 12 need no node.  17 reads mainnet and changes
+nothing; its test answers from recorded replies.  The others start their own
+local [anvil](https://book.getfoundry.sh/anvil/), so they touch no real
 chain.  anvil must be on `PATH` or named by `WEB3_ANVIL`; `nix develop`
 provides it.
 

@@ -53,6 +53,7 @@
 @(define provider-guide-eval (make-base-eval '(require racket/generic racket/match web3)))
 @(define abi-guide-eval (make-base-eval '(require web3)))
 @(define event-guide-eval (make-base-eval '(require web3)))
+@(define mainnet-guide-eval (make-base-eval '(require web3)))
 @(define trace-eval
    (make-base-eval
     '(require web3)
@@ -928,6 +929,101 @@ estimate for this echo is the gas the send used, above the @racket[intrinsic-gas
           (receipt-gas-used receipt)))]
 
 See @filepath{examples/16-raw-contract.rkt}.
+
+@subsection[#:tag "guide-mainnet"]{A Public Node}
+
+This program reads Ethereum mainnet from a public node, with no key and no account: the chain
+and its latest block, what the Uniswap V2 pool of USDC and WETH holds, what one ether buys there,
+and the pool's swaps in the last 100 blocks.  Each read names that block, so all of them see the
+same state.  USDC has 6 decimals, ether 18.
+
+@racketblock[
+(define-contract token
+  "function balanceOf(address owner) view returns (uint256)")
+
+(define-contract router
+  "function getAmountsOut(uint256 amountIn, address[] path) view returns (uint256[] amounts)")
+
+(define-contract pair
+  "event Swap(address indexed sender, uint256 amount0In, uint256 amount1In, uint256 amount0Out, uint256 amount1Out, address indexed to)")
+
+(define weth "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2")
+(define usdc "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48")
+(define uniswap-router "0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D")
+(define usdc/weth "0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc")]
+
+The pool's first token is USDC.  A swap puts one token in and takes the other out, or in
+principle puts both in.
+
+@racketblock[
+(define (print-swap swap)
+  (match (map (lambda (name) (event-log-ref swap name))
+              '(amount0In amount1In amount0Out amount1Out))
+    [(list usdc-in 0 0 weth-out)
+     (printf "  ~a USDC for ~a ether\n" (wei->string usdc-in 6) (wei->string weth-out))]
+    [(list 0 weth-in usdc-out 0)
+     (printf "  ~a ether for ~a USDC\n" (wei->string weth-in) (wei->string usdc-out 6))]
+    [(list usdc-in weth-in usdc-out weth-out)
+     (printf "  ~a USDC and ~a ether for ~a USDC and ~a ether\n"
+             (wei->string usdc-in 6) (wei->string weth-in)
+             (wei->string usdc-out 6) (wei->string weth-out))]))]
+
+A hosted node's URL usually carries a key: keep it out of the source, in an environment variable
+such as @tt{ETH_RPC_URL}, which the program reads when it is set.
+
+@racketblock[
+(with-provider (url->http-provider (or (getenv "ETH_RPC_URL") "https://ethereum-rpc.publicnode.com"))
+  (define head (eth-block-number))
+  (printf "chain ~a, block ~a\n" (eth-chain-id) head)
+  (printf "in the pool: ~a USDC and ~a ether\n"
+          (wei->string (token-balance-of usdc usdc/weth #:block head) 6)
+          (wei->string (token-balance-of weth usdc/weth #:block head)))
+  (match-define (list _ bought)
+    (router-get-amounts-out uniswap-router (ether->wei 1) (list weth usdc) #:block head))
+  (printf "1 ether buys ~a USDC\n" (wei->string bought 6))
+  (printf "swaps in the last 100 blocks\n")
+  (for-each print-swap
+            (contract-logs usdc/weth pair-swap-event #:from-block (- head 99) #:to-block head)))]
+
+Without @racket[#:from-block], @racket[contract-logs] asks for every block since the first,
+which a public node usually refuses: it limits the blocks one @tt{eth_getLogs} may cover.
+@racket[#:chunk] splits a long range into requests of that many blocks.
+
+A hosted node fails in these ways:
+
+@tabular[#:style 'boxed
+         #:sep @hspace[2]
+         #:row-properties '(bottom-border ())
+ (list (list @bold{the node} @bold{raises})
+       (list @elem{cannot be reached, or drops the connection}
+             @racket[exn:fail:web3:transport])
+       (list @elem{takes longer than the provider's timeout} @racket[exn:fail:web3:timeout])
+       (list @elem{answers with an HTTP error, such as 429 when it limits the rate}
+             @racket[exn:fail:web3:http])
+       (list @elem{refuses the request} @racket[exn:fail:web3:rpc]))]
+
+A timeout is also a transport failure, so a handler tests for it first.  A refusal that comes
+with an HTTP error status is an @racket[exn:fail:web3:rpc:http], a kind of
+@racket[exn:fail:web3:rpc].
+
+@examples[#:eval mainnet-guide-eval
+          (define (trouble e)
+            (cond
+              [(exn:fail:web3:timeout? e) "too slow"]
+              [(exn:fail:web3:transport? e) "unreachable"]
+              [(exn:fail:web3:http? e) (format "HTTP ~a" (exn:fail:web3:http-status e))]
+              [(exn:fail:web3:rpc? e) (format "refused: ~a" (exn:fail:web3:rpc-rpc-message e))]
+              [else (raise e)]))
+          (with-handlers ([exn:fail:web3? trouble])
+            (eth-block-number #:provider (url->http-provider "http://127.0.0.1:1")))
+          (with-handlers ([exn:fail:web3? trouble])
+            (eth-block-number #:provider (mock-provider (hash))))]
+
+Reads that fail in a way that may pass are tried again, as @secref["retries"] describes; sends
+never are.  A send whose transaction may have gone out raises @racket[exn:fail:web3:sent]: see
+@secref["sending"] before sending it again.
+
+See @filepath{examples/17-mainnet.rkt}.
 
 @section{Providers and Calls}
 
