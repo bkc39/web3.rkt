@@ -21,10 +21,14 @@
                   prop:flat-contract
                   raise-blame-error)
          (only-in racket/list append-map filter-map)
-         (only-in racket/match match-define match-lambda)
-         (only-in racket/string string-join)
+         (only-in racket/match match match-define match-lambda)
          syntax/parse/define
-         (only-in "argument.rkt" argument-contract? describe-value ordinal register-describer!))
+         (only-in "argument.rkt"
+                  argument-contract?
+                  call-refusal
+                  describe-value
+                  ordinal
+                  register-describer!))
 
 (provide describe-kind
          digest/c
@@ -78,24 +82,6 @@
      (opaque-contract (contract-name c) (format "~a" (contract-name c))
                       (flat-contract-predicate c))]))
 
-(define (count-text n)
-  (if (= n 1) "1 argument" (format "~a arguments" n)))
-
-(define (arity-text arity)
-  (cond
-    [(exact-integer? arity) (count-text arity)]
-    [(arity-at-least? arity) (format "at least ~a" (count-text (arity-at-least-value arity)))]
-    [else (string-join (map arity-text arity) " or ")]))
-
-(define (keywords-text kws)
-  (if (null? kws)
-      "no keyword arguments"
-      (string-append (if (null? (cdr kws)) "keyword " "keywords ")
-                     (string-join (map (lambda (k) (format "~a" k)) kws) " or "))))
-
-(define (arity-includes? arity n)
-  (if (arity-at-least? arity) (>= n (arity-at-least-value arity)) (= n arity)))
-
 (define (keyword-contract-name k)
   (match-define (list kw c required?) k)
   (define named (list kw (contract-name c)))
@@ -136,9 +122,6 @@
      (define rng-projection
        ((get/build-late-neg-projection opaque-rng) (blame-add-context blame "the range of")))
      (lambda (f neg)
-       (define (refuse expected given)
-         (raise-blame-error (blame-swap blame) #:missing-party neg f
-                            '(expected: "~a" given: "~a") expected given))
        (define (project-positional args)
          (let loop ([args args] [ps dom-projections])
            (cond
@@ -146,14 +129,16 @@
              [(null? ps) (for/list ([a (in-list args)]) (rest-projection a neg))]
              [else (cons ((car ps) (car args) neg) (loop (cdr args) (cdr ps)))])))
        (define (call kws kw-args . args)
-         (define unknown (for/first ([k (in-list kws)] #:unless (assq k kw-projections)) k))
-         (define missing (for/first ([k (in-list required)] #:unless (memq k kws)) k))
-         (cond
-           [unknown (refuse (keywords-text (map car kw-projections)) (format "keyword ~a" unknown))]
-           [missing (refuse (format "keyword ~a" missing) (format "no keyword ~a" missing))]
-           [(not (arity-includes? arity (length args)))
-            (refuse (arity-text (procedure-arity f)) (count-text (length args)))]
-           [else
+         (match (call-refusal kws (length args)
+                              #:accepted (map car kw-projections)
+                              #:required required
+                              #:arity arity
+                              #:shown-arity (procedure-arity f)
+                              #:separator " or ")
+           [(list expected given)
+            (raise-blame-error (blame-swap blame) #:missing-party neg f
+                               '(expected: "~a" given: "~a") expected given)]
+           [#f
             (rng-projection
              (keyword-apply f
                             kws

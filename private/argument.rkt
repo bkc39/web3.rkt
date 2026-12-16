@@ -37,6 +37,7 @@
          address-refusal
          argument/c
          argument-contract?
+         call-refusal
          closed-call/c
          (contract-out
           [argument-list/c
@@ -96,20 +97,19 @@
    #:first-order (lambda (c) (argument-contract-accepts? c))
    #:late-neg-projection (lambda (c) (argument-contract-project c))))
 
-(define (raise-refusal blame neg v noun reason #:conceal? [conceal? #f])
+(define (raise-refusal blame neg v noun reason)
   (define complete (blame-add-missing-party blame neg))
-  (define message (refusal-message complete v (format "not ~a: ~a" noun reason) conceal?))
+  (define message (refusal-message complete v (format "not ~a: ~a" noun reason)))
   (raise (make-exn:fail:contract:blame message (current-continuation-marks) complete)))
 
-;; A #:project is a late-neg projection that refuses only through raise-refusal.  A #:conceal?
-;; contract describes even a value that looks like an address.
-(define (argument/c name noun accepts? reason #:project [project #f] #:conceal? [conceal? #f])
+;; A #:project is a late-neg projection that refuses only through raise-refusal.
+(define (argument/c name noun accepts? reason #:project [project #f])
   (define ((refusing blame) v neg)
-    (if (accepts? v) v (raise-refusal blame neg v noun (reason v) #:conceal? conceal?)))
+    (if (accepts? v) v (raise-refusal blame neg v noun (reason v))))
   (argument-contract name noun accepts? reason (or project refusing)))
 
-(define (shown v conceal?)
-  (if (and (not conceal?) (string? v) (regexp-match? #px"^0x[0-9a-fA-F]{0,40}$" v))
+(define (shown v)
+  (if (and (string? v) (regexp-match? #px"^0x[0-9a-fA-F]{0,40}$" v))
       (format "~s" v)
       (describer v)))
 
@@ -151,10 +151,10 @@
        (cons (format "field: ~a" field) (loop more outermost?))]
       [(cons context more) (cons (format "in: ~a" context) (loop more outermost?))])))
 
-(define (refusal-message blame v reason conceal?)
+(define (refusal-message blame v reason)
   (define details
     (append (where-lines (reverse (blame-context blame)) (blame-contract blame))
-            (list (format "given: ~a" (shown v conceal?))
+            (list (format "given: ~a" (shown v))
                   (format "blaming: ~a" (party-text (blame-positive blame))))))
   (string-join (cons (format "~a: ~a" (or (blame-value blame) "contract violation") reason)
                      (map (lambda (line) (string-append "  " line)) details))
@@ -223,11 +223,11 @@
       v))
   (argument/c name noun accepts? reason #:project project))
 
-(define (keywords-text kws)
+(define (keywords-text kws separator)
   (if (null? kws)
       "no keyword arguments"
       (string-append (if (null? (cdr kws)) "keyword " "keywords ")
-                     (string-join (map (lambda (k) (format "~a" k)) kws) ", "))))
+                     (string-join (map (lambda (k) (format "~a" k)) kws) separator))))
 
 (define (count-text n)
   (if (= n 1) "1 argument" (format "~a arguments" n)))
@@ -238,8 +238,32 @@
     [(arity-at-least? arity) (format "at least ~a" (count-text (arity-at-least-value arity)))]
     [else (string-join (map arity-text arity) " or ")]))
 
+(define (arity-includes? arity n)
+  (cond
+    [(exact-integer? arity) (= n arity)]
+    [(arity-at-least? arity) (>= n (arity-at-least-value arity))]
+    [else (for/or ([a (in-list arity)]) (arity-includes? a n))]))
+
 ;; Racket refuses an unknown keyword, a missing one or a wrong count of arguments with a message
-;; that prints every argument; a procedure under this contract refuses them naming none.
+;; that prints every argument.  The expected and given texts of the message that replaces it, or
+;; #f for a call to make; `accepted` is #f when any keyword is.
+(define (call-refusal kws n
+                      #:accepted accepted
+                      #:required required
+                      #:arity arity
+                      #:shown-arity [shown-arity arity]
+                      #:separator separator)
+  (define unknown (and accepted (for/first ([k (in-list kws)] #:unless (memq k accepted)) k)))
+  (define missing (for/first ([k (in-list required)] #:unless (memq k kws)) k))
+  (cond
+    [unknown (list (keywords-text accepted separator) (format "keyword ~a" unknown))]
+    [missing (list (format "keyword ~a" missing) (format "no keyword ~a" missing))]
+    [(not (arity-includes? arity n)) (list (arity-text shown-arity) (count-text n))]
+    [else #f]))
+
+;; A procedure under this contract refuses what call-refusal does, naming no argument.  Its own
+;; arity is hidden (procedure-arity answers at least 0): restoring it would have Racket check a call
+;; first, with its own message.
 (define (closed-call/c arrow)
   (define project (get/build-late-neg-projection arrow))
   (make-contract
@@ -251,18 +275,15 @@
      (lambda (f neg)
        (define g (checked f neg))
        (define-values (required accepted) (procedure-keywords g))
-       (define (refuse expected given)
-         (raise-blame-error (blame-swap blame) #:missing-party neg f
-                            '(expected: "~a" given: "~a") expected given))
        (define (call kws kw-args . args)
-         (define unknown
-           (and accepted (for/first ([k (in-list kws)] #:unless (memq k accepted)) k)))
-         (define missing (for/first ([k (in-list required)] #:unless (memq k kws)) k))
-         (cond
-           [unknown (refuse (keywords-text accepted) (format "keyword ~a" unknown))]
-           [missing (refuse (format "keyword ~a" missing) (format "no keyword ~a" missing))]
-           [(not (bitwise-bit-set? (procedure-arity-mask g) (length args)))
-            (refuse (arity-text (procedure-arity g)) (count-text (length args)))]
-           [else (keyword-apply g kws kw-args args)]))
+         (match (call-refusal kws (length args)
+                              #:accepted accepted
+                              #:required required
+                              #:arity (procedure-arity g)
+                              #:separator ", ")
+           [(list expected given)
+            (raise-blame-error (blame-swap blame) #:missing-party neg f
+                               '(expected: "~a" given: "~a") expected given)]
+           [#f (keyword-apply g kws kw-args args)]))
        (procedure-rename (make-keyword-procedure call (lambda args (apply call '() '() args)))
                          (object-name f))))))

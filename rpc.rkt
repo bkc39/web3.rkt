@@ -23,6 +23,7 @@
                   http-url/c
                   max-connections/c
                   request-header-lines
+                  request-target
                   ssl-context/c
                   timeout/c)
          "private/jsonrpc.rkt"
@@ -140,10 +141,7 @@
                            #:timeout [timeout 30])
   (define u (string->url url-string))
   (define https? (https-scheme? u))
-  (define path
-    (cond
-      [(regexp-match #px"^[a-zA-Z]+://[^/]+(/.+)$" url-string) => cadr]
-      [else "/"]))
+  (define path (request-target url-string))
   (define host (url-host u))
   (define port (or (url-port u) (if https? 443 80)))
   (define context (provider-ssl-context https? ssl-context ca-file))

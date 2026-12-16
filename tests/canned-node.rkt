@@ -149,7 +149,6 @@
   (define line (read-bytes-line in 'return-linefeed))
   (if (eof-object? line) #"" line))
 
-;; Head lines are read as Latin-1, the octets the client sent.
 (define (read-request in)
   (define-values (length head)
     (for/fold ([n 0] [head '()] #:result (values n (reverse head)))
@@ -249,6 +248,7 @@
                                #:tls? [tls? #f]
                                #:certificate [certificate (list test-pem test-pem)]
                                #:connect [connect url->http-provider]
+                               #:address [address "127.0.0.1"]
                                #:path [path "/"]
                                #:heads [heads (box '())]
                                #:accepted [accepted void]
@@ -300,7 +300,7 @@
       (closed!)))
   (define port
     (parameterize ([current-custodian server-custodian])
-      (define listener (tcp-listen 0 16 #t "127.0.0.1"))
+      (define listener (tcp-listen 0 16 #t address))
       (thread (lambda ()
                 (let accept ()
                   (define-values (tcp-in tcp-out) (tcp-accept listener))
@@ -311,7 +311,8 @@
       port))
   (define (seen)
     (call-with-semaphore lock (lambda () (values requests connections))))
-  (define p (connect (format "~a://127.0.0.1:~a~a" (if tls? "https" "http") port path)))
+  (define host (if (regexp-match? #rx":" address) (format "[~a]" address) address))
+  (define p (connect (format "~a://~a:~a~a" (if tls? "https" "http") host port path)))
   (dynamic-wind
     void
     (lambda () (within 20 (lambda () (proc p seen))))
