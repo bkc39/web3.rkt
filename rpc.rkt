@@ -7,7 +7,6 @@
          (only-in net/url string->url url-host url-port url-scheme)
          openssl
          racket/contract
-         racket/generic
          racket/match
          racket/string
          (only-in syntax/location quote-module-name quote-srcloc)
@@ -29,6 +28,16 @@
                   timeout/c)
          "private/jsonrpc.rkt"
          "private/pool.rkt"
+         "private/provider.rkt"
+         (only-in "private/retry.rkt"
+                  call-with-retries
+                  read-method?
+                  retry/c
+                  retry-policy
+                  retry-policy?
+                  retry-provider
+                  retry-provider?
+                  retryable-exn?)
          (for-syntax casemate
                      (only-in racket/list check-duplicates)
                      racket/base
@@ -47,6 +56,12 @@
          with-provider
          define-jsonrpc-endpoint
          hex-string?
+         read-method?
+         retry-policy
+         retry-policy?
+         retry-provider
+         retry-provider?
+         retryable-exn?
          (contract-out
           [rename send-request provider-request (-> provider? string? (listof jsexpr?) any)]
           [rename close-provider provider-close (-> provider? void?)]
@@ -58,7 +73,8 @@
                   #:ssl-context [ssl-context (url) (ssl-context/c url)]
                   #:ca-file [ca-file (url ssl-context) (ca-file/c url ssl-context)]
                   #:max-connections [max-connections max-connections/c]
-                  #:timeout [timeout timeout/c])
+                  #:timeout [timeout timeout/c]
+                  #:retry [retry retry/c])
                  [_ http-provider?]))]
           [http-provider-url (-> http-provider? string?)]
           [mock-provider (-> mock-handler/c mock-provider?)]
@@ -81,12 +97,6 @@
 
 ;;;; providers
 
-(define-generics provider
-  (provider-request provider method params)
-  (provider-close provider)
-  #:requires [provider-request]
-  #:fallbacks [(define (provider-close _provider) (void))])
-
 ;; Providers are written by users, so what they return is checked here.
 (define (send-request provider method params)
   (define result (provider-request provider method params))
@@ -107,29 +117,34 @@
 
 ;;;; HTTP
 
-(struct http-provider (url path host port header-lines pool timeout last-id)
+(struct http-provider (url path host port header-lines pool timeout retry last-id)
   #:methods gen:provider
   [(define (provider-request p method params)
-     (match-define (struct* http-provider ([path path] [host host] [port port]
-                                           [header-lines header-lines] [pool pool]
-                                           [timeout timeout]))
-       p)
-     (define id (next-id! p))
-     (define request (jsexpr->bytes (hasheq 'jsonrpc "2.0" 'id id 'method method 'params params)))
-     (define deadline (timeout->deadline timeout))
-     (define reply
-       (call-with-transport-failures
-        method host port timeout deadline
-        (lambda ()
-          (call-with-pooled-connection
-           pool
-           #:deadline deadline
-           (lambda (connection)
-             (answer->reply method host port id
-                            (http-exchange! connection path header-lines request)))))))
-     (reply->result method host port id reply))
+     (call-with-retries (http-provider-retry p)
+                        method
+                        (lambda () (request-once p method params))))
    (define (provider-close p)
      (connection-pool-close! (http-provider-pool p)))])
+
+(define (request-once p method params)
+  (match-define (struct* http-provider ([path path] [host host] [port port]
+                                        [header-lines header-lines] [pool pool]
+                                        [timeout timeout]))
+    p)
+  (define id (next-id! p))
+  (define request (jsexpr->bytes (hasheq 'jsonrpc "2.0" 'id id 'method method 'params params)))
+  (define deadline (timeout->deadline timeout))
+  (define reply
+    (call-with-transport-failures
+     method host port timeout deadline
+     (lambda ()
+       (call-with-pooled-connection
+        pool
+        #:deadline deadline
+        (lambda (connection)
+          (answer->reply method host port id
+                         (http-exchange! connection path header-lines request)))))))
+  (reply->result method host port id reply))
 
 (define (https-scheme? u)
   (equal? "https" (url-scheme u)))
@@ -139,7 +154,8 @@
                            #:ssl-context [ssl-context #f]
                            #:ca-file [ca-file #f]
                            #:max-connections [max-connections 10]
-                           #:timeout [timeout 30])
+                           #:timeout [timeout 30]
+                           #:retry [retry (retry-policy)])
   (define u (string->url url-string))
   (define https? (https-scheme? u))
   (define path (request-target url-string))
@@ -155,7 +171,7 @@
                        (lambda () (open-connection host port context))
                        connection-reusable?)))
   (http-provider url-string path host port (request-header-lines url-string headers)
-                 pool timeout (box 0)))
+                 pool timeout retry (box 0)))
 
 (define (provider-ssl-context https? ssl-context ca-file)
   (cond

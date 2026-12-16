@@ -92,6 +92,15 @@
          (match-define (list _ _ cause) (sent-fields e))
          (check-pred kind? cause)))))
 
+  (test-case "R8: a send answered 503 is tried once and raises :sent, though reads are retried"
+    (call-with-canned-node
+     (node-script (filling) (hash "eth_sendRawTransaction" (answer 503 '() "<p>busy</p>")))
+     (lambda (p seen)
+       (define e (signed-send p))
+       (check-pred exn:fail:web3:sent? e)
+       (check-equal? (exn:fail:web3:http-status (exn:fail:web3:sent-cause e)) 503)
+       (check-equal? (length (requests-of seen "eth_sendRawTransaction")) 1))))
+
   (test-case "S3: refusals of the send pass through unchanged"
     (define (rpc-error status code message [data #f])
       (lambda (request)
