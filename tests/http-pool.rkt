@@ -284,6 +284,28 @@
            (check-eq? (exn:fail:web3:transport-stage (within 2 (lambda () (failed-call p))))
                       'connect))))))
 
+  (test-case "a request in its TLS handshake stops when the provider's custodian is shut down"
+    (define owner (make-custodian))
+    (define reached (make-semaphore))
+    (define release (make-semaphore))
+    (call-with-canned-node
+     (list echo)
+     #:tls? #t
+     #:accepted (lambda () (semaphore-post reached) (sync release))
+     #:connect (pooled-under owner (pooled/tls 10))
+     (lambda (p _seen)
+       (define a (ask p "a"))
+       (sync reached)
+       (sync (system-idle-evt))
+       (custodian-shutdown-all owner)
+       (define e (within 5 (lambda () (answer-of a))))
+       (semaphore-post release)
+       (check-pred exn:fail:web3:transport? e)
+       (check-eq? (exn:fail:web3:transport-stage e) 'tls)
+       (check-equal? (exn-message e)
+                     (format "echo: cannot connect to ~a: the provider's custodian is shut down"
+                             (where p))))))
+
   (test-case "url->http-provider under a custodian already shut down raises exn:fail:web3"
     (define dead (make-custodian))
     (custodian-shutdown-all dead)

@@ -203,7 +203,9 @@
     (define-values (pool _owner) (pool-of 1 #:reusable? (lambda (_) #t)))
     (define expired
       (call-with-pooled-connection pool
-                                   (lambda (c) (sleep 0.2) c)
+                                   (lambda (c)
+                                     (sync/timeout 5 (port-closed-evt (connection-in c)))
+                                     c)
                                    #:deadline (+ (current-inexact-monotonic-milliseconds) 50)))
     (check-false (live? expired))
     (check-equal? (connection-pool-idle pool) '())

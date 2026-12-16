@@ -76,10 +76,13 @@
 (define (open-connection host port ssl-context)
   (define stage (box 'connect))
   (define results (make-channel))
-  (thread (lambda ()
-            (channel-put results
-                         (with-handlers ([(lambda (_) #t) (lambda (e) (cons 'raised e))])
-                           (cons 'opened (connect host port ssl-context stage))))))
+  (define (open)
+    (channel-put results
+                 (with-handlers ([(lambda (_) #t) (lambda (e) (cons 'raised e))])
+                   (cons 'opened (connect host port ssl-context stage)))))
+  ;; Under a custodian shut down already, `thread` raises.
+  (with-handlers ([exn:fail:contract? (lambda (_) (fail 'connect #f))])
+    (thread open))
   (match (sync results (custodian-shut-down-evt))
     [(cons 'opened c) c]
     [(cons 'raised e) (raise e)]
@@ -171,9 +174,11 @@
     (http-answer status headers (decode-body headers body))))
 
 ;; The client's contracts refuse a closed connection, and the error they
-;; raise builds its message under a custodian that may be shut down.
+;; raise builds its message under a custodian that may be shut down.  A
+;; shutdown closes the socket under a TLS connection, not its own ports.
 (define (check-live c stage)
-  (unless (http-conn-live? (connection-conn c))
+  (when (or (custodian-shut-down? (current-custodian))
+            (not (http-conn-live? (connection-conn c))))
     (close-connection! c)
     (fail stage #f)))
 

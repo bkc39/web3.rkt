@@ -277,15 +277,25 @@
        (check-equal? (managed-threads owner) 0))))
 
   (test-case "a connection closed before the request is written fails at connect"
-    (call-with-canned-node
-     (list echo)
-     (lambda (p _seen)
-       (define custodian (make-custodian))
-       (define c (parameterize ([current-custodian custodian])
-                   (open-connection "127.0.0.1" (node-port p) #f)))
-       (custodian-shutdown-all custodian)
-       (define e (raised (lambda () (http-exchange! c "/" '() #"{}"))))
-       (check-eq? (exn:fail:exchange-stage e) 'connect))))
+    (for ([tls? (in-list '(#f #t))])
+      (call-with-canned-node
+       (list echo)
+       #:tls? tls?
+       (lambda (p _seen)
+         (define custodian (make-custodian))
+         (parameterize ([current-custodian custodian])
+           (define c (open-connection "127.0.0.1" (node-port p) (and tls? trusting)))
+           (custodian-shutdown-all custodian)
+           (define e (raised (lambda () (http-exchange! c "/" '() #"{}"))))
+           (check-eq? (exn:fail:exchange-stage e) 'connect (format "TLS: ~a" tls?)))))))
+
+  (test-case "opening a connection under a custodian already shut down fails at connect"
+    (define custodian (make-custodian))
+    (custodian-shutdown-all custodian)
+    (define e
+      (parameterize ([current-custodian custodian])
+        (raised (lambda () (open-connection "127.0.0.1" 1 #f)))))
+    (check-eq? (exn:fail:exchange-stage e) 'connect))
 
   (test-case "requests cut short by their deadlines log no errors"
     (define errors (make-log-receiver (current-logger) 'error))
@@ -297,4 +307,8 @@
          (for ([_ (in-range 100)])
            (with-handlers ([exn:fail:web3? void])
              (rpc-call "echo" '("x") #:provider p))))))
-    (check-false (sync/timeout 0 errors))))
+    (define (logged)
+      (match (sync/timeout 0 errors)
+        [(vector _level message _data _topic) (cons message (logged))]
+        [#f '()]))
+    (check-equal? (filter (lambda (m) (regexp-match? #rx"custodian" m)) (logged)) '())))

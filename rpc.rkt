@@ -202,10 +202,7 @@
                       (transport-failure stage cause)])]
                   [exn:fail:pool?
                    (lambda (e)
-                     (transport-failure
-                      'connect e
-                      (format "~a: cannot connect to ~a: the provider's custodian is shut down"
-                              method where)))])
+                     (transport-failure 'connect e (transport-message method where 'connect #f)))])
     (thunk)))
 
 (define (timeout-message method where stage seconds)
@@ -214,15 +211,18 @@
     [(or 'connect 'tls) (format "~a: could not connect to ~a within ~a s" method where seconds)]
     [_ (format "~a: ~a did not answer within ~a s" method where seconds)]))
 
+;; With no cause, only a custodian shutdown keeps a connection from opening.
 (define (transport-message method where stage cause)
   (define (connection-to what)
     (format "~a: the connection to ~a ~a" method where what))
-  (match stage
-    ['connect (format "~a: ~a" method (exn-message cause))]
-    ['tls (format "~a: TLS handshake with ~a failed: ~a" method where (exn-message cause))]
-    ['request (connection-to "failed while sending the request")]
-    ['response (connection-to "ended before an answer")]
-    ['body (connection-to "ended in the middle of the answer")]))
+  (match* (stage cause)
+    [((or 'connect 'tls) #f)
+     (format "~a: cannot connect to ~a: the provider's custodian is shut down" method where)]
+    [('connect _) (format "~a: ~a" method (exn-message cause))]
+    [('tls _) (format "~a: TLS handshake with ~a failed: ~a" method where (exn-message cause))]
+    [('request _) (connection-to "failed while sending the request")]
+    [('response _) (connection-to "ended before an answer")]
+    [('body _) (connection-to "ended in the middle of the answer")]))
 
 ;;;; mock
 
