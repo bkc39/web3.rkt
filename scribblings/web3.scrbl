@@ -1147,6 +1147,9 @@ given, nor @tt{Authorization} when @racket[url] has a user.
 
 No message or printed provider shows the URL, the password or a header's value.
 
+Over @tt{http} everything is sent unencrypted, including passwords, keys in the URL and headers.
+Use it for a node on your own machine or private network, and @tt{https} for any other.
+
 An @tt{https} URL's connections use @racket[ssl-context], by default
 @racket[(ssl-secure-client-context)] as called when the provider is made: it checks the
 certificate against @racket[(ssl-default-verify-sources)] and the host name.  A refused
