@@ -587,8 +587,8 @@
                       (random-case prng (bytes->hex-string (word->bytes n))))
                 (if (<= (string-length odd-digits) 64) (list (string-append "0x" odd-digits)) '())))
       (for ([answer (in-list answers)])
-        (match-define (list word _)
-          (call-mocked eth-get-storage-at (list addr 0 "latest") "eth_getStorageAt" answer))
+        (define word
+          (car (call-mocked eth-get-storage-at (list addr 0 "latest") "eth_getStorageAt" answer)))
         (check-equal? word (word->bytes n) answer)
         (check-equal? (bytes->natural word) n answer))))
 
@@ -621,7 +621,16 @@
         (define name (format "~a ~a ~s" (object-name procedure) key hex))
         (check-equal? (sent-field procedure arguments key bs) hex name)
         (check-equal? (sent-field procedure arguments key hex) hex name)
-        (check-equal? (sent-field procedure arguments key mixed) mixed name))))
+        (check-equal? (sent-field procedure arguments key mixed) mixed name))
+      (for ([endpoint (in-list transaction-endpoints)])
+        (match-define (list procedure (and arguments (cons object _)) _) endpoint)
+        (define name (format "~a ~s" (object-name procedure) hex))
+        (check-equal? (sent-argument procedure 0 arguments (hash-set* object 'data bs 'input bs))
+                      (hash-set* object 'data hex 'input hex)
+                      name)
+        (define mutable (hash-copy (hash-set object 'data bs)))
+        (check-equal? (sent-argument procedure 0 arguments mutable) (hash-set object 'data hex) name)
+        (check-equal? (hash-ref mutable 'data) bs name))))
 
   (define bad-data (list "0xabc" "0xzz" "abcd" 42 'x (string-append "0x" (make-string 65 #\a))))
 

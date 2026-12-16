@@ -13,8 +13,7 @@
          syntax/parse/define
          (only-in "private/argument.rkt" argument/c closed-call/c)
          "private/exn.rkt"
-         (except-in "private/hex.rkt" bytes->natural)
-         (only-in "private/hex.rkt" [bytes->natural range->natural])
+         "private/hex.rkt"
          "private/http.rkt"
          (only-in "private/http-options.rkt"
                   ca-file/c
@@ -368,9 +367,6 @@
   (and (string? v) (regexp-match? #px"^0x[0-9a-fA-F]*$" v)))
 
 (define bytes-argument/c (argument/c 'bytes? "bytes" bytes? (lambda (_) "not a byte string")))
-
-(define (bytes->natural bs)
-  (range->natural bs))
 
 (define (hex-string->number s)
   (if (string=? s "0x") 0 (string->number (substring s 2) 16)))

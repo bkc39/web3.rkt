@@ -254,8 +254,8 @@ as hash tables such as @racket[(hasheq 'from sender 'to contract 'data "0x...")]
 @racket['accessList] entry are @racket[address?] values (a filter's @racket['address] may be a list
 of them, and @racket['to] may be @racket['null]).  Their @racket['data] and @racket['input], and
 the data arguments of @racket[eth-sign], @racket[eth-send-raw-transaction], @racket[web3-sha3] and
-@racket[anvil-set-code], are bytes or @racket["0x"] and an even number of hex digits; bytes are
-sent as lowercase hex.
+@racket[anvil-set-code], are bytes, or strings of @racket["0x"] and an even number of hex digits;
+bytes are sent as lowercase hex.
 @racket[send-transaction] and the other procedures of @secref["sending"] take a transaction's
 fields as keywords, quantities as exact integers and data as bytes.
 
@@ -308,7 +308,8 @@ See @filepath{examples/00-provider.rkt}.
 
 Quantities are exact integers: balances in wei, nonces, gas and block numbers.  Receipts, blocks
 and transactions are values with accessors such as @racket[receipt-block-number], as in
-@secref["Conventions"]; @racket[eth-call] and the other endpoints take the node's JSON.
+@secref["Conventions"]; @racket[eth-call] and the other endpoints take hash tables whose data may
+be bytes.
 
 A node such as anvil holds keys for its accounts and signs for them.
 @racket[send-transaction/receipt] sends a transaction from one of them, its fields given as
@@ -1712,8 +1713,8 @@ Submits an already signed, serialized transaction, such as
 @defproc[(eth-sign [address address?] [data #,data-argument-contract]
                    [#:provider provider (or/c #f provider?) (current-provider)])
          bytes?]{
-The node's EIP-191 signature of @racket[data] with an account it holds: 65 bytes from a node that
-keeps to the method, which @racket[node-signer] checks.}
+The node's EIP-191 signature of @racket[data] with an account it holds.  @racket[node-signer]
+requires 65 bytes.}
 
 @defproc[(eth-sign-transaction [tx hash?]
                                [#:provider provider (or/c #f provider?) (current-provider)])

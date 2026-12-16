@@ -6,10 +6,9 @@
            (only-in "abi-gen.rkt" random-bytes)
            (only-in "cast.rkt" cast-path run-cast)
            (only-in "helpers/accounts.rkt" random-natural)
+           (only-in "helpers/programs.rkt" returns-calldata)
            (only-in "util.rkt" seeded))
 
-  ;; calldatacopy(0, 0, calldatasize); return(0, calldatasize)
-  (define echo #"\x36\x5f\x5f\x37\x36\x5f\xf3")
   (define echoer "0x00000000000000000000000000000000000ec400")
   (define stranger "0x000000000000000000000000000000000000beef")
 
@@ -20,7 +19,7 @@
      (with-anvil ()
        (define url (http-provider-url (current-provider)))
        (define prng (seeded 5 4 3 2 1 0))
-       (anvil-set-code echoer echo)
+       (anvil-set-code echoer returns-calldata)
 
        (test-case "S1: cast reads the code eth-get-code returns"
          (for ([address (in-list (list echoer stranger))])

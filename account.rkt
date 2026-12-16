@@ -22,7 +22,7 @@
          (only-in "address.rkt" address->checksum-string checksum-address?)
          (only-in "private/address.rkt" digest->address)
          "private/exn.rkt"
-         (only-in "private/hex.rkt" bytes->natural)
+         (only-in "private/hex.rkt" range->natural)
          (only-in "private/argument.rkt" address/c)
          "private/opaque.rkt"
          (rename-in "private/signature.rkt" [signature raw-signature])
@@ -120,8 +120,8 @@
 
 (define/who (bytes->signature who bs)
   (define v (bytes-ref bs 64))
-  (define r (bytes->natural bs 0 32))
-  (define s (bytes->natural bs 32 64))
+  (define r (range->natural bs 0 32))
+  (define s (range->natural bs 32 64))
   (define (invalid fmt . args)
     (apply raise-signature-error (string-append "~a: invalid signature;\n " fmt) who args))
   (cond

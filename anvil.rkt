@@ -13,7 +13,7 @@
          racket/tcp
          syntax/parse/define
          "eth.rkt"
-         (only-in "private/argument.rkt" address/c)
+         (only-in "private/argument.rkt" address/c argument/c)
          (only-in "private/eth-params.rkt" data/c data->hex)
          (only-in "private/field-contracts.rkt" bytes32/c uint256/c)
          (only-in "private/hex.rkt" bytes->hex natural->bytes)
@@ -45,6 +45,16 @@
     [(? bytes?) (bytes->hex value)]
     [(? string?) value]))
 
+(define storage-value/c
+  (argument/c '(or/c uint256/c bytes32/c hex-string?) "a storage value"
+              (flat-contract-predicate (or/c uint256/c bytes32/c hex-string?))
+              (lambda (v)
+                (cond
+                  [(string? v) "not 0x and hex digits"]
+                  [(bytes? v) "not 32 bytes"]
+                  [(exact-integer? v) (if (negative? v) "negative" "2^256 or more")]
+                  [else "neither an exact integer, bytes nor a string"]))))
+
 (define-jsonrpc-endpoint anvil_setCode (-> address/c [data/c data->hex] void?)
   #:result-transform void)
 (define-jsonrpc-endpoint anvil_setBalance
@@ -52,7 +62,7 @@
   #:result-transform void)
 (define-jsonrpc-endpoint anvil_setStorageAt
   (-> address/c [storage-slot/c number->hex-string]
-      [(or/c uint256/c bytes32/c hex-string?) storage-value->hex] void?)
+      [storage-value/c storage-value->hex] void?)
   #:result-transform void)
 (define-jsonrpc-endpoint anvil_mine (-> void?)
   #:result-transform void)

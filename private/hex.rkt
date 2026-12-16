@@ -10,10 +10,11 @@
          hex->bytes
          hex-data-string?
          natural->bytes
-         natural->hex)
+         natural->hex
+         range->natural)
 
 (define (hex-data-string? v)
-  (and (string? v) (regexp-match? #px"^0x(?:[0-9a-fA-F]{2})*$" v)))
+  (and (string? v) (even? (string-length v)) (regexp-match? #px"^0x[0-9a-fA-F]*$" v)))
 
 (define (address-hex-string? v)
   (and (string? v) (regexp-match? #px"^0x[0-9a-fA-F]{40}$" v)))
@@ -57,7 +58,7 @@
        (fill! (bitwise-bit-field n 0 low-bits) middle end)]))
   bs)
 
-(define (bytes->natural bs [start 0] [end (bytes-length bs)])
+(define (range->natural bs start end)
   (let natural ([start start] [end end])
     (cond
       [(<= (- end start) split-above)
@@ -67,3 +68,6 @@
        (define middle (quotient (+ start end) 2))
        (+ (arithmetic-shift (natural start middle) (* 8 (- end middle)))
           (natural middle end))])))
+
+(define (bytes->natural bs)
+  (range->natural bs 0 (bytes-length bs)))

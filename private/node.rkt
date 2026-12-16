@@ -40,7 +40,6 @@
     [(hex-data-string? v) (hex->bytes v)]
     [else (raise-node-malformed who what v)]))
 
-;; A word's leading zeros carry nothing, and some nodes drop them.
 (define (node-word->bytes who what v)
   (cond
     [(node-string? #px"^0x[0-9a-fA-F]{1,64}$" v)

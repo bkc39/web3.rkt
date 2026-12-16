@@ -243,7 +243,7 @@
   (define key-text-rows
     (list
      (row "a key in a transaction object that is not JSON"
-          (lambda () (eth-call (hasheq 'from key-text 'data #"\1") "latest"))
+          (lambda () (eth-call (hasheq 'from key-text 'value #"\1") "latest"))
           '("eth-call: not an address: not 0x and 40 hex digits"
             "argument: 1st" "field: from" "given: a string of 66 characters"))
      (row "a key where a transaction object goes"
@@ -258,6 +258,26 @@
           (lambda () (eth-get-logs (hasheq 'address anvil-bob 'x key-text 'y 'sym)))
           '("eth-get-logs: not a filter object: its y field is not JSON"
             "argument: 1st" "given: a hash table"))
+     (row "a key's digits as a storage value"
+          (lambda () (anvil-set-storage-at anvil-bob 0 (substring key-text 2)))
+          '("anvil-set-storage-at: not a storage value: not 0x and hex digits"
+            "argument: 3rd" "given: a string of 64 characters"))
+     (row "a key's digits as a storage value's bytes"
+          (lambda () (anvil-set-storage-at anvil-bob 0 (string->bytes/latin-1 key-text)))
+          '("anvil-set-storage-at: not a storage value: not 32 bytes"
+            "argument: 3rd" "given: a byte string of length 66"))
+     (row "a storage value of 2^256"
+          (lambda () (anvil-set-storage-at anvil-bob 0 (expt 2 256)))
+          '("anvil-set-storage-at: not a storage value: 2^256 or more"
+            "argument: 3rd" "given: an exact integer"))
+     (row "a negative storage value"
+          (lambda () (anvil-set-storage-at anvil-bob 0 -1))
+          '("anvil-set-storage-at: not a storage value: negative"
+            "argument: 3rd" "given: an exact integer"))
+     (row "a symbol as a storage value"
+          (lambda () (anvil-set-storage-at anvil-bob 0 'beef))
+          '("anvil-set-storage-at: not a storage value: neither an exact integer, bytes nor a string"
+            "argument: 3rd" "given: a symbol"))
      (row "a key where a filter's topics go"
           (lambda () (log-filter #:topics key-text))
           '("log-filter: not a list of topic positions: not a list"

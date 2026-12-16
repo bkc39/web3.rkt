@@ -6,7 +6,7 @@
            (only-in racket/match match-define)
            rackunit
            (only-in web3/abi word->bytes)
-           (only-in web3/private/hex [bytes->natural range->natural] natural->bytes)
+           (only-in web3/private/hex hex-data-string? natural->bytes range->natural)
            (only-in web3/rpc
                     bytes->hex-string
                     bytes->natural
@@ -33,13 +33,11 @@
         (define start (random (add1 (bytes-length bs)) prng))
         (list bs start (+ start (random (add1 (- (bytes-length bs) start)) prng))))))
 
-  (test-case "bytes->natural is the big-endian fold, over the whole and over sub-ranges"
+  (test-case "range->natural is the big-endian fold, over the whole and over sub-ranges"
     (for ([sample (in-list samples)])
       (match-define (list bs start end) sample)
-      (check-equal? (range->natural bs) (fold-bytes->natural bs 0 (bytes-length bs))
-                    (format "~s" bs))
-      (check-equal? (range->natural bs start) (fold-bytes->natural bs start (bytes-length bs))
-                    (format "~s ~a" bs start))
+      (define size (bytes-length bs))
+      (check-equal? (range->natural bs 0 size) (fold-bytes->natural bs 0 size) (format "~s" bs))
       (check-equal? (range->natural bs start end) (fold-bytes->natural bs start end)
                     (format "~s ~a ~a" bs start end))))
 
@@ -90,6 +88,13 @@
       (check-equal? (hex-string->bytes s) bs s)
       (check-equal? (hex-string->bytes (substring s 2)) bs s))
     (check-equal? (hex-string->bytes "0xDEADbeef") #"\336\255\276\357"))
+
+  (test-case "hex data is 0x and an even number of hex digits in either case, and nothing after"
+    (for ([v (list "0x" "0xab" "0xAbCd" "0x00ff" (string-append "0x" (make-string 64 #\F)))])
+      (check-true (hex-data-string? v) v))
+    (for ([v (list "" "0" "ab" "0xa" "0xabc" "0xzz" "0xab g" "0XAB" "0X" "0x\n" "0xab\n" "0xa\n"
+                   "0xab\r\n" "\n0xab" " 0xab" 'x #"0xab" 42)])
+      (check-false (hex-data-string? v) (format "~s" v))))
 
   (test-case "X5: bytes->natural reads big-endian bytes, the inverse of word->bytes"
     (define prng (seeded 1 0 6 1 0 6))

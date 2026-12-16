@@ -70,9 +70,9 @@
        (not (regexp-match? #px"[0-9a-fA-F]{8}" text))
        text))
 
-(define (object-malformation v data-keys)
+(define (object-malformation v bytes-keys)
   (define (field-ok? key field)
-    (or (jsexpr? field) (and (bytes? field) (memq key data-keys))))
+    (or (jsexpr? field) (and (bytes? field) (memq key bytes-keys))))
   (cond
     [(not (hash? v)) "not a hash table"]
     [(jsexpr? v) #f]
@@ -86,12 +86,12 @@
 ;; The fields of an object that the library checks; the node judges the rest, and any value that
 ;; is not a hash table or a list where one is looked into.  An object's fields are checked before
 ;; its shape, so a refused address is reported as one.
-(define (fields/c name noun fields #:object? [object? #f] #:data-keys [data-keys '()])
+(define (fields/c name noun fields #:object? [object? #f] #:bytes-keys [bytes-keys '()])
   (define checks
     (for/hasheq ([(key field/c) (in-hash fields)])
       (values key (contract-first-order field/c))))
   (define (malformation v)
-    (and object? (object-malformation v data-keys)))
+    (and object? (object-malformation v bytes-keys)))
   (define (fields-ok? v)
     (or (not (hash? v))
         (for/and ([(key ok?) (in-hash checks)])
@@ -144,17 +144,14 @@
                     (entries/c (fields/c 'access-list-entry "an access list entry"
                                          (hasheq 'address address/c))))
             #:object? #t
-            #:data-keys data-keys))
+            #:bytes-keys data-keys))
 
 (define (data-field? key v)
   (and (bytes? v) (memq key data-keys)))
 
-;; A caller's table may be mutable, so the object sent is a new one.
 (define (transaction-object->jsexpr tx)
-  (if (for/or ([(key v) (in-hash tx)]) (data-field? key v))
-      (for/hasheq ([(key v) (in-hash tx)])
-        (values key (if (data-field? key v) (bytes->hex v) v)))
-      tx))
+  (for/hasheq ([(key v) (in-hash tx)])
+    (values key (if (data-field? key v) (bytes->hex v) v))))
 
 (define filter-object/c
   (fields/c 'filter-object/c "a filter object"

@@ -8,6 +8,7 @@
            web3
            (only-in "abi-gen.rkt" random-bytes)
            (only-in "helpers/accounts.rkt" random-natural)
+           (only-in "helpers/programs.rkt" returns-calldata)
            (only-in "util.rkt" seeded))
 
   ;; PUSH1 42, PUSH1 0, MSTORE, PUSH1 32, PUSH1 0, RETURN
@@ -22,8 +23,6 @@
      "60645ffd"))                                                             ; revert(0, 100)
   ;; sstore(0, calldataload(0)); stop
   (define store-arg "0x5f355f5500")
-  ;; calldatacopy(0, 0, calldatasize); return(0, calldatasize)
-  (define echo #"\x36\x5f\x5f\x37\x36\x5f\xf3")
 
   (define contract "0x00000000000000000000000000000000000c0de0")
   (define stranger "0x000000000000000000000000000000000000beef")
@@ -126,7 +125,7 @@
 
        (test-case "an echo contract returns its call data"
          (define echoer "0x00000000000000000000000000000000000ec400")
-         (anvil-set-code echoer echo)
+         (anvil-set-code echoer returns-calldata)
          (define prng (seeded 3 6 5 3 6 5))
          (for ([size (in-list (list 0 1 31 32 33 100 1000))])
            (define calldata (random-bytes prng size))
