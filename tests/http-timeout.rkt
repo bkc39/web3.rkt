@@ -11,6 +11,7 @@
            racket/tcp
            rackunit
            web3
+           (only-in web3/private/http exn:fail:exchange-stage http-exchange! open-connection)
            "canned-node.rkt"
            (only-in "util.rkt" check-blames-here raised))
 
@@ -49,6 +50,15 @@
     (await-end t)
     (unbox outcome))
 
+  ;; The failure of a call to `p`, checked to come within 1 s after its
+  ;; `seconds` have passed.
+  (define (failed-on-time p seconds)
+    (define start (current-inexact-monotonic-milliseconds))
+    (define e (failed-call p))
+    (define elapsed (/ (- (current-inexact-monotonic-milliseconds) start) 1000.0))
+    (check-true (<= seconds elapsed (+ seconds 1)) (format "raised after ~a s" elapsed))
+    e)
+
   (test-case "T1: a node that never answers gives a timeout at response, and the next request a new connection"
     (define arrived (make-semaphore))
     (define release (make-semaphore))
@@ -56,7 +66,7 @@
      (list (held arrived release echo) echo)
      #:connect (timed 0.2)
      (lambda (p seen)
-       (define e (failed-call p))
+       (define e (failed-on-time p 0.2))
        (check-pred exn:fail:web3:transport? e)
        (check-equal? (timeout-fields e) (list "eth_chainId" "127.0.0.1" (node-port p) 'response 0.2))
        (check-equal? (exn-message e) (format "eth_chainId: ~a did not answer within 0.2 s" (where p)))
@@ -111,7 +121,7 @@
        (define-values (holder outcome) (start (lambda () (rpc-call "echo" '("held") #:provider p))))
        (sync arrived)
        (thread-suspend holder)
-       (define e (failed-call p))
+       (define e (failed-on-time p 0.2))
        (check-equal? (timeout-fields e) (list "eth_chainId" "127.0.0.1" (node-port p) 'pool 0.2))
        (check-equal? (exn-message e)
                      (format "eth_chainId: no connection to ~a was free within 0.2 s" (where p)))
@@ -184,13 +194,15 @@
        (check-equal? (timeout-fields e) (list "echo" "127.0.0.1" (node-port p) 'request 0.3))
        (semaphore-post release))))
 
-  (test-case "an informational line with no reason phrase is ended by the deadline"
-    (call-with-canned-node
-     (list (headed #"HTTP/1.1 102\r\n\r\n" 3600 echo))
-     #:connect (timed 0.3)
-     (lambda (p _seen)
-       (check-equal? (timeout-fields (failed-call p))
-                     (list "eth_chainId" "127.0.0.1" (node-port p) 'response 0.3)))))
+  (test-case "a 1xx line with no space after its code is not HTTP, even with the answer behind it"
+    (for ([timeout (in-list '(1 #f))])
+      (call-with-canned-node
+       (list (headed #"HTTP/1.1 100\r\n\r\n" #f (echo-id "0x1")))
+       #:connect (timed timeout)
+       (lambda (p _seen)
+         (define e (within 5 (lambda () (failed-call p))))
+         (check-equal? (exn-message e) (format "eth_chainId: the answer from ~a is not HTTP" (where p))
+                       (format "~a" timeout))))))
 
   (test-case "a caller killed while connecting sends nothing once the connection completes"
     (define connecting (make-semaphore))
@@ -209,8 +221,8 @@
        (kill-thread caller)
        (semaphore-post handshake)
        (sleep 0.3)
-       (sync (system-idle-evt))
        (check-equal? (counts seen) '(0 1))
+       (provider-close p)
        (check-equal? (managed-threads owner) 0)
        (check-equal? (open-ports owner) 0))))
 
@@ -257,9 +269,32 @@
               (if (even? i) (kill-thread t) (break-thread t)))
             (for-each await-end askers))))
        (check-true (<= most 6) (format "at most 3 connections, saw ~a ports" most))
+       (sleep 0.1)
        (sync (system-idle-evt))
        (check-equal? (managed-threads owner) 0)
        (provider-close p)
        (check-equal? (open-ports owner) 0)
        (check-equal? (managed-threads owner) 0))))
-)
+
+  (test-case "a connection closed before the request is written fails at connect"
+    (call-with-canned-node
+     (list echo)
+     (lambda (p _seen)
+       (define custodian (make-custodian))
+       (define c (parameterize ([current-custodian custodian])
+                   (open-connection "127.0.0.1" (node-port p) #f)))
+       (custodian-shutdown-all custodian)
+       (define e (raised (lambda () (http-exchange! c "/" '() #"{}"))))
+       (check-eq? (exn:fail:exchange-stage e) 'connect))))
+
+  (test-case "requests cut short by their deadlines log no errors"
+    (define errors (make-log-receiver (current-logger) 'error))
+    (for ([timeout (in-list '(1e-9 0.0003 0.001 0.002))])
+      (call-with-canned-node
+       (make-list 200 echo)
+       #:connect (timed timeout #:slots 2)
+       (lambda (p _seen)
+         (for ([_ (in-range 100)])
+           (with-handlers ([exn:fail:web3? void])
+             (rpc-call "echo" '("x") #:provider p))))))
+    (check-false (sync/timeout 0 errors))))

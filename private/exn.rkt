@@ -23,11 +23,15 @@
          (struct-out exn:fail:web3:signature)
          (struct-out exn:fail:web3:signer)
          (struct-out exn:fail:web3:units)
+         raise-no-provider
          raise-web3-error)
 
 (define (raise-web3-error who fmt . arguments)
   (raise (exn:fail:web3 (format "~a: ~a" who (apply format fmt arguments))
                         (current-continuation-marks))))
+
+(define (raise-no-provider method)
+  (raise-web3-error method "no provider; use with-provider or set current-provider"))
 
 (struct exn:fail:web3 exn:fail ())
 (struct exn:fail:web3:rpc exn:fail:web3 (method code rpc-message data))

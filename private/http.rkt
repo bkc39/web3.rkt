@@ -30,7 +30,7 @@
 
 (struct http-answer (status headers body))
 
-(struct connection (conn in watching [alarm #:mutable] [expired? #:mutable]))
+(struct connection (conn in watching))
 
 (struct watch (ended? cause) #:mutable)
 
@@ -68,67 +68,22 @@
    #f
    (lambda () (close-input-port in))))
 
-;;;; the deadline
-
-;; One per attempt, in a thread under the connection's custodian, which it
-;; shuts down when `deadline` passes or the caller dies.  `state` goes from
-;; 'armed to 'stopped by the caller or to 'fired by the alarm, never both.
-(struct alarm (thread state))
-
-(define (start-alarm deadline)
-  (define caller (current-thread))
-  (define custodian (current-custodian))
-  (define state (box 'armed))
-  (alarm (thread (lambda ()
-                   (sync (death-evt caller)
-                         (if deadline (alarm-evt deadline #t) never-evt))
-                   (when (box-cas! state 'armed 'fired)
-                     (custodian-shutdown-all custodian))))
-         state))
-
-;; On Racket 8.8 a thread's death event can stay unready after it dies,
-;; while `thread-dead?` is right.
-(define (death-evt t)
-  (guard-evt
-   (lambda ()
-     (if (thread-dead? t)
-         always-evt
-         (choice-evt (thread-dead-evt t)
-                     (replace-evt (alarm-evt (+ (current-inexact-milliseconds) 50))
-                                  (lambda (_) (death-evt t))))))))
-
-;; Whether the alarm had fired.
-(define (stop-alarm! a)
-  (cond
-    [(box-cas! (alarm-state a) 'armed 'stopped)
-     (kill-thread (alarm-thread a))
-     #f]
-    [else #t]))
-
 ;;;; connections
 
 ;; A custodian shutdown does not wake a blocked `tcp-connect`, so the
 ;; connection is made in a thread of its own under the connection's
 ;; custodian, which a shutdown kills.  Only the caller writes to the node.
-(define (open-connection host port ssl-context deadline)
-  (define a (start-alarm deadline))
+(define (open-connection host port ssl-context)
   (define stage (box 'connect))
-  (define opened (box #f))
-  (define done (make-semaphore))
-  (define opener
-    (thread (lambda ()
-              (set-box! opened
-                        (with-handlers ([(lambda (_) #t) (lambda (e) (lambda () (raise e)))])
-                          (define c (connect host port ssl-context stage))
-                          (lambda () c)))
-              (semaphore-post done))))
-  (sync done (death-evt opener))
-  (match (unbox opened)
-    [#f (fail (unbox stage) #f)]
-    [result
-     (define c (result))
-     (set-connection-alarm! c a)
-     c]))
+  (define results (make-channel))
+  (thread (lambda ()
+            (channel-put results
+                         (with-handlers ([(lambda (_) #t) (lambda (e) (cons 'raised e))])
+                           (cons 'opened (connect host port ssl-context stage))))))
+  (match (sync results (custodian-shut-down-evt))
+    [(cons 'opened c) c]
+    [(cons 'raised e) (raise e)]
+    [_ (fail (unbox stage) #f)]))
 
 (define (connect host port ssl-context stage)
   (define-values (tcp-in tcp-out)
@@ -145,7 +100,7 @@
   (define watched (watched-port in watching))
   (define conn (http-conn))
   (http-conn-open! conn host #:port port #:ssl? (list (and ssl-context #t) watched out abandon))
-  (connection conn watched watching #f #f))
+  (connection conn watched watching))
 
 (define (tls-handshake host ssl-context in out)
   (with-handlers ([(lambda (_) #t)
@@ -163,8 +118,7 @@
 ;; An idle connection has nothing to read: a byte or an end of file there
 ;; means the node has closed it, or will.
 (define (connection-reusable? c)
-  (and (not (connection-expired? c))
-       (http-conn-live? (connection-conn c))
+  (and (http-conn-live? (connection-conn c))
        (not (with-handlers ([exn:fail? (lambda (_) #t)])
               (byte-ready? (connection-in c))))))
 
@@ -190,29 +144,17 @@
   (cond
     [(eq? stage 'request) (fail stage e)]
     [(watch-ended? w) (fail stage (watch-cause w))]
-    [(custodian-shut-down? (current-custodian)) (fail stage e)]
     [(eq? stage 'response) (garbled)]
     [else #""]))
 
-;; An answer read whole is returned even when the alarm fires as it ends;
-;; the connection is then not reused.
-(define (http-exchange! c path request-headers data deadline)
-  (define a (or (connection-alarm c) (start-alarm deadline)))
-  (set-connection-alarm! c #f)
-  (dynamic-wind
-    void
-    (lambda () (exchange! c path request-headers data))
-    (lambda ()
-      (when (stop-alarm! a)
-        (set-connection-expired?! c #t)))))
-
 ;; The client's body readers run in threads of its own, which on some
 ;; Racket versions die printing body bytes: their error port is discarded.
-(define (exchange! c path request-headers data)
-  (match-define (connection conn _in watching _alarm _expired?) c)
+(define (http-exchange! c path request-headers data)
+  (match-define (connection conn _in watching) c)
   (define give-up (custodian-shut-down-evt))
   (set-box! watching (watch #f #f))
   (parameterize ([current-error-port (open-output-nowhere)])
+    (check-live c 'connect)
     (with-stage c 'request
       (http-conn-send! conn path
                        #:method #"POST"
@@ -227,6 +169,13 @@
       (fail 'body (watch-cause w)))
     (define headers (header-lines->headers header-lines))
     (http-answer status headers (decode-body headers body))))
+
+;; The client's contracts refuse a closed connection, and the error they
+;; raise builds its message under a custodian that may be shut down.
+(define (check-live c stage)
+  (unless (http-conn-live? (connection-conn c))
+    (close-connection! c)
+    (fail stage #f)))
 
 (define (custodian-shut-down-evt)
   (with-handlers ([exn:fail:contract? (lambda (_) always-evt)])
@@ -254,12 +203,15 @@
   body)
 
 (define (final-answer c)
+  (check-live c 'response)
   (define-values (status-line header-lines body-in)
     (with-stage c 'response
       (http-conn-recv! (connection-conn c) #:method #"POST" #:content-decode '())))
   (define status (status-line->status status-line))
   (cond
-    [(or (not status) (= status 101))
+    [(or (not status)
+         (= status 101)
+         (and (< status 200) (not (bodiless-to-the-client? status-line))))
      (close-connection! c)
      (garbled)]
     [(< status 200) (final-answer c)]
@@ -269,6 +221,11 @@
   (match (regexp-match #px#"^HTTP/[0-9](?:[.][0-9])? ([1-9][0-9]{2})(?: |$)" line)
     [(list _ digits) (string->number (bytes->string/latin-1 digits))]
     [#f #f]))
+
+;; The client reads any other 1xx answer to the end of the connection, as
+;; a body with no length.
+(define (bodiless-to-the-client? status-line)
+  (regexp-match? #rx#"^HTTP.... 1.. " status-line))
 
 (define (framed? header-lines)
   (for/or ([line (in-list header-lines)])

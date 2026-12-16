@@ -113,7 +113,7 @@
            (lambda (connection)
              (answer->reply method host port id
                             (http-exchange! connection path '("Content-Type: application/json")
-                                            request deadline)))))))
+                                            request)))))))
      (reply->result method host port id reply))
    (define (provider-close p)
      (connection-pool-close! (http-provider-pool p)))])
@@ -148,7 +148,7 @@
                        (raise-web3-error 'url->http-provider
                                          "the current custodian has been shut down"))])
       (connection-pool max-connections
-                       (lambda (deadline) (open-connection host port context deadline))
+                       (lambda () (open-connection host port context))
                        connection-reusable?)))
   (http-provider url-string path host port pool timeout (box 0)))
 
@@ -209,11 +209,10 @@
     (thunk)))
 
 (define (timeout-message method where stage seconds)
-  (define s (if (and (exact? seconds) (not (integer? seconds))) (exact->inexact seconds) seconds))
   (match stage
-    ['pool (format "~a: no connection to ~a was free within ~a s" method where s)]
-    [(or 'connect 'tls) (format "~a: could not connect to ~a within ~a s" method where s)]
-    [_ (format "~a: ~a did not answer within ~a s" method where s)]))
+    ['pool (format "~a: no connection to ~a was free within ~a s" method where seconds)]
+    [(or 'connect 'tls) (format "~a: could not connect to ~a within ~a s" method where seconds)]
+    [_ (format "~a: ~a did not answer within ~a s" method where seconds)]))
 
 (define (transport-message method where stage cause)
   (define (connection-to what)
@@ -265,7 +264,7 @@
 (define (rpc-call method params #:provider [provider (current-provider)])
   (cond
     [provider (send-request provider method params)]
-    [else (raise-web3-error method "no provider; use with-provider or set current-provider")]))
+    [else (raise-no-provider method)]))
 
 ;;;; endpoints
 
