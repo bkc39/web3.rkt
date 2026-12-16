@@ -177,7 +177,7 @@
                               #:deadline (current-inexact-monotonic-milliseconds))))))
     (semaphore-post go)
     (check-true (live? (within 2 (lambda () (call-with-pooled-connection pool values #:deadline #f)))))
-    (thread-wait holder)
+    (await-end holder)
     (connection-pool-close! pool))
 
   (test-case "a holder whose custodian is shut down loses its slot"

@@ -46,7 +46,7 @@
             outcome))
 
   (define (outcome-of t outcome)
-    (wait-dead t)
+    (await-end t)
     (unbox outcome))
 
   (test-case "T1: a node that never answers gives a timeout at response, and the next request a new connection"
@@ -255,7 +255,7 @@
                   [i (in-range 10)])
               (sleep (* 0.01 (random 4)))
               (if (even? i) (kill-thread t) (break-thread t)))
-            (for-each wait-dead askers))))
+            (for-each await-end askers))))
        (check-true (<= most 6) (format "at most 3 connections, saw ~a ports" most))
        (sync (system-idle-evt))
        (check-equal? (managed-threads owner) 0)

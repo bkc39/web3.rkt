@@ -162,7 +162,7 @@
        (check-equal? (requests-of seen "eth_sendRawTransaction") '())
        (semaphore-post release)
        (thread-resume holder)
-       (wait-dead holder))))
+       (await-end holder))))
 
   (test-case "S6: a dropped answer to eth_sendTransaction is :sent from the address, with no hash"
     (call-with-canned-node
