@@ -1,7 +1,9 @@
 #lang racket/base
 
 (module+ test
-  (require rackunit
+  (require json
+           (only-in racket/match match-define)
+           rackunit
            web3
            (only-in "abi-gen.rkt" random-bytes)
            (only-in "cast.rkt" cast-path run-cast)
@@ -44,4 +46,26 @@
                          (format "~a bytes" size))))
 
        (test-case "S4: cast's keccak is the node's web3-sha3"
-         (check-equal? (web3-sha3 #"hello") (run-cast "keccak" "0x68656c6c6f"))))]))
+         (check-equal? (web3-sha3 #"hello") (run-cast "keccak" "0x68656c6c6f")))
+
+       (test-case "S5: cast reads the proof eth-get-proof returns"
+         (define proof (eth-get-proof echoer '(3) "latest"))
+         (define cast (string->jsexpr (run-cast "proof" echoer "3" "--rpc-url" url)))
+         (match-define (list storage-proof) (account-proof-storage-proofs proof))
+         (match-define (list cast-storage) (hash-ref cast 'storageProof))
+         (check-equal? (list (account-proof-balance proof)
+                             (account-proof-nonce proof)
+                             (account-proof-code-hash proof)
+                             (account-proof-storage-hash proof)
+                             (map bytes->hex-string (account-proof-nodes proof))
+                             (storage-proof-slot storage-proof)
+                             (storage-proof-value storage-proof)
+                             (map bytes->hex-string (storage-proof-nodes storage-proof)))
+                       (list (hex-string->number (hash-ref cast 'balance))
+                             (hex-string->number (hash-ref cast 'nonce))
+                             (string-downcase (hash-ref cast 'codeHash))
+                             (string-downcase (hash-ref cast 'storageHash))
+                             (hash-ref cast 'accountProof)
+                             (hex-string->number (hash-ref cast-storage 'key))
+                             (hex-string->number (hash-ref cast-storage 'value))
+                             (hash-ref cast-storage 'proof)))))]))

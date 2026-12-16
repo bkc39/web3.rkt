@@ -28,6 +28,7 @@
 ;;   web3/eth/log         logs as structs
 ;;   web3/eth/receipt     receipts as structs
 ;;   web3/eth/block       blocks, withdrawals and fee histories as structs
+;;   web3/eth/proof       account proofs and their storage proofs as structs
 ;;   web3/eth/transaction-info  transactions as a node describes them
 ;;   web3/anvil           anvil_* / evm_* endpoints, debug_* from web3/trace, managing anvil
 ;;                        processes
