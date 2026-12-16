@@ -3,7 +3,8 @@
 ;; Requires nothing but racket/base: web3/abi/type raises these and must
 ;; stay usable at phase 1.
 
-(provide (struct-out exn:fail:web3)
+(provide (struct-out exn:break:web3:sent)
+         (struct-out exn:fail:web3)
          (struct-out exn:fail:web3:rpc)
          (struct-out exn:fail:web3:rpc:revert)
          (struct-out exn:fail:web3:rpc:http)
@@ -33,6 +34,7 @@
 (define (raise-no-provider method)
   (raise-web3-error method "no provider; use with-provider or set current-provider"))
 
+(struct exn:break:web3:sent exn:break (tx-hash transaction))
 (struct exn:fail:web3 exn:fail ())
 (struct exn:fail:web3:rpc exn:fail:web3 (method code rpc-message data))
 (struct exn:fail:web3:rpc:revert exn:fail:web3:rpc (revert))

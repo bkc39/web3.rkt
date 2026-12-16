@@ -193,14 +193,15 @@
 ;; `stx` is the transaction signed here, or #f.  A receipt of a contract
 ;; creation, `creates?`, has the contract's address.
 (define (settle who tx-hash stx tx errors provider creates?)
+  (define ->sent (sent-transaction who tx-hash stx))
   (define receipt
-    (call-after-sending (sent-transaction who tx-hash stx)
-                        (lambda () (outcome who tx-hash provider creates?))))
+    (call-after-sending ->sent (lambda () (outcome who tx-hash provider creates?))))
   (match (receipt-status receipt)
     [1 receipt]
     [0
      (define block (receipt-block-number receipt))
-     (define-values (revert halt tail) (replay tx block errors provider))
+     (define-values (revert halt tail)
+       (call-replaying ->sent (lambda () (replay tx block errors provider))))
      (raise (exn:fail:web3:transaction
              (format "~a: transaction ~a failed in block ~a: ~a" who tx-hash block tail)
              (current-continuation-marks)

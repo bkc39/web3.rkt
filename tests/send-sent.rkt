@@ -1,7 +1,8 @@
 #lang racket/base
 
-;; Sends whose answer was lost: what raises exn:fail:web3:sent, on every
-;; send path, against a mock provider and canned-node.rkt's node.
+;; Sends whose answer was lost: what raises exn:fail:web3:sent, and
+;; exn:break:web3:sent for a break, on every send path, against a mock
+;; provider and canned-node.rkt's node.
 
 (module+ test
   (require (only-in json jsexpr?)
@@ -235,14 +236,17 @@
            (lambda () (contract-send/who 'token-transfer token "transfer(address,uint256)" anvil-bob 1
                                          #:from anvil-alice)))))
 
-  (define (run-path signed? thunk #:receipt receipt #:replay [replay "0x"])
+  (define (run-path/calls signed? thunk #:receipt receipt #:replay [replay "0x"])
     (define answers
       (if signed?
           (filling #:receipt receipt #:replay replay)
           (sending #:receipt receipt #:replay replay)))
+    (parameterize ([receipt-timeout 0.05])
+      (run-mock answers thunk)))
+
+  (define (run-path signed? thunk #:receipt receipt #:replay [replay "0x"])
     (define-values (result _calls)
-      (parameterize ([receipt-timeout 0.05])
-        (run-mock answers thunk)))
+      (run-path/calls signed? thunk #:receipt receipt #:replay replay))
     result)
 
   (test-case "S7: when waiting for the receipt fails, cause is the very exception raised"
@@ -319,22 +323,113 @@
       (define e (run-path signed? thunk #:receipt failed #:replay replay))
       (check-pred exn:fail:web3:transaction? e name)))
 
-  (test-case "breaks during the send or the wait pass through"
-    (define (break-raiser _params)
-      (raise (exn:break "break" (current-continuation-marks) (call/ec values))))
+  ;; A reply that breaks the thread asking for it.
+  (define ((breaking [kind #f]) _params)
+    (break-thread (current-thread) kind)
+    (sync/timeout 10 never-evt))
+
+  ;; An answer whose break is held back until breaks are next checked.
+  (define ((answering-broken answer) params)
+    (parameterize-break #f
+      (break-thread (current-thread))
+      (if (procedure? answer) (answer params) answer)))
+
+  (define ((delivering-breaks thunk))
+    (begin0 (thunk)
+            (break-enabled (break-enabled))))
+
+  (define (broken-send signed? method answer)
+    (define-values (e _calls)
+      (run-mock (hash-set (if signed? (filling) (sending)) method answer)
+                (delivering-breaks
+                 (lambda ()
+                   (send-transaction (if signed? signer0 anvil-alice) anvil-bob #:value value)))))
+    e)
+
+  (define (break-fields e)
+    (match e
+      [(exn:break:web3:sent message _ _ tx-hash transaction) (list message tx-hash transaction)]
+      [_ e]))
+
+  (test-case "a break during the send is :sent, with the hash and the transaction when signed here"
+    (for ([reply (list (breaking) (answering-broken raw-answer))])
+      (check-equal? (break-fields (broken-send #t "eth_sendRawTransaction" reply))
+                    (list (format (string-append "send-transaction: interrupted, and transaction ~a "
+                                                 "may have been sent")
+                                  eip1559-hash)
+                          eip1559-hash
+                          (bytes->signed-transaction (hex-string->bytes eip1559-raw)))))
+    (for ([reply (list (breaking) (answering-broken tx-hash))])
+      (check-equal? (break-fields (broken-send #f "eth_sendTransaction" reply))
+                    (list (format (string-append "send-transaction: interrupted, and a transaction "
+                                                 "from ~a may have been sent")
+                                  anvil-alice)
+                          #f
+                          #f))))
+
+  (define (sent-hash calls)
+    (match (filter (lambda (call) (member (first call) sends)) calls)
+      [(list (list "eth_sendRawTransaction" raw))
+       (signed-transaction-hash (bytes->signed-transaction (hex-string->bytes raw)))]
+      [(list (list "eth_sendTransaction" _)) tx-hash]))
+
+  (test-case "a break during the wait, or the replay of a failed transaction, is :sent with the hash"
+    (define (mined-as-polled params)
+      (hash-set* mined 'transactionHash (first params) 'contractAddress token))
+    (define stages
+      (list (list "wait" (breaking) "0x")
+            (list "end of the wait" (answering-broken mined-as-polled) "0x")
+            (list "replay" failed (breaking))
+            (list "end of the replay" failed (answering-broken "0x"))))
+    (for* ([path (in-list receipt-paths)]
+           [stage (in-list stages)])
+      (match-define (list name signed? thunk) path)
+      (match-define (list at receipt replay) stage)
+      (define-values (e calls)
+        (run-path/calls signed? (delivering-breaks thunk) #:receipt receipt #:replay replay))
+      (define label (format "~a, ~a" name at))
+      (define hash (sent-hash calls))
+      (match (break-fields e)
+        [(list message (== hash) stx)
+         (check-regexp-match
+          (pregexp (format "^[^:]+: interrupted, and transaction ~a may have been sent$" hash))
+          message label)
+         (check-equal? (and stx (signed-transaction-hash stx)) (and signed? hash) label)]
+        [other (fail (format "~a: ~e" label other))])))
+
+  (test-case "a break before the send, and one that ends the program, pass unchanged"
+    (for ([signed? (in-list '(#t #f))]
+          [method (in-list sends)])
+      (define before (broken-send signed? "eth_estimateGas" (breaking)))
+      (check-pred exn:break? before method)
+      (check-false (exn:break:web3:sent? before) method)
+      (check-pred exn:break:hang-up? (broken-send signed? method (breaking 'hang-up)) method)
+      (check-pred exn:break:terminate? (broken-send signed? method (breaking 'terminate)) method))
     (for ([path (in-list receipt-paths)])
       (match-define (list name signed? thunk) path)
-      (check-pred exn:break? (run-path signed? thunk #:receipt break-raiser) name))
-    (for ([method (in-list sends)])
-      (define-values (e _calls)
-        (run-mock (hash-set* (filling) "eth_sendRawTransaction" break-raiser
-                             "eth_sendTransaction" break-raiser
-                             "eth_estimateGas" "0x5208")
-                  (lambda ()
-                    (if (equal? method "eth_sendRawTransaction")
-                        (send-transaction signer0 anvil-bob #:value value)
-                        (send-transaction anvil-alice anvil-bob #:value value)))))
-      (check-pred exn:break? e method)))
+      (check-pred exn:break:hang-up? (run-path signed? thunk #:receipt (breaking 'hang-up)) name)
+      (check-pred exn:break:terminate?
+                  (run-path signed? thunk #:receipt failed #:replay (breaking 'terminate))
+                  name)))
+
+  (test-case "a send interrupted over HTTP can be sent again from the break"
+    (define arrived (make-semaphore))
+    (define (held-once request)
+      (if (sync/timeout 0 arrived)
+          (result-body (hash-ref request 'id) eip1559-hash)
+          (held arrived (make-semaphore) "")))
+    (call-with-canned-node
+     (node-script (filling) (hash "eth_sendRawTransaction" held-once))
+     (lambda (p seen)
+       (define caller (current-thread))
+       (thread (lambda ()
+                 (sync (semaphore-peek-evt arrived))
+                 (break-thread caller)))
+       (define e (signed-send p))
+       (check-pred exn:break:web3:sent? e)
+       (define again (transaction->hex (exn:break:web3:sent-transaction e)))
+       (check-equal? (eth-send-raw-transaction again #:provider p) (exn:break:web3:sent-tx-hash e))
+       (check-equal? (requests-of seen "eth_sendRawTransaction") (list (list again) (list again))))))
 
   (test-case "S8: an answer other than the hash is :sent with no cause and the message unchanged"
     (for* ([procedure (in-list (list send-transaction send-signed-transaction
@@ -426,7 +521,6 @@
       (,(exn:fail:web3:transport:custom "m: x" (marks) "m" "node" 8545 'body #f) sent)
       (,(exn:fail:contract "m: x" (marks)) sent)
       (,(exn:fail:contract:arity "m: x" (marks)) sent)
-      (,(exn:break "break" (marks) (call/ec values)) unsent)
       (,(exn:fail:web3 "m: x" (marks)) sent)
       (,(exn:fail:web3:transaction "m: x" (marks) #f #f #f) sent)
       (,(exn:fail:web3:sent "m: x" (marks) #f #f #f) sent)

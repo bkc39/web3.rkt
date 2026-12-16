@@ -2799,7 +2799,7 @@ Failures that mean nothing was sent are raised unchanged: the node's refusals
 (@racket[exn:fail:web3:rpc]) and 4xx answers (@racket[exn:fail:web3:http]), and transport
 failures at stage @racket['pool], @racket['connect] or @racket['tls], timeouts included.  A
 JSON-RPC error with status 502, 503 or 504 comes from a gateway, not the node, and raises this.
-A break is raised unchanged, even if the transaction has left.  A transaction mined with status 0
+An interrupted send raises @racket[exn:break:web3:sent].  A transaction mined with status 0
 raises @racket[exn:fail:web3:transaction].  @racket[exn->halt] and @racket[exn->abi-revert]
 return @racket[#f] for this.
 
@@ -2827,6 +2827,17 @@ and the functions @racket[define-contract] makes.
           (eth-send-raw-transaction
            (bytes->hex-string (signed-transaction->bytes (exn:fail:web3:sent-transaction e)))
            #:provider flaky)]}
+
+@defstruct*[(exn:break:web3:sent exn:break)
+            ([tx-hash (or/c #f string?)]
+             [transaction (or/c #f signed-transaction?)])]{
+Raised by a send when a break, such as Ctrl-C, interrupts it and the transaction may have been
+sent.  The message gives the hash, or the sender when the node signs and has not answered.  The
+fields, and what to do next, are as for @racket[exn:fail:web3:sent].
+
+Handlers for @racket[exn:break?] catch it, and those for @racket[exn:fail?] do not.  A break
+before the transaction is handed to the provider is raised unchanged, and so are
+@racket[exn:break:hang-up] and @racket[exn:break:terminate] at any time.}
 
 @section[#:tag "traces"]{Traces}
 

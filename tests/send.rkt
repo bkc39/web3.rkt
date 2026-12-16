@@ -285,7 +285,9 @@
                        exn:fail:web3:fill exn:fail:web3:fill? exn:fail:web3:fill-reason
                        struct:exn:fail:web3:fill exn:fail:web3:sent exn:fail:web3:sent?
                        exn:fail:web3:sent-tx-hash exn:fail:web3:sent-transaction
-                       exn:fail:web3:sent-cause struct:exn:fail:web3:sent))
+                       exn:fail:web3:sent-cause struct:exn:fail:web3:sent
+                       exn:break:web3:sent exn:break:web3:sent? exn:break:web3:sent-tx-hash
+                       exn:break:web3:sent-transaction struct:exn:break:web3:sent))
 
   (test-case "F22: web3 re-exports web3/send, and requires without conflicts"
     (define all (exported-names 'web3))
