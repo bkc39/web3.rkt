@@ -46,7 +46,7 @@
             outcome))
 
   (define (outcome-of t outcome)
-    (thread-wait t)
+    (wait-dead t)
     (unbox outcome))
 
   (test-case "T1: a node that never answers gives a timeout at response, and the next request a new connection"
@@ -180,7 +180,7 @@
      #:serving (lambda () (semaphore-post reached) (sync release))
      (lambda (p _seen)
        (define e (raised (lambda ()
-                           (rpc-call "echo" (list (make-string (* 16 1024 1024) #\a)) #:provider p))))
+                           (rpc-call "echo" (make-list (* 256 1024) (make-string 64 #\a)) #:provider p))))
        (check-equal? (timeout-fields e) (list "echo" "127.0.0.1" (node-port p) 'request 0.3))
        (semaphore-post release))))
 
@@ -255,7 +255,7 @@
                   [i (in-range 10)])
               (sleep (* 0.01 (random 4)))
               (if (even? i) (kill-thread t) (break-thread t)))
-            (for-each thread-wait askers))))
+            (for-each wait-dead askers))))
        (check-true (<= most 6) (format "at most 3 connections, saw ~a ports" most))
        (sync (system-idle-evt))
        (check-equal? (managed-threads owner) 0)

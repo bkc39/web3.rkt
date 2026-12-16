@@ -80,11 +80,22 @@
   (define custodian (current-custodian))
   (define state (box 'armed))
   (alarm (thread (lambda ()
-                   (sync (thread-dead-evt caller)
+                   (sync (death-evt caller)
                          (if deadline (alarm-evt deadline #t) never-evt))
                    (when (box-cas! state 'armed 'fired)
                      (custodian-shutdown-all custodian))))
          state))
+
+;; On Racket 8.8 a thread's death event can stay unready after it dies,
+;; while `thread-dead?` is right.
+(define (death-evt t)
+  (guard-evt
+   (lambda ()
+     (if (thread-dead? t)
+         always-evt
+         (choice-evt (thread-dead-evt t)
+                     (replace-evt (alarm-evt (+ (current-inexact-milliseconds) 50))
+                                  (lambda (_) (death-evt t))))))))
 
 ;; Whether the alarm had fired.
 (define (stop-alarm! a)
@@ -103,11 +114,15 @@
   (define a (start-alarm deadline))
   (define stage (box 'connect))
   (define opened (box #f))
-  (sync (thread (lambda ()
-                  (set-box! opened
-                            (with-handlers ([(lambda (_) #t) (lambda (e) (lambda () (raise e)))])
-                              (define c (connect host port ssl-context stage))
-                              (lambda () c))))))
+  (define done (make-semaphore))
+  (define opener
+    (thread (lambda ()
+              (set-box! opened
+                        (with-handlers ([(lambda (_) #t) (lambda (e) (lambda () (raise e)))])
+                          (define c (connect host port ssl-context stage))
+                          (lambda () c)))
+              (semaphore-post done))))
+  (sync done (death-evt opener))
   (match (unbox opened)
     [#f (fail (unbox stage) #f)]
     [result

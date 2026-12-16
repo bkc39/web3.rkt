@@ -32,6 +32,7 @@
          open-ports
          result-body
          test-pem
+         wait-dead
          where
          within)
 
@@ -107,6 +108,13 @@
 (define (breakable-thread thunk)
   (parameterize-break #f
     (thread (lambda () (with-handlers ([exn:break? void]) (parameterize-break #t (thunk)))))))
+
+;; On Racket 8.8 `thread-wait` can hang on a thread that has died.
+(define (wait-dead t)
+  (let wait ()
+    (unless (thread-dead? t)
+      (sync/timeout 0.05 (thread-dead-evt t))
+      (wait))))
 
 ;; The ports `custodian` and the custodians under it manage.
 (define (open-ports custodian)
