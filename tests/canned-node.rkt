@@ -18,6 +18,7 @@
          (struct-out answer)
          (struct-out headed)
          (struct-out raw)
+         await-end
          breakable-thread
          call-with-canned-node
          echo
@@ -93,10 +94,17 @@
                     (with-handlers ([(lambda (_) #t) (lambda (e) (lambda () (raise e)))])
                       (call-with-values thunk (lambda vs (lambda () (apply values vs)))))))))
   (cond
-    [(sync/timeout seconds worker) (outcome)]
+    [(or (sync/timeout seconds worker) (thread-dead? worker)) (outcome)]
     [else
      (kill-thread worker)
      (fail (format "no answer within ~as" seconds))]))
+
+;; `thread-wait`, for Racket 8.8, where it may never return for a thread
+;; that is dead.
+(define (await-end t)
+  (unless (thread-dead? t)
+    (sync/timeout 0.05 (thread-dead-evt t))
+    (await-end t)))
 
 ;; A thread that ends quietly on a break, even one sent before it starts.
 (define (breakable-thread thunk)

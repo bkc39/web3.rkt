@@ -10,7 +10,7 @@
            rackunit
            web3/private/pool
            (only-in (submod web3/private/pool internal) connection-pool-idle)
-           (only-in "canned-node.rkt" breakable-thread most-open-ports open-ports within))
+           (only-in "canned-node.rkt" await-end breakable-thread most-open-ports open-ports within))
 
   (define server (make-custodian))
 
@@ -102,7 +102,7 @@
     (define latest (use pool))
     (semaphore-post go)
     (semaphore-post go)
-    (for-each thread-wait others)
+    (for-each await-end others)
     (define later (use pool))
     (check-not-eq? later latest)
     (check-eq? (use pool) later)
@@ -123,8 +123,8 @@
                   (connection-pool-close! pool))))
       (for ([_ (in-range (random 3))]) (sleep 0))
       (semaphore-post go)
-      (thread-wait holder)
-      (thread-wait closer)
+      (await-end holder)
+      (await-end closer)
       (check-equal? (connection-pool-idle pool) '() (format "round ~a" i))
       (check-equal? (open-ports owner) 0 (format "round ~a" i))))
 
@@ -205,32 +205,28 @@
       (connection-pool-close! pool)
       (kill-thread closer)))
 
-  (test-case "under random kills and breaks, ports stay within the limit and all close"
-    (define-values (pool owner) (pool-of 3))
-    (define most
-      (most-open-ports
-       owner
-       (lambda ()
-         (for ([round (in-range 20)])
-           (define users
-             (for/list ([_ (in-range 12)])
-               (breakable-thread
-                (lambda ()
-                  (for ([_ (in-range 20)])
-                    (with-handlers ([exn:break? void])
-                      (use pool (lambda (_) (for ([_ (in-range (random 3))]) (sleep 0))))))))))
-           (for ([t (in-list (shuffle users))]
-                 [i (in-range 8)])
-             (for ([_ (in-range (random 4))]) (sleep 0))
-             (if (even? i) (kill-thread t) (break-thread t)))
-           (for-each thread-wait users)
-           (check-true (<= (length (connection-pool-idle pool)) 3))))))
-    (check-true (<= most 6) (format "at most 3 connections, saw ~a ports" most))
-    (check-equal? (within 2 (lambda ()
-                              (for/list ([_ (in-range 3)])
-                                (live? (use pool)))))
-                  '(#t #t #t))
-    (connection-pool-close! pool)
-    (check-equal? (open-ports owner) 0))
+  (test-case "under random kills and breaks every waiter is served, and ports stay within the limit"
+    (for ([slots (in-list '(1 3))])
+      (test-case (format "~a slots" slots)
+        (define-values (pool owner) (pool-of slots))
+        (define (use-and-yield)
+          (with-handlers ([exn:break? void])
+            (use pool (lambda (_) (for ([_ (in-range (random 3))]) (sleep 0))))))
+        (define (stress)
+          (define users
+            (for/list ([_ (in-range 12)])
+              (breakable-thread (lambda () (for ([_ (in-range 20)]) (use-and-yield))))))
+          (for ([t (in-list (shuffle users))]
+                [i (in-range 8)])
+            (for ([_ (in-range (random 4))]) (sleep 0))
+            (if (even? i) (kill-thread t) (break-thread t)))
+          (within 20 (lambda () (for-each await-end users)))
+          (check-true (<= (length (connection-pool-idle pool)) slots)))
+        (define most
+          (most-open-ports owner (lambda () (for ([_ (in-range 20)]) (stress)))))
+        (check-true (<= most (* 2 slots)) (format "at most ~a connections, saw ~a ports" slots most))
+        (check-true (live? (within 2 (lambda () (use pool)))))
+        (connection-pool-close! pool)
+        (check-equal? (open-ports owner) 0))))
 
   (custodian-shutdown-all server))

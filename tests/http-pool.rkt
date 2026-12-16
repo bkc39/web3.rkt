@@ -42,7 +42,7 @@
            outcome))
 
   (define (answer-of a)
-    (thread-wait (asker-thread a))
+    (await-end (asker-thread a))
     (unbox (asker-outcome a)))
 
   (define (counts seen)
@@ -248,8 +248,9 @@
                              "eth_chainId"
                              (where p))))))
 
-  ;; Big enough to fill the socket's buffers while the node reads nothing.
-  (define long-question (make-string (* 16 1024 1024) #\a))
+  ;; Big enough to fill the socket's buffers while the node reads nothing;
+  ;; short strings, since 8.8 encodes a long one in quadratic time.
+  (define long-question (make-list (* 16 1024) (make-string 1024 #\a)))
 
   (test-case "a request stops at the stage it reached when the provider's custodian is shut down"
     (for* ([tls? (in-list '(#f #t))]
@@ -271,6 +272,9 @@
            (define a (ask p (if (eq? stage 'request) long-question "a")))
            (sync reached)
            (sync (system-idle-evt))
+           ;; On 8.8 the socket holds back a small write after another until
+           ;; the first is acknowledged, 40 ms later.
+           (sleep 0.25)
            (custodian-shutdown-all owner)
            (semaphore-post release)
            (define e (within 5 (lambda () (answer-of a))))
@@ -350,7 +354,7 @@
                   [i (in-range 20)])
               (sleep (* 0.001 (random 4)))
               (if (even? i) (kill-thread t) (break-thread t)))
-            (for-each thread-wait askers))))
+            (for-each await-end askers))))
        (check-true (<= most 6) (format "at most 3 connections, saw ~a ports" most))
        (define later (for/list ([q (in-list '("x" "y" "z"))]) (ask p q)))
        (check-equal? (within 5 (lambda () (map answer-of later))) '("x" "y" "z"))

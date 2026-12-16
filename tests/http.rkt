@@ -379,13 +379,13 @@
   (test-case "HTTP: a broken request's late reply is not the next one's"
     (check-equal? (interrupted-request (lambda (caller)
                                          (break-thread caller)
-                                         (thread-wait caller)))
+                                         (await-end caller)))
                   "0x2"))
 
   (test-case "HTTP: a request broken while reading its body leaves the next one alone"
     (check-equal? (interrupted-request (lambda (caller)
                                          (break-thread caller)
-                                         (thread-wait caller))
+                                         (await-end caller))
                                        held-body)
                   "0x2"))
 
@@ -417,7 +417,7 @@
        (check-equal? (for/list ([_ (in-range 2)]) (and (sync/timeout 5 arrived) #t)) '(#t #t))
        (semaphore-post release)
        (semaphore-post release)
-       (for-each thread-wait askers)
+       (for-each await-end askers)
        (check-equal? (vector->list answers) (map questions (range 8)))
        (define-values (requests connections) (seen))
        (check-equal? (length requests) 40)
@@ -584,7 +584,7 @@
     (sync accepted)
     (sync (system-idle-evt))
     (break-thread caller)
-    (within 5 (lambda () (thread-wait caller)))
+    (within 5 (lambda () (await-end caller)))
     (check-pred exn:break? outcome)
     (check-not-false (sync/timeout 5 ended))
     (custodian-shutdown-all server)
