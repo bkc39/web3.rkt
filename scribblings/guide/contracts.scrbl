@@ -141,7 +141,8 @@ well.
             (receipt-contract-address
              (send-transaction/receipt alice #f #:data echo-init)))]
 
-@racket[call-transaction] sends call data as given and returns the return data.  A revert's bytes
+@racket[call-transaction] calls the contract with call data as given, sending nothing, and returns
+the return data.  A revert's bytes
 are the @racket[abi-revert-data] of its @racket[exn->abi-revert].
 
 @examples[#:eval ev
