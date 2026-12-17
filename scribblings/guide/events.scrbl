@@ -6,10 +6,10 @@
 
 This chapter reads what a contract logged: from one receipt, and from the whole chain.
 
-A contract logs what it does as events.  A log holds topics and data: its first topic is the hash
-of the event's signature, the next ones are its @tt{indexed} arguments, and the data holds the
-rest.  Here alice deploys the token of @secref["guide-contracts"], sends bob 250, and bob sends
-her 100.
+A contract records what it does as events, and each event it emits is a log.  A log holds topics
+and data.  Its first topic is normally the hash of the event's signature.  The next topics are the
+event's @tt{indexed} arguments, and the data holds the rest.  Here alice deploys the token of
+@secref["guide-contracts"] and sends bob 250, and bob sends alice 100.
 
 @examples[#:eval ev
           #:label #f
@@ -35,8 +35,8 @@ reads an argument by name.  Without @racket[#:from-block], only the latest block
           (amounts transfers)
           (event-log-ref (first transfers) 'from)]
 
-The deploy logged the first transfer, from the zero address.  @racket[#:where] picks logs by the
-value of an indexed argument.
+The deploy created the supply, which the token logs as a transfer from the zero address.
+@racket[#:where] picks logs by the value of an indexed argument.
 
 @examples[#:eval ev
           #:label #f
@@ -73,8 +73,8 @@ An event written as Solidity declares it needs no binding: @racket[string->abi-e
                         #:from-block "earliest"))
           (amounts (get-logs from-bob))]
 
-With @racket[#:chunk], @racket[get-logs] fetches a long range in requests of that many blocks,
-and halves a request the node refuses as too large.
+@racket[get-logs] halves a request the node refuses as too large.  With @racket[#:chunk], it splits
+a long range into requests of that many blocks.
 
 See @filepath{examples/07-events.rkt}.
 

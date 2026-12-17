@@ -38,7 +38,7 @@
          (for-syntax racket/base
                      (only-in compiler/cm-accomplice register-external-file)
                      (only-in "logged-eval.rkt" chapter-log docs-mode record-command))
-         ;; whole-module: define-runtime-path needs bindings only-in strips
+         ;; whole module: define-runtime-path's expansion uses more than its name
          racket/runtime-path
          (only-in racket/sandbox
                   call-in-sandbox-context
@@ -206,7 +206,6 @@
                             'proof
                             '("0xe3a120c2575a0e9e593c00f959f8c92f12db2869c3395a3b0502d05e2516446f71f85b63")))))))
 
-;; Where Token.json is, so that the Guide's (define-contract token #:file "Token.json") finds it.
 (define-runtime-path token-directory "../examples/contracts/out/Token.sol")
 
 ;; A fixed start time and one second between blocks make every recording the same.

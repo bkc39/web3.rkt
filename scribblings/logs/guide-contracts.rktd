@@ -3,6 +3,7 @@
 ((match-define (list alice bob _ ...) (eth-accounts)) (values "") "" "")
 ((current-account alice) (values "") "" "")
 ((define gold (token-deploy "Gold" "GLD" 1000)) (values "") "" "")
+(gold (values "\"0x5FbDB2315678afecb367f032d93F642f64180aa3\"\n") "" "")
 ((token-symbol gold) (values "\"GLD\"\n") "" "")
 ((token-balance-of gold alice) (values "1000\n") "" "")
 ((token-balance-of gold bob) (values "0\n") "" "")
@@ -25,12 +26,8 @@
  ""
  "")
 ((contract-call gold "balanceOf(address)(uint256)" bob) (values "300\n") "" "")
-((define (refusal e) (abi-revert->string (exn->abi-revert e)))
- (values "")
- ""
- "")
 ((with-handlers
-  ((exn:fail:web3:rpc:revert? refusal))
+  ((exn:fail:web3:rpc:revert? (compose abi-revert->string exn->abi-revert)))
   (contract-send
    gold
    "transfer(address,uint256)"
@@ -58,16 +55,9 @@
  ""
  "")
 ((contract-call gold-instance 'balanceOf bob) (values "300\n") "" "")
-((define echo-code
-   (bytes-append
-    (hex-string->bytes "0x6000358060005260f81c60ff14601c57")
-    (hex-string->bytes "0x602a60206000a160206000f3")
-    (hex-string->bytes "0x5b60206000fd")))
- (values "")
- ""
- "")
+((define echo-code (hex-string->bytes "0x5f355f5260205ff3")) (values "") "" "")
 ((define echo-init
-   (bytes-append (hex-string->bytes "0x602280600b6000396000f3") echo-code))
+   (bytes-append (hex-string->bytes "0x6008600a5f3960085ff3") echo-code))
  (values "")
  ""
  "")
@@ -80,22 +70,6 @@
 ((bytes->hex-string (call-transaction alice echo #:data (word->bytes 42)))
  (values
   "\"0x000000000000000000000000000000000000000000000000000000000000002a\"\n")
- ""
- "")
-((define refused (bytes-append (bytes 255) (make-bytes 30 0) (bytes 42)))
- (values "")
- ""
- "")
-((define echo-revert
-   (with-handlers
-    ((exn:fail:web3:rpc:revert? exn->abi-revert))
-    (call-transaction alice echo #:data refused)))
- (values "")
- ""
- "")
-((bytes->hex-string (abi-revert-data echo-revert))
- (values
-  "\"0xff0000000000000000000000000000000000000000000000000000000000002a\"\n")
  ""
  "")
 ((define echoed (send-transaction/receipt alice echo #:data (word->bytes 42)))

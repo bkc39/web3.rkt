@@ -4,19 +4,22 @@
 @title[#:tag "guide-contracts"]{Contracts}
 @(define ev (make-anvil-eval "guide-contracts" #:directory token-directory))
 
-This chapter deploys a token, reads and sends to it, and decodes what it refuses.
+This chapter deploys a token, reads and sends to it, and decodes what it refuses, then deploys and
+calls a contract that has no ABI.
 
 @section[#:tag "guide-bindings"]{Binding a Contract}
 
-A Solidity compiler's build writes an artifact for each contract: a JSON file with the contract's
-ABI, the list of its functions, events and errors, and the bytecode that deploys it.  The token
-here is web3's example @filepath{examples/contracts/Token.sol}, and its artifact is
-@filepath{examples/contracts/out/Token.sol/Token.json}.  The code below expects a copy of the
-artifact next to the program, as @filepath{Token.json}.
+A Solidity compiler's build writes an artifact for each contract: a JSON file.  The artifact holds
+the contract's ABI, which lists its functions, events and errors with their types.  It also holds
+the contract's bytecode, which deploys it.  The token here is web3's example
+@filepath{examples/contracts/Token.sol}, and its artifact is
+@filepath{examples/contracts/out/Token.sol/Token.json}.  The code below expects a copy of that
+artifact beside the program, as @filepath{Token.json}.
 
-@racket[define-contract] reads the ABI when the module is compiled and binds a procedure for each
-function, named as @secref["binding-contracts"] shows, which checks its arguments against the ABI.
-Alice sends from here on.
+@racket[define-contract] reads the ABI when the program is compiled and binds a procedure for each
+function.  Each procedure checks its arguments against the ABI, and @secref["binding-contracts"]
+gives their names.  @racket[current-account] is the account that sends when @racket[#:from] is
+left out, here alice.
 
 @examples[#:eval ev
           #:label #f
@@ -24,19 +27,25 @@ Alice sends from here on.
           (match-define (list alice bob _ ...) (eth-accounts))
           (current-account alice)]
 
-@racket[token-deploy] deploys the token with its constructor's arguments: a name, a symbol and a
-supply, which goes to alice.
+@racket[token-deploy] deploys the token with its constructor's arguments, a name, a symbol and a
+supply, and returns its address.  The supply goes to alice, who deploys it.
 
 @examples[#:eval ev
           #:label #f
           (define gold (token-deploy "Gold" "GLD" 1000))
+          gold]
+
+A @tt{view} function reads the contract and changes nothing.  Its procedure calls it: the node runs
+it, with no transaction and no fee.  A @tt{pure} function is called the same way.
+
+@examples[#:eval ev
+          #:label #f
           (token-symbol gold)
           (token-balance-of gold alice)
           (token-balance-of gold bob)]
 
-A @tt{view} function, such as @tt{balanceOf}, is called: the node runs it without a transaction,
-and it costs nothing.  Any other function is sent as a transaction, and its procedure returns the
-receipt once it is mined.
+Any other function is sent as a transaction, and its procedure returns the receipt once the
+transaction is mined.  Here alice sends bob 250.
 
 @examples[#:eval ev
           #:label #f
@@ -49,9 +58,11 @@ See @filepath{examples/08-contract-bindings.rkt}.
 
 @section[#:tag "guide-reverts"]{Reverts}
 
-A send is estimated before it is sent.  Bob's transfer of 1000, more than he holds, reverts in the
-estimate, so nothing is sent.  The revert raises @racket[exn:fail:web3:rpc:revert], and
-@racket[exn->abi-revert] gives the token's error by name, with its arguments.
+A contract that refuses a call reverts: it undoes its changes and gives back an error.  Before a
+send, web3 asks the node to estimate the send's gas.  A send that would revert fails there, so
+nothing is sent.  The revert raises @racket[exn:fail:web3:rpc:revert], and @racket[exn->abi-revert]
+gives the token's error by name, with its arguments.  Here bob sends alice 1000, more than bob
+holds.
 
 @examples[#:eval ev
           #:label #f
@@ -61,11 +72,12 @@ estimate, so nothing is sent.  The revert raises @racket[exn:fail:web3:rpc:rever
           (abi-revert-name revert)
           (abi-revert-arguments revert)]
 
-A send that is mined and fails raises @racket[exn:fail:web3:transaction] instead, which
-@racket[exn->abi-revert] reads as well.  A failure with no revert data, such as running out of
+A send can still be mined and fail: the chain can change after the estimate, and a send given
+@racket[#:gas] is not estimated.  Such a send raises @racket[exn:fail:web3:transaction], which
+@racket[exn->abi-revert] reads as well.  A failure with no error given back, such as running out of
 gas, is a halt, and @racket[exn->halt] names it.  @secref["guide-errors"] lists the other errors.
 
-@section[#:tag "guide-signatures"]{Calling by Signature}
+@section[#:tag "guide-signatures"]{Signatures Instead of an ABI}
 
 @racket[contract-call] and @racket[contract-send] take a function by its signature, with no
 binding.  They suit a function or two of a contract whose artifact you do not have.  A call's
@@ -82,15 +94,17 @@ With no ABI, the token's errors are not known: @racket[#:errors] gives them by s
 
 @examples[#:eval ev
           #:label #f
-          (define (refusal e)
-            (abi-revert->string (exn->abi-revert e)))
-          (with-handlers ([exn:fail:web3:rpc:revert? refusal])
+          (with-handlers ([exn:fail:web3:rpc:revert?
+                           (compose abi-revert->string exn->abi-revert)])
             (contract-send gold "transfer(address,uint256)" alice 1000
                            #:from bob
                            #:errors '("InsufficientBalance(uint256,uint256)")))]
 
-@racket[deploy-contract] deploys init code, such as the bytecode in an artifact, with the
-constructor's signature and arguments, and returns the new contract's address.
+@racket[deploy-contract] deploys init code with the constructor's signature and arguments, and
+returns the new contract's address.  Here the init code is the artifact's bytecode:
+@racket[token], bound by @racket[define-contract], is the token's ABI as a value, and
+@racket[contract-abi-bytecode] reads the bytecode from it.  With a binding, @racket[token-deploy]
+is shorter; @racket[deploy-contract] is for init code a program has only as bytes.
 
 @examples[#:eval ev
           #:label #f
@@ -105,6 +119,8 @@ See @filepath{examples/06-deploy-and-call.rkt}.
 @racket[define-contract] reads its artifact when the program is compiled.  To read one while the
 program runs, @racket[file->contract-abi] reads it and @racket[contract-instance] pairs the ABI
 with an address.  @racket[contract-call] and @racket[contract-send] then take a function's name.
+@racket[file->contract-abi] reads a relative path from the current directory, so this form fails
+when the program runs from another one; @racket[#:file] is relative to the program's own file.
 
 @examples[#:eval ev
           #:label #f
@@ -114,21 +130,15 @@ with an address.  @racket[contract-call] and @racket[contract-send] then take a 
 
 @section[#:tag "guide-raw-contract"]{Contracts Without an ABI}
 
-Code with no ABI takes bytes and returns bytes.  The contract here is 34 bytes written by hand,
-in three parts.  The first reads the first word of the call data and jumps to the third when the
-word's first byte is @tt{ff}.  The second logs the word and returns it, and the third reverts with
-it.  The 11 bytes of init code in front copy the contract out and return it: what a deploy
-returns is the code it installs.
+Code with no ABI takes bytes and returns bytes.  The contract here is 8 bytes written by hand, and
+it returns the first @tech{word} of its call data.  The 10 bytes in front of it are init code,
+which copies the contract out and returns it: what a deploy returns is the code the contract keeps.
 
 @examples[#:eval ev
           #:label #f
-          (define echo-code
-            (bytes-append
-             (hex-string->bytes "0x6000358060005260f81c60ff14601c57")
-             (hex-string->bytes "0x602a60206000a160206000f3")
-             (hex-string->bytes "0x5b60206000fd")))
+          (define echo-code (hex-string->bytes "0x5f355f5260205ff3"))
           (define echo-init
-            (bytes-append (hex-string->bytes "0x602280600b6000396000f3")
+            (bytes-append (hex-string->bytes "0x6008600a5f3960085ff3")
                           echo-code))]
 
 @racket[send-transaction/receipt] to @racket[#f] deploys init code, and
@@ -142,21 +152,15 @@ well.
              (send-transaction/receipt alice #f #:data echo-init)))]
 
 @racket[call-transaction] calls the contract with call data as given, sending nothing, and returns
-the return data.  A revert's bytes
-are the @racket[abi-revert-data] of its @racket[exn->abi-revert].
+what the contract returned.  When code reverts, the bytes it gives back are the
+@racket[abi-revert-data] of what @racket[exn->abi-revert] reads from the exception.
 
 @examples[#:eval ev
           #:label #f
           (bytes->hex-string
-           (call-transaction alice echo #:data (word->bytes 42)))
-          (define refused
-            (bytes-append (bytes #xff) (make-bytes 30 0) (bytes 42)))
-          (define echo-revert
-            (with-handlers ([exn:fail:web3:rpc:revert? exn->abi-revert])
-              (call-transaction alice echo #:data refused)))
-          (bytes->hex-string (abi-revert-data echo-revert))]
+           (call-transaction alice echo #:data (word->bytes 42)))]
 
-A receipt does not hold what a send returned; its trace does, as @racket[call-trace-output].
+A receipt does not hold a transaction's output; its call trace does, as @racket[call-trace-output].
 
 @examples[#:eval ev
           #:label #f
@@ -166,8 +170,8 @@ A receipt does not hold what a send returned; its trace does, as @racket[call-tr
             (transaction-call-trace (receipt-transaction-hash echoed)))
           (bytes->hex-string (call-trace-output trace))]
 
-@filepath{examples/16-raw-contract.rkt} deploys from a signer, halts on an invalid opcode, and
-compares the gas a send used with its estimate.  @secref["halts"], @secref["trace-calls"] and
-@racket[estimate-transaction] have the rest.
+@filepath{examples/16-raw-contract.rkt} also deploys from a signer, makes a contract halt, and
+compares the gas a send used with its estimate, @racket[intrinsic-gas] and @racket[floor-gas].
+@secref["halts"] and @secref["trace-calls"] have the rest.
 
 @(close-eval ev)
