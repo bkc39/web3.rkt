@@ -53,15 +53,14 @@ the receipt.  Here alice sends one ether to bob, anvil's second account.
           (receipt-succeeded? receipt)
           (wei->string (eth-get-balance bob))]
 
-Gas measures the work a transaction asks of the chain: a transfer of ether uses 21000.  Each unit
-of gas pays two fees.  The base fee is set by the chain for each block, from how full the blocks
-before it were.  The priority fee goes to whoever makes the block.  The fee cap is the most the two
-together may be.  When no cap is given, web3 sets it to twice the latest base fee plus the priority
-fee, so the transaction is still accepted if the base fee rises, up to about double.
+A transfer of ether uses 21000 gas, and each unit pays a base fee and a priority fee, as
+@secref["guide-blocks"] explains.  The fee cap is the most the two together may be.  When no cap is
+given, web3 sets it to twice the latest base fee plus the priority fee, so the transaction is still
+accepted if the base fee rises, up to about double.
 
 @racket[fill-transaction] gives the transaction such a send would sign, and signs and sends
-nothing.  The node supplied its chain id, alice's nonce, which counts the transactions alice has
-sent, an estimate of the gas the transfer uses, and the fees.
+nothing.  The node supplied its chain id, alice's nonce, an estimate of the gas the transfer
+uses, and the fees.
 
 @examples[#:eval ev
           #:label #f

@@ -185,9 +185,9 @@ last 20 bytes of the Keccak-256 hash of the RLP of its creator's address and non
 @section[#:tag "guide-transactions"]{Transactions by Hand}
 
 A transaction can be built and signed on a machine with no node, and its bytes sent from another.
-@racket[eip1559-transaction] builds one from all its fields, amounts in @tech{wei}.  Here alice
-pays bob one ether on anvil's chain, 31337, with nonce 0, the count of transactions alice sent
-before it.  The key is alice's, which anvil publishes, as in @secref["guide-keys"].
+@racket[eip1559-transaction] builds one from all its fields, amounts in @tech{wei}.  Here alice pays
+bob one ether on anvil's chain, 31337, with nonce 0, her first.  The key is alice's, which anvil
+publishes, as in @secref["guide-keys"].
 
 @examples[#:eval transaction-guide-eval
           #:label #f

@@ -46,8 +46,9 @@ it signs for alice, who paid the fee as well as the ether.
 @section[#:tag "gs-real-node"]{A Real Node}
 
 @racket[url->http-provider] connects to a node by its URL, and @racket[with-provider] makes it the
-current provider.  This program reads mainnet's head block and the ether the wrapped-ether
-contract holds.  The answers change with every block, so only the code is shown.
+current provider.  This program reads mainnet, the public Ethereum chain: the number of its latest
+block, and the ether held by the wrapped-ether contract, a program on the chain.  The answers
+change with every block, so only the code is shown.
 
 @racketblock[
 (with-provider (url->http-provider "https://ethereum-rpc.publicnode.com")
@@ -65,7 +66,7 @@ A real node holds no keys of yours: @secref["guide-sending"] signs in Racket.
  @item{Subscriptions over WebSocket.}
  @item{ENS names.}
  @item{A nonce manager: two sends signed in Racket from one account at the same moment can take
-       the same nonce.}]
+       the same nonce, the number that orders an account's transactions.}]
 
 Sending has been tested on anvil only, not on a public network.
 

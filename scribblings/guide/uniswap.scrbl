@@ -9,8 +9,7 @@ local copy.
 
 @section[#:tag "guide-uniswap-contracts"]{The Contracts}
 
-Uniswap is an exchange made of contracts on mainnet, the public Ethereum chain.  A token is a
-contract that keeps a balance for each address.  A pool holds two tokens and trades one for the
+Uniswap is an exchange made of contracts on mainnet.  A pool holds two tokens and trades one for the
 other, at a price set by how much of each it holds.  In version 2 of Uniswap, used here, a pool is
 called a pair.  The router is the contract a program asks for a price or a swap.
 

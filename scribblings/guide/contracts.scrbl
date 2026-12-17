@@ -7,12 +7,15 @@
 This chapter deploys a token, reads and sends to it, and decodes what it refuses, then deploys and
 calls a contract that has no ABI.
 
+Deploying a contract puts its program on the chain at an address of its own.  A token is a
+contract that keeps a balance for each address.
+
 @section[#:tag "guide-bindings"]{Binding a Contract}
 
-A Solidity compiler's build writes an artifact for each contract: a JSON file.  The artifact holds
-the contract's ABI, which lists its functions, events and errors with their types.  It also holds
-the contract's bytecode, which deploys it.  The token here is web3's example
-@filepath{examples/contracts/Token.sol}, and its artifact is
+Most contracts are written in Solidity, whose compiler writes an artifact for each contract: a JSON
+file.  The artifact holds the contract's ABI, which lists its functions, events and errors with
+their types.  It also holds the contract's bytecode, which deploys it.  The token here is web3's
+example @filepath{examples/contracts/Token.sol}, and its artifact is
 @filepath{examples/contracts/out/Token.sol/Token.json}.  The code below expects a copy of that
 artifact beside the program, as @filepath{Token.json}.
 

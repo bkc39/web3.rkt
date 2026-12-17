@@ -14,7 +14,8 @@ errors.
        decodes its answer.}
  @item{@deftech{Wei} is the unit of every amount: an ether is 10@superscript{18} wei, and an
        amount is an exact integer of them.}
- @item{A @deftech{word} is 32 bytes, the unit of contract storage and of the ABI.}]
+ @item{A @deftech{word} is 32 bytes, the unit in which a contract stores data and takes
+       arguments.}]
 
 @secref["conventions"] in the Reference lists the rules every procedure follows.  The examples
 here run against one anvil, with its first two accounts as alice and bob.
@@ -53,9 +54,9 @@ answers from a table.
 
 @section[#:tag "guide-units"]{Numbers and Units}
 
-Amounts of ether are exact integers of wei: a gwei is 10@superscript{9} wei and an ether
-10@superscript{18}.  @racket[ether->wei] and @racket[gwei->wei] read an amount written as a decimal
-string or given as an exact number, and @racket[wei->string] writes one back.
+Amounts are exact integers of @tech{wei}, and a gwei is 10@superscript{9} wei.
+@racket[ether->wei] and @racket[gwei->wei] read an amount written as a decimal string or given as
+an exact number, and @racket[wei->string] writes one back.
 
 @examples[#:eval units-eval
           #:label #f
@@ -75,11 +76,13 @@ hold most decimal amounts exactly.
 @secref["units"] in the Reference covers other units and a token's decimals.  See
 @filepath{examples/11-units.rkt}.
 
-@section[#:tag "guide-block-arguments"]{Blocks}
+@section[#:tag "guide-block-arguments"]{Reading at a Block}
 
-A read of state takes its block last, @racket["latest"] when it is left out.  A block is a number
-or a tag such as @racket["earliest"] or @racket["pending"].  After alice sends bob one ether, bob's
-balance is read at the block before the transfer, at the latest block and at the first.
+A chain is a list of blocks, numbered from 0, each holding the transactions that changed its state,
+such as balances.  A read of state takes its block last, @racket["latest"] when it is left out.  A
+block is a number or a tag such as @racket["earliest"] or @racket["pending"].  After alice sends bob
+one ether, bob's balance is read at the block before the transfer, at the latest block and at the
+first.
 
 @examples[#:eval ev
           #:label #f

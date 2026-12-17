@@ -10,7 +10,8 @@ and transactions it lands in, and the fees they paid.  The examples run against 
 
 @section[#:tag "guide-chain-state"]{Chain State}
 
-A node such as anvil holds keys for the accounts @racket[eth-accounts] lists and signs for them.
+alice and bob are anvil's first two accounts.  An account's nonce counts the transactions it has
+sent.
 
 @examples[#:eval ev
           #:label #f
@@ -43,7 +44,8 @@ See @filepath{examples/01-chain-state.rkt}.
 A block read with @racket[#:full-transactions? #t] holds its transactions as
 @racket[transaction-info?] values; without, it holds their hashes.
 
-Here alice sends a legacy, an EIP-2930 and an EIP-1559 transfer.
+A transaction has one of three types, named after the proposals that added them.  Here alice sends
+a legacy, an EIP-2930 and an EIP-1559 transfer.
 
 @examples[#:eval ev
           #:label #f
@@ -76,9 +78,11 @@ its sender.
           (signed-transaction-sender
            (transaction-info->signed-transaction legacy-tx))]
 
-@racket[eth-fee-history] gives, for each block, the priority fee paid at the 25th and 75th
-percentiles of gas.  Its base fees have one entry more than its blocks: the last is the next
-block's.
+Gas measures the work a transaction asks of the chain, and each unit of it pays two fees.  The base
+fee is set by the chain for each block, from how full the blocks before it were.  The priority fee
+goes to whoever makes the block.  @racket[eth-fee-history] gives, for each block, the priority fee
+paid at the 25th and 75th percentiles of gas.  Its base fees have one entry more than its blocks:
+the last is the next block's.
 
 @examples[#:eval ev
           #:label #f
