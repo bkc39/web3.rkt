@@ -31,7 +31,7 @@
          "private/provider.rkt"
          "private/retry.rkt"
          (for-syntax casemate
-                     (only-in racket/list check-duplicates dropf)
+                     (only-in racket/list check-duplicates drop index-where)
                      racket/base
                      racket/syntax))
 
@@ -280,42 +280,36 @@
 ;;;; endpoints
 
 (begin-for-syntax
-  (define-syntax-class arg-spec
-    #:commit
-    #:attributes (contract ->param default required optional)
-    (pattern [contract:expr
-              (~optional ->param:expr #:defaults ([->param #'values]))
-              #:default default:expr]
-             #:with optional #'contract
-             #:attr required #f)
-    (pattern [contract:expr ->param:expr]
-             #:with required #'contract
-             #:attr optional #f
-             #:attr default #f)
-    (pattern contract:expr
-             #:with ->param #'values
-             #:with required #'contract
-             #:attr optional #f
-             #:attr default #f))
+  (define-syntax-class contract-expr
+    (pattern :expr
+             #:fail-when (syntax-parse this-syntax [(_ ... #:default . _) this-syntax] [_ #f])
+             "expected a contract; [contract #:default value] must precede the result contract"))
 
   (define-splicing-syntax-class param-spec
     #:commit
-    #:attributes (positional required optional keyword contract ->param default)
-    (pattern (~seq keyword:keyword [contract:expr #:default default:expr])
+    #:attributes (keyword contract required optional ->param default)
+    (pattern (~seq keyword:keyword [contract:contract-expr #:default default:expr])
              #:fail-when (and (eq? (syntax-e #'keyword) '#:provider) #'keyword)
              "every endpoint takes #:provider"
              #:with ->param #'values
-             #:attr positional #f
              #:attr required #f
              #:attr optional #f)
-    (pattern (~and positional :arg-spec)
-             #:attr keyword #f))
+    (pattern [contract:contract-expr
+              (~optional ->param:expr #:defaults ([->param #'values]))
+              #:default default:expr]
+             #:with optional #'contract
+             #:attr keyword #f
+             #:attr required #f)
+    (pattern (~or* [contract:contract-expr ->param:expr]
+                   (~and contract:contract-expr (~bind [->param #'values])))
+             #:with required #'contract
+             #:attr optional #f
+             #:attr keyword #f
+             #:attr default #f))
 
-  (define (required-after-optional positional optional)
-    (define from-first-optional (dropf (map cons positional optional) (lambda (p) (not (cdr p)))))
-    (for/first ([p (in-list from-first-optional)]
-                #:when (and (car p) (not (cdr p))))
-      (car p)))
+  (define (required-after-optional required optional)
+    (define first-optional (index-where optional values))
+    (and first-optional (findf values (drop required first-optional))))
 
   (define (expand-endpoint-use endpoint stx)
     (define checked
@@ -339,13 +333,15 @@
 
 (define-syntax-parse-rule
   (define-jsonrpc-endpoint rpc-name:id
-    ((~datum ->) p:param-spec ... result-contract:expr)
+    ((~datum ->) spec ... result)
     (~optional (~or* (~seq #:result-transform transform:expr)
                      (~seq #:result-reader reader:expr))
                #:defaults ([transform #'values])))
+  #:with (p:param-spec ...) #'(spec ...)
+  #:with result-contract:contract-expr #'result
   #:fail-when (check-duplicates (filter values (attribute p.keyword)) #:key syntax-e)
   "duplicate keyword spec"
-  #:fail-when (required-after-optional (attribute p.positional) (attribute p.optional))
+  #:fail-when (required-after-optional (attribute p.required) (attribute p.optional))
   "a required argument cannot follow an optional one"
   #:with fn-name (format-id #'rpc-name "~a" (->kebab-case (syntax-e #'rpc-name)))
   #:with method (datum->syntax #'rpc-name (symbol->string (syntax-e #'rpc-name)))

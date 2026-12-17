@@ -7,9 +7,10 @@
   (require openssl
            racket/contract
            racket/generic
+           (only-in racket/match ==)
            rackunit
            web3
-           (only-in "util.rkt" check-blames-here raised))
+           (only-in "util.rkt" check-blames-here first-lines raised))
 
   (define (rpc-error thunk)
     (with-handlers ([exn:fail:web3:rpc? (lambda (e)
@@ -254,97 +255,116 @@
       (check-equal? (eth-get-uncle-by-block-number-and-hash 16 "0xbb" #:full? #t)
                     '("eth_getUncleByBlockNumberAndHash" "0xaa" 16 #t "0xbb"))
       (check-blames-here (eth-get-uncle-by-block-number-and-hash 16 "0xbb" #:full? 'yes))
-      (define e (raised (lambda () (eth-get-uncle-by-block-number-and-hash 16 #t "0xbb"))))
-      (check-pred exn:fail:contract:blame? e)
-      (check-regexp-match #rx"\n  expected: 2 arguments\n  given: 3 arguments\n" (exn-message e)))
+      (check-equal? (first-lines (lambda () (eth-get-uncle-by-block-number-and-hash 16 #t "0xbb")))
+                    '("eth-get-uncle-by-block-number-and-hash: contract violation"
+                      "  expected: 2 arguments"
+                      "  given: 3 arguments")))
     (check-equal? (mock-provider-calls p)
                   '(("eth_getUncleByBlockNumberAndHash" "0x10" #f "0xbb")
                     ("eth_getUncleByBlockNumberAndHash" "0x10" #t "0xbb"))))
 
-  (define optional-module
-    '(module optional racket/base
-       (require web3)
-       (provide node test-converted test-unconverted)
-       (define node (mock-provider (lambda (method params) "0x1")))
-       (define-jsonrpc-endpoint test_converted
-         (-> string? [exact-nonnegative-integer? number->hex-string #:default 16] list?)
-         #:result-reader list)
-       (define-jsonrpc-endpoint test_unconverted (-> [string? #:default #f] list?)
-         #:result-reader list)))
+  (define node (mock-provider (lambda (method params) "0x1")))
 
-  (define (optional-namespace)
-    (define ns (make-base-namespace))
-    (eval optional-module ns)
-    (eval '(require web3 'optional) ns)
-    ns)
+  (define-jsonrpc-endpoint test_converted
+    (-> string? [exact-nonnegative-integer? number->hex-string #:default 16] list?)
+    #:result-reader list)
+
+  (define-jsonrpc-endpoint test_unconverted (-> [string? #:default #f] list?)
+    #:result-reader list)
 
   (test-case "an optional positional spec sends its default converted, and the reader sees it"
-    (define ns (optional-namespace))
-    (check-equal? (eval '(list (test-converted "a" #:provider node)
-                               (test-converted "b" 3 #:provider node)
-                               (test-unconverted #:provider node)
-                               (test-unconverted "c" #:provider node))
-                        ns)
-                  '(("test_converted" "0x1" "a" 16)
-                    ("test_converted" "0x1" "b" 3)
-                    ("test_unconverted" "0x1" #f)
-                    ("test_unconverted" "0x1" "c")))
-    (check-equal? (eval '(mock-provider-calls node) ns)
+    (with-provider node
+      (check-equal? (list (test-converted "a")
+                          (test-converted "b" 3)
+                          (test-unconverted)
+                          (test-unconverted "c"))
+                    '(("test_converted" "0x1" "a" 16)
+                      ("test_converted" "0x1" "b" 3)
+                      ("test_unconverted" "0x1" #f)
+                      ("test_unconverted" "0x1" "c")))
+      (check-blames-here (test-converted "a" -1)))
+    (check-equal? (mock-provider-calls node)
                   '(("test_converted" "a" "0x10")
                     ("test_converted" "b" "0x3")
                     ("test_unconverted" #f)
-                    ("test_unconverted" "c")))
-    (define refused
-      (raised (lambda () (eval '(test-converted "a" -1 #:provider node) ns))))
-    (check-pred exn:fail:contract? refused)
-    (check-regexp-match #rx"\n  given: -1\n  in: the 2nd argument of\n" (exn-message refused)))
+                    ("test_unconverted" "c"))))
+
+  (define defaults-made 0)
+
+  (define (next-default)
+    (set! defaults-made (add1 defaults-made))
+    defaults-made)
+
+  (define-jsonrpc-endpoint test_counted
+    (-> [exact-nonnegative-integer? number->hex-string #:default (next-default)] list?)
+    #:result-reader list)
+
+  (test-case "a default is evaluated by each call that leaves its argument out"
+    (define before defaults-made)
+    (define p (mock-provider (lambda (method params) "0x1")))
+    (with-provider p
+      (test-counted)
+      (test-counted)
+      (check-equal? defaults-made (+ before 2))
+      (test-counted 7)
+      (check-equal? defaults-made (+ before 2)))
+    (check-equal? (mock-provider-calls p)
+                  `(("test_counted" ,(number->hex-string (+ before 1)))
+                    ("test_counted" ,(number->hex-string (+ before 2)))
+                    ("test_counted" "0x7"))))
+
+  (define-jsonrpc-endpoint test_listed (-> [(listof string?) values] list?)
+    #:result-reader list)
+
+  (test-case "a compound contract is bracketed with its conversion"
+    (with-provider node
+      (check-equal? (test-listed '("a" "b")) '("test_listed" "0x1" ("a" "b")))
+      (check-blames-here (test-listed '(1 2)))))
+
+  (define (definition-refusal definition)
+    (with-handlers ([exn:fail:syntax? (lambda (e)
+                                        (list (exn-message e)
+                                              (map syntax->datum (exn:fail:syntax-exprs e))))])
+      (parameterize ([current-namespace (make-base-namespace)])
+        (eval `(module definition racket/base
+                 (require web3/rpc)
+                 ,definition)))
+      #f))
 
   (test-case "a required positional spec cannot follow an optional one"
-    (define refused
-      (raised (lambda ()
-                (parameterize ([current-namespace (make-base-namespace)])
-                  (eval '(module late-required racket/base
-                           (require web3/rpc)
-                           (define-jsonrpc-endpoint eth_foo
-                             (-> [string? #:default "a"] [symbol? symbol->string] string?))))))))
-    (check-pred exn:fail:syntax? refused)
-    (check-regexp-match #rx"a required argument cannot follow an optional one"
-                        (exn-message refused))
-    (check-equal? (map syntax->datum (exn:fail:syntax-exprs refused))
-                  '([symbol? symbol->string])))
+    (check-match (definition-refusal
+                  '(define-jsonrpc-endpoint eth_foo
+                     (-> [string? #:default "a"] [symbol? symbol->string] string?)))
+                 (list (regexp #rx"a required argument cannot follow an optional one") '(symbol?))))
+
+  (test-case "an optional spec without its value, or without a result contract after it, is refused"
+    (for ([signature (in-list '((-> [string? #:default] list?)
+                                (-> string? [string? #:default "a"])))]
+          [spec (in-list '([string? #:default] [string? #:default "a"]))])
+      (check-match (definition-refusal `(define-jsonrpc-endpoint eth_foo ,signature))
+                   (list (regexp #rx"expected a contract; [[]contract #:default value[]] must precede")
+                         (== (list spec))))))
 
   (test-case "a keyword spec cannot be #:provider"
-    (check-exn #rx"every endpoint takes #:provider"
-               (lambda ()
-                 (parameterize ([current-namespace (make-base-namespace)])
-                   (eval '(module provider-keyword racket/base
-                            (require web3/rpc)
-                            (define-jsonrpc-endpoint eth_foo
-                              (-> #:provider [boolean? #:default #f] string?))))))))
+    (check-match (definition-refusal
+                  '(define-jsonrpc-endpoint eth_foo
+                     (-> #:provider [boolean? #:default #f] string?)))
+                 (list (regexp #rx"every endpoint takes #:provider") '(#:provider))))
 
   (test-case "a keyword spec appears once, and the error points at the repeat"
-    (define refused
-      (raised (lambda ()
-                (parameterize ([current-namespace (make-base-namespace)])
-                  (eval '(module twice racket/base
-                           (require web3/rpc)
-                           (define-jsonrpc-endpoint eth_foo
-                             (-> #:full? [boolean? #:default #f]
-                                 #:full? [boolean? #:default #t]
-                                 string?))))))))
-    (check-pred exn:fail:syntax? refused)
-    (check-regexp-match #rx"duplicate keyword spec" (exn-message refused))
-    (check-equal? (map syntax->datum (exn:fail:syntax-exprs refused)) '(#:full?)))
+    (check-match (definition-refusal
+                  '(define-jsonrpc-endpoint eth_foo
+                     (-> #:full? [boolean? #:default #f]
+                         #:full? [boolean? #:default #t]
+                         string?)))
+                 (list (regexp #rx"duplicate keyword spec") '(#:full?))))
 
   (test-case "an endpoint takes a result transform or a result reader, not both"
-    (check-exn exn:fail:syntax?
-               (lambda ()
-                 (parameterize ([current-namespace (make-base-namespace)])
-                   (eval '(module two-transforms racket/base
-                            (require web3/rpc)
-                            (define-jsonrpc-endpoint eth_foo (-> string?)
-                              #:result-transform values
-                              #:result-reader values)))))))
+    (check-match (definition-refusal
+                  '(define-jsonrpc-endpoint eth_foo (-> string?)
+                     #:result-transform values
+                     #:result-reader values))
+                 (list (regexp #rx"unexpected term") '(#:result-reader))))
 
   (define endpoint-modules
     '((module endpoints racket/base

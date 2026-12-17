@@ -2,7 +2,6 @@
 
 (module+ test
   (require racket/format
-           (only-in racket/contract exn:fail:contract:blame?)
            (only-in racket/match match match-define)
            rackunit
            (only-in web3/eth
@@ -154,9 +153,10 @@
                            (eth-get-block-by-number "latest" #:full-transactions? #t))))
       (check-blames-here (eth-get-block-by-number "latest" #:full-transactions? 'yes))
       (for ([procedure (in-list (list eth-get-block-by-number eth-get-block-by-hash))])
-        (define e (raised (lambda () (procedure "latest" #t))))
-        (check-pred exn:fail:contract:blame? e)
-        (check-regexp-match #rx"\n  expected: 1 argument\n  given: 2 arguments\n" (exn-message e))))
+        (check-equal? (first-lines (lambda () (procedure "latest" #t)))
+                      (list (format "~a: contract violation" (object-name procedure))
+                            "  expected: 1 argument"
+                            "  given: 2 arguments"))))
     (check-equal? (mock-provider-calls node)
                   '(("eth_getBlockByNumber" "latest" #f) ("eth_getBlockByNumber" "latest" #t))))
 

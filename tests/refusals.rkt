@@ -14,7 +14,7 @@
                     exn:fail:contract:blame?
                     listof
                     or/c)
-           (only-in racket/list drop-right last make-list)
+           (only-in racket/list drop-right last make-list remove-duplicates)
            (only-in racket/match match match-define)
            racket/string
            rackunit
@@ -23,6 +23,7 @@
            (only-in web3/private/argument address/c hash-argument/c)
            (only-in "helpers/accounts.rkt" anvil-keys)
            (only-in "helpers/secrets.rkt" check-no-leak marker-hex)
+           (only-in "modules.rkt" collection import-closure module-name)
            (only-in "util.rkt" anvil-alice anvil-bob))
 
   (define typo "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD")
@@ -191,45 +192,49 @@
 
   (define-namespace-anchor here)
 
-  (define (endpoint-forms file)
-    (define source
-      (call-with-input-file (collection-file-path file "web3")
+  (define (source-path resolved)
+    (match (resolved-module-path-name resolved)
+      [(cons path _) path]
+      [path path]))
+
+  (define (endpoint-forms path)
+    (match-define (list 'module _ _ (cons '#%module-begin forms))
+      (call-with-input-file path
         (lambda (in) (parameterize ([read-accept-reader #t] [read-accept-lang #t]) (read in)))))
-    (match-define (list 'module _ _ (cons '#%module-begin forms)) source)
     (filter (lambda (form) (and (pair? form) (eq? (car form) 'define-jsonrpc-endpoint))) forms))
 
-  (define (positional-count specs)
-    (match specs
-      ['() 0]
-      [(list* (? keyword?) _ more) (positional-count more)]
-      [(cons _ more) (add1 (positional-count more))]))
+  (define endpoint-names
+    (for*/list ([path (in-list
+                       (remove-duplicates
+                        (for/list ([resolved (in-list (import-closure 'web3))]
+                                   #:when (equal? (and (module-name resolved)
+                                                       (collection (module-name resolved)))
+                                                  "web3"))
+                          (source-path resolved))))]
+                [form (in-list (endpoint-forms path))])
+      (match-define (list* _ method _) form)
+      (->kebab-case method)))
+
+  (test-case "the endpoints are read from every source of the collection"
+    (for ([name (in-list '(eth-get-balance anvil-mine trace-transaction debug-trace-call))])
+      (check-not-false (memq name endpoint-names) (symbol->string name))))
 
   (test-case "every endpoint refuses a wrong count or an unknown keyword naming no argument"
-    (define endpoints
-      (for*/list ([file (in-list '("eth.rkt" "anvil.rkt" "private/trace-endpoints.rkt"))]
-                  [form (in-list (endpoint-forms file))])
-        (match-define (list* _ method (list '-> specs ... _) _) form)
-        (cons (eval (->kebab-case method) (namespace-anchor->namespace here))
-              (positional-count specs))))
-    (check-true (> (length endpoints) 50))
     (define marker (string-append "0x" marker-hex))
-    (for ([endpoint (in-list endpoints)])
-      (match-define (cons procedure most) endpoint)
-      (define name (format "~a" (object-name procedure)))
+    (for ([name (in-list endpoint-names)])
+      (define procedure (eval name (namespace-anchor->namespace here)))
       (for ([thunk (in-list
-                    (list (lambda () (apply procedure (make-list (add1 most) marker)))
+                    (list (lambda () (apply procedure (make-list 10 marker)))
                           (lambda () (keyword-apply procedure '(#:marker-key) (list marker) '()))))]
-            [given (in-list
-                    (list (format "given: ~a argument~a" (add1 most) (if (zero? most) "" "s"))
-                          "given: keyword #:marker-key"))])
+            [given (in-list '("given: 10 arguments" "given: keyword #:marker-key"))])
         (define e (refusal thunk))
-        (check-pred exn:fail:contract:blame? e name)
+        (check-pred exn:fail:contract:blame? e (symbol->string name))
         (when e
           (define message (exn-message e))
           (check-regexp-match (regexp (string-append "\n  " given "\n")) message)
           (check-regexp-match #rx"tests/refusals[.]rkt"
                               (format "~a" (blame-positive (exn:fail:contract:blame-object e))))
-          (check-no-leak message name)))))
+          (check-no-leak message (symbol->string name))))))
 
   (define key (car anvil-keys))
   (define digits (substring key 2))

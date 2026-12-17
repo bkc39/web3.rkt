@@ -2,8 +2,8 @@
 
 (module+ test
   (require json
-           (only-in racket/contract exn:fail:contract:blame? flat-contract-predicate)
-           (only-in racket/list last list-set take)
+           (only-in racket/contract flat-contract-predicate)
+           (only-in racket/list drop-right list-set)
            (only-in racket/match match match-define match-lambda match-lambda**)
            (only-in racket/string string-prefix? string-split)
            rackunit
@@ -16,7 +16,7 @@
                     transaction-info-json/0)
            (only-in "abi-gen.rkt" random-bytes)
            (only-in "helpers/accounts.rkt" random-natural)
-           (only-in "util.rkt" check-blames-here filled-hash max-word raised seeded))
+           (only-in "util.rkt" check-blames-here filled-hash first-lines max-word raised seeded))
 
   (define addr "0x00000000000000000000000000000000000c0de0")
   (define mined-hash (hash-ref full-block-json 'hash))
@@ -44,6 +44,8 @@
 
   (define endpoints
     `([,eth-blob-base-fee () "eth_blobBaseFee" () "0x1" 1]
+      [,eth-get-balance (,addr "latest") "eth_getBalance" (,addr "latest") "0x2a" 42]
+      [,eth-get-transaction-count (,addr 16) "eth_getTransactionCount" (,addr "0x10") "0x3" 3]
       [,eth-fee-history (4 16 (1/2 25 75.5)) "eth_feeHistory" ("0x4" "0x10" (0.5 25 75.5))
                         ,history ,a-history]
       [,eth-fee-history (1 "latest" ()) "eth_feeHistory" ("0x1" "latest" ()) ,unrewarded
@@ -121,22 +123,24 @@
       (match-define (list result _) (call-mocked procedure arguments method answer))
       (check-equal? result expected method)))
 
-  (define state-reads
-    `([,eth-get-balance (,addr) "eth_getBalance" "0x2a"]
-      [,eth-get-transaction-count (,addr) "eth_getTransactionCount" "0x3"]
-      [,eth-get-code (,addr) "eth_getCode" "0x6001"]
-      [,eth-get-storage-at (,addr 1) "eth_getStorageAt" "0x2a"]
-      [,eth-get-proof (,addr (0 255)) "eth_getProof" ,two-slot-proof]
-      [,eth-call (,a-tx) "eth_call" "0x002a"]
-      [,eth-create-access-list (,a-tx) "eth_createAccessList" ,an-access-list]))
+  (define reads-of-state
+    (list eth-get-balance
+          eth-get-transaction-count
+          eth-get-code
+          eth-get-storage-at
+          eth-get-proof
+          eth-call
+          eth-create-access-list))
 
-  (test-case "a read of state without its block sends and returns what one at \"latest\" does"
-    (for ([row (in-list state-reads)])
-      (match-define (list procedure arguments method answer) row)
-      (define at-latest (call-mocked procedure (append arguments '("latest")) method answer))
-      (match-define (list _ (list (cons _ params))) at-latest)
-      (check-equal? (last params) "latest" method)
-      (check-equal? (call-mocked procedure arguments method answer) at-latest method)))
+  (test-case "a read of state without its block sends \"latest\" for it, with the same result"
+    (define rows (filter (lambda (row) (memq (car row) reads-of-state)) endpoints))
+    (check-equal? (length rows) (length reads-of-state))
+    (for ([row (in-list rows)])
+      (match-define (list procedure arguments method params answer expected) row)
+      (define at-latest (list-set params (sub1 (length params)) "latest"))
+      (check-equal? (call-mocked procedure (drop-right arguments 1) method answer)
+                    (list expected (list (cons method at-latest)))
+                    method)))
 
   (test-case "E3: a missing typed object or raw transaction is #f"
     (for ([row (in-list `([,eth-get-block-receipts ("latest") "eth_getBlockReceipts" null]
@@ -280,11 +284,6 @@
       (match-define (list procedure arguments _ _ _ _) row)
       (check-blames-here (apply-with-provider procedure arguments 'nope))))
 
-  (define (first-lines thunk)
-    (define e (raised thunk))
-    (check-pred exn:fail:contract:blame? e)
-    (take (string-split (exn-message e) "\n") 3))
-
   (test-case "a wrong count or an unknown keyword is refused by counts and keywords"
     (check-equal? (first-lines (lambda () (eth-get-balance)))
                   '("eth-get-balance: contract violation"
@@ -311,6 +310,7 @@
     (define node (mock-provider (hash "eth_chainId" "0x7a69" "eth_getBalance" "0x1")))
     (check-equal? (object-name eth-chain-id) 'eth-chain-id)
     (check-equal? (object-name eth-get-balance) 'eth-get-balance)
+    (check-equal? (procedure-arity eth-get-balance) (arity-at-least 0))
     (check-equal? (keyword-apply eth-chain-id '(#:provider) (list node) '()) 31337)
     (check-equal? (apply eth-get-balance addr '("latest") #:provider node) 1)
     (with-provider node

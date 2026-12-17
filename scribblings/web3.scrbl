@@ -223,12 +223,8 @@ support for running local
 Each endpoint is named after its JSON-RPC method in kebab-case, so
 @tt{eth_getBalance} becomes @racket[eth-get-balance].  Every endpoint
 takes an optional @racket[#:provider] argument that defaults to
-@racket[(current-provider)].  The reads of state (@racket[eth-get-balance],
-@racket[eth-get-transaction-count], @racket[eth-get-code], @racket[eth-get-storage-at],
-@racket[eth-get-proof], @racket[eth-call] and @racket[eth-create-access-list]) take their block
-last, @racket["latest"] when it is left out.  A call with the wrong number of arguments or an
-unknown keyword raises @racket[exn:fail:contract:blame] naming the counts and keywords, never an
-argument.
+@racket[(current-provider)].  The reads of state take their block last, @racket["latest"] when
+it is left out.
 
 Results come back decoded where the encoding is unambiguous:
 
@@ -1124,7 +1120,9 @@ call with the wrong number of arguments or an unknown keyword raises
 
 Each argument is checked against its @racket[contract-expr], which blames the
 module of the call, and, when the spec gives a @racket[->param-expr], converted by it into
-the JSON parameter.  The response's @tt{result} goes through
+the JSON parameter.  Two expressions in brackets or parentheses are always a contract and its
+conversion, so a contract of two parts, such as @racket[(listof string?)], is written
+@racket[[(listof string?) values]].  The response's @tt{result} goes through
 @racket[transform-expr] (default @racket[values]) and is checked against
 @racket[result-contract-expr], a flat contract.  A result that
 @racket[transform-expr] raises on or that fails the contract raises
