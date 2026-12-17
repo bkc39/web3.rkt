@@ -174,8 +174,9 @@ same arguments always give the same bytes.  No error shows @racket[key].
 Also a match pattern, @racket[(signed-transaction tx sig)].
 
 @examples[#:eval transaction-eval
-          (equal? (signed-transaction tx (sign-digest key (transaction-signing-hash tx)))
-                  (sign-transaction key tx))]}
+          (define eip-155-signature
+            (sign-digest eip-155-key (transaction-signing-hash eip-155)))
+          (equal? (signed-transaction eip-155 eip-155-signature) eip-155-signed)]}
 
 @defproc[(signed-transaction? [v any/c]) boolean?]{
 Whether @racket[v] is a signed transaction.}

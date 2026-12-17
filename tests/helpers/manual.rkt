@@ -3,12 +3,13 @@
 (require (only-in racket/contract exn:fail:contract:blame?)
          (only-in racket/file file->string)
          racket/match
-         (only-in racket/path path-has-extension? path-only)
+         (only-in racket/path find-relative-path path-has-extension? path-only)
          rackunit
          (only-in scribble/example make-base-eval))
 
 (provide check-manual-blocks
          check-manual-examples
+         manual-evaluator-files
          manual-text
          wide-example-lines)
 
@@ -31,6 +32,17 @@
              #:when (and (equal? (code-block-kind block) "examples")
                          (eq? (hash-ref (code-block-options block) '#:eval #f) evaluator)))
     (map (lambda (stx) (evaluated-form (syntax->datum stx))) (code-block-forms block))))
+
+(define (manual-root)
+  (path-only (collection-file-path "web3.scrbl" "web3" "scribblings")))
+
+(define (manual-evaluator-files evaluator)
+  (define root (manual-root))
+  (sort (for/list ([path (in-list (scrbl-files root))]
+                   #:when (for/or ([block (in-list (code-blocks path (file->string path)))])
+                            (eq? (hash-ref (code-block-options block) '#:eval #f) evaluator)))
+          (path->string (find-relative-path root path)))
+        string<?))
 
 (define include-section #px"@include-section\\[\"([^\"]+)\"\\]")
 

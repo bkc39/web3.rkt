@@ -1,184 +1,196 @@
 #lang scribble/manual
 @(require "../utils.rkt")
 
-@title[#:tag "guide-accounts-chapter"]{Accounts and Sending}
+@title[#:tag "guide-accounts"]{Accounts and Sending}
+@(define ev (make-anvil-eval "guide-accounts" #:directory token-directory))
 
-@section[#:tag "guide-accounts"]{Accounts and Signatures}
+This chapter signs in Racket: it sends ether and calls a contract with a key the node does not
+need.  The examples run against a fresh anvil, as in @secref["reading"].
 
-An account that signs locally is a secp256k1 secret key.  @racket[generate-secret-key] makes a
-new one; @racket[hex-string->secret-key] reads one written as 64 hexadecimal digits, the form
-wallets and @tt{anvil} print.  The account's address comes from the key.
+@section[#:tag "guide-keys"]{A Key and Its Address}
 
-@examples[#:eval account-eval
+An account is a secret key, and whoever holds the key spends what the account holds.  The
+account's address comes from the key.  anvil publishes the keys of its accounts, so this one,
+alice's, is known to everyone and is for test chains only.  @racket[hex-string->secret-key] reads
+a key written as 64 hexadecimal digits.  A key never prints its digits.
+
+@examples[#:eval ev
+          #:label #f
           (define key
             (hex-string->secret-key
              "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"))
           key
           (secret-key->address key)]
 
-@racket[sign-digest] signs a 32-byte digest, usually a Keccak-256 hash, and does not hash it
-again.  The same key and digest always give the same signature.  @racket[recover-address] gives
-the address that signed a digest; for another digest it gives another address.
+A signer signs for one address.  @racket[local-signer] makes one that holds a key in the program,
+and prints as its address, never its key.
 
-@examples[#:eval account-eval
-          (define digest (keccak256 #"hello"))
-          (define sig (sign-digest key digest))
-          (recover-address sig digest)
-          (equal? (recover-address sig (keccak256 #"hello!")) (secret-key->address key))]
+@examples[#:eval ev
+          #:label #f
+          (define alice (local-signer key))
+          alice]
 
-Nodes, wallets and contracts pass a signature as 65 bytes.
-
-@examples[#:eval account-eval
-          (bytes->hex-string (signature->bytes sig))
-          (equal? (bytes->signature (signature->bytes sig)) sig)]
-
-See @filepath{examples/09-accounts.rkt}.
-
-@section[#:tag "guide-rlp"]{Recursive Length Prefix}
-
-Transactions, and the addresses of contracts created by @tt{CREATE}, are hashed and sent as RLP:
-an item is a byte string or a list of items.  @racket[rlp-encode] writes an item and
-@racket[rlp-decode] reads one back, accepting only its one encoding.
-
-@examples[#:eval rlp-eval
-          (bytes->hex-string (rlp-encode (list #"cat" #"dog")))
-          (rlp-decode (hex-string->bytes "0xc88363617483646f67"))]
-
-RLP has no integers.  A number is written as a scalar, its big-endian bytes without leading
-zeros, so zero is the empty byte string.
-
-@examples[#:eval rlp-eval
-          (bytes->hex-string (rlp-encode (list (natural->rlp-scalar 0) (natural->rlp-scalar 1024))))]
-
-A contract's address is the last 20 bytes of the Keccak-256 hash of the list of its creator's
-address and nonce, which is what @racket[create-address] computes.
-
-@examples[#:eval rlp-eval
-          (define sender "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
-          (define preimage (rlp-encode (list (hex-string->bytes sender) (natural->rlp-scalar 1))))
-          (address->checksum-string (bytes->hex-string (subbytes (keccak256 preimage) 12)))
-          (create-address sender 1)]
-
-See @filepath{examples/10-rlp.rkt}.
-
-@section[#:tag "guide-transactions"]{Transactions}
-
-A transaction is built from its fields, signed with a secret key, and sent to a node as raw
-bytes.  @racket[eip1559-transaction] builds the kind most chains expect.  Amounts are in wei.
-
-@examples[#:eval transaction-eval
-          (define key
-            (hex-string->secret-key
-             "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"))
-          (define recipient "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
-          (define tx
-            (eip1559-transaction #:chain-id 31337
-                                 #:nonce 0
-                                 #:max-priority-fee-per-gas (gwei->wei 2)
-                                 #:max-fee-per-gas (gwei->wei 30)
-                                 #:gas-limit 21000
-                                 #:to recipient
-                                 #:value (ether->wei "1.5")))
-          (define signed (sign-transaction key tx))
-          (bytes->hex-string (signed-transaction->bytes signed))
-          (signed-transaction-hash signed)]
-
-@racket[eth-send-raw-transaction] takes the raw bytes and returns that hash.
+A program reads its own key from the environment and never from its source:
 
 @racketblock[
-(eth-send-raw-transaction (signed-transaction->bytes signed))]
+(define key (hex-string->secret-key (getenv "ALICE_KEY")))]
 
-@racket[bytes->signed-transaction] reads raw bytes back.  It accepts only the one encoding of a
-valid signed transaction, and recovers the sender.
+@racket[generate-secret-key] makes a new key at random.  @filepath{examples/09-accounts.rkt} makes
+one and signs with it.
 
-@examples[#:eval transaction-eval
-          (define parsed (bytes->signed-transaction (signed-transaction->bytes signed)))
-          (signed-transaction-sender parsed)
-          (equal? parsed signed)
-          (transaction-value (signed-transaction-transaction parsed))
-          (eval:error (bytes->signed-transaction (bytes 3)))]
+@section[#:tag "guide-sending"]{Sending from a Signer}
 
-See @filepath{examples/12-transactions.rkt}.
+@racket[send-signed-transaction/receipt] sends from a signer.  It asks the node for what the
+transaction lacks, signs it here, hands the node the signed bytes and waits for the receipt.  Here
+alice sends one ether to bob, anvil's second account.
 
-@section[#:tag "guide-signers"]{Signers and Messages}
+@examples[#:eval ev
+          #:label #f
+          (define bob "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
+          (define receipt
+            (send-signed-transaction/receipt alice bob #:value (ether->wei 1)))
+          (receipt-succeeded? receipt)
+          (wei->string (eth-get-balance bob))]
 
-A signer signs for an address: with a secret key held here, with an account a node holds, or
-in any way a structure implementing @racket[gen:signer] chooses.  Code that takes a signer works
-the same with each.  A local signer prints as its address, never its key.
+@racket[fill-transaction] gives the transaction such a send would sign, and signs and sends
+nothing.  The node supplied its chain id, alice's nonce, which counts the transactions alice has
+sent, an estimate of the gas the transfer uses, and the fees.
 
-@examples[#:eval signer-eval
-          (define key
-            (hex-string->secret-key
-             "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"))
-          (define signer (local-signer key))
-          signer]
+@examples[#:eval ev
+          #:label #f
+          (define tx (fill-transaction alice bob #:value (ether->wei 1)))
+          (transaction-nonce tx)
+          (transaction-gas-limit tx)
+          (wei->string (transaction-max-fee-per-gas tx) 'gwei)]
 
-Wallets sign text as an EIP-191 personal message: the Keccak-256 hash of a prefix, the message's
-length in bytes and the message, so that no signed message is also a transaction.  A string is
-signed as its UTF-8 bytes.
+Each unit of gas pays the base fee, which the chain sets for each block from how full blocks are,
+and the priority fee, which goes to whoever makes the block, together never more than the fee cap.
+The cap here is twice the latest base fee plus the priority fee, so the transaction is still
+accepted if the base fee rises.  The receipt gives what the transfer paid per unit of gas.
 
-@examples[#:eval signer-eval
-          (bytes->hex-string (hash-message "hello"))
-          (define sig (signer-sign-message signer "hello"))
-          (bytes->hex-string (signature->bytes sig))
-          (recover-message-address sig "hello")
-          (message-signed-by? sig "hello" (signer-address signer))
-          (message-signed-by? sig "hello!" (signer-address signer))]
+@examples[#:eval ev
+          #:label #f
+          (wei->string (receipt-effective-gas-price receipt) 'gwei)]
 
-A signer signs transactions too, with @racket[signer-sign-transaction].
+A field given, such as @racket[#:gas-limit], is kept, and the node is not asked for it.  The node
+is always asked for its chain id, which must match a @racket[#:chain-id] given.
+@racket[send-transaction] takes an address or a signer: from an address, the node signs, as in
+@secref["reading"]; from a signer, the transaction is signed here.
 
-@racket[node-signer] signs with an account the node holds, through @tt{eth_sign} and
-@tt{eth_signTransaction}.  What it returns is checked as for any signer: a signature that does
-not recover its address, or a transaction other than the one asked for, raises
-@racket[exn:fail:web3:signer].
+@section[#:tag "guide-signer-contracts"]{Contracts from a Signer}
 
-See @filepath{examples/13-signers.rkt}.
+A signer goes wherever a contract's procedures take an account.  With @racket[current-account]
+set to alice's signer, the token of @secref["guide-contracts"] is deployed and sent to, and every
+transaction is signed here.  The code expects @filepath{Token.json} beside the program, as there.
 
-@section[#:tag "guide-sending"]{Sending Transactions}
+@examples[#:eval ev
+          #:label #f
+          (define-contract token #:file "Token.json")
+          (current-account alice)
+          (define gold (token-deploy "Gold" "GLD" 1000))
+          (receipt-succeeded? (token-transfer gold bob 250))
+          (token-balance-of gold bob)]
 
-@racket[fill-transaction] completes a transaction from what the caller gives.  The node supplies
-the rest: its chain id, the sender's next nonce, a gas estimate, and fees.  A chain whose blocks
-have a base fee gets a type 2 transaction; one without gets a legacy one.
+A call signs nothing: it uses the signer's address.  @filepath{examples/14-sending.rkt} deploys a
+contract and sends ether from a key anvil does not hold.
 
-@examples[#:eval send-eval
-          (define key
-            (hex-string->secret-key
-             "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"))
-          (define signer (local-signer key))
-          (define recipient "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
-          (define answers
-            (hash "eth_chainId" "0x7a69"
-                  "eth_estimateGas" "0x5208"
-                  "eth_getTransactionCount" "0x0"
-                  "eth_getBlockByNumber" (hasheq 'number "0x1" 'baseFeePerGas "0x3b9aca00")
-                  "eth_maxPriorityFeePerGas" "0x3b9aca00"
-                  "eth_sendRawTransaction"
-                  "0x353911be23e52e6b62f32b2323be63d06541c4ab17382cde9ff87b3174c3c9f6"))
-          (define node (mock-provider answers))
-          (define tx (fill-transaction signer recipient #:value (ether->wei "1.5") #:provider node))
-          tx
-          (transaction-max-fee-per-gas tx)]
+@section[#:tag "guide-lost-sends"]{A Send Whose Answer Was Lost}
 
-A field given is kept, and the node is not asked for it.
+A send can reach the node and its answer be lost on the way back.  Then the send raises
+@racket[exn:fail:web3:sent]: the transaction may be on its way, or may not.  Once the transaction
+is handed to the provider, every failure is raised this way but those that show it was not sent,
+such as the node's refusal or a connection that never opened.
 
-@racket[send-signed-transaction] fills a transaction, signs it with the signer, and sends the raw
-bytes with @tt{eth_sendRawTransaction}.  @racket[send-signed-transaction/receipt] also waits for
-the receipt.
+@racket[mock-provider] makes a provider from a procedure of each request's method and params.
+This one passes every request to the node, and loses the answer to a send once its transaction
+is mined.
 
-@examples[#:eval send-eval
-          (send-signed-transaction signer recipient #:value (ether->wei "1.5") #:provider node)]
+@examples[#:eval ev
+          #:label #f
+          (define node (current-provider))
+          (define (forward method params)
+            (define answer (rpc-call method params #:provider node))
+            (when (equal? method "eth_sendRawTransaction")
+              (wait-for-receipt answer #:provider node)
+              (error "the connection was lost"))
+            answer)
+          (define lossy (mock-provider forward))]
 
-Contracts take a signer wherever they take a sender: as @racket[#:from], as
-@racket[current-account], or in a @racket[contract-instance].  A send from a signer is filled,
-signed here and sent raw.  A send from an address is signed by the node, as with
-@racket[send-transaction], which is how impersonated accounts send.  Calls and estimates use the
-signer's address and sign nothing.
+Alice sends bob one ether through it.
 
-@racketblock[
-(define-contract counter #:file "contracts/out/Counter.sol/Counter.json")
-(parameterize ([current-account signer])
-  (define address (counter-deploy))
-  (counter-increment address)
-  (counter-count address))]
+@examples[#:eval ev
+          #:label #f
+          (define lost
+            (with-handlers ([exn:fail:web3:sent? values])
+              (send-signed-transaction alice bob #:value (ether->wei 1)
+                                       #:provider lossy)))
+          (exn:fail:web3:sent-tx-hash lost)]
 
-See @filepath{examples/14-sending.rkt}.
+Calling the send again would sign a second transaction, and both could be mined: bob would get
+two ether.  Send the same transaction again instead, which the exception holds.  A chain mines a
+transaction once, so this cannot pay twice.
+
+@examples[#:eval ev
+          #:label #f
+          (define signed (exn:fail:web3:sent-transaction lost))
+          (with-handlers ([exn:fail:web3:rpc? exn:fail:web3:rpc-rpc-message])
+            (eth-send-raw-transaction (signed-transaction->bytes signed)))]
+
+anvil refuses it because a transaction with its nonce was mined.  The receipt of its hash shows
+that it was this one.  Had the first one arrived and not been mined yet, anvil would answer
+@tt{transaction already imported}, and had it not arrived, this send would be the first.
+
+@examples[#:eval ev
+          #:label #f
+          (receipt-succeeded?
+           (eth-get-transaction-receipt (signed-transaction-hash signed)))]
+
+When the node signed and sent the transaction, as for a send from an address, the exception holds
+no transaction to send again: compare the account's nonce, from
+@racket[eth-get-transaction-count], with the one you expect before sending anything.
+
+@section[#:tag "guide-messages"]{Messages}
+
+A signer also signs text, which proves who wrote it.  @racket[signer-sign-message] signs it as
+wallets do, and @racket[message-signed-by?] checks a signature against a message and an address.
+
+@examples[#:eval ev
+          #:label #f
+          (define sig (signer-sign-message alice "hello"))
+          (message-signed-by? sig "hello" (signer-address alice))
+          (message-signed-by? sig "hello!" (signer-address alice))
+          (recover-message-address sig "hello")]
+
+What is signed is the hash of a prefix, the message's length and the message.  No transaction's
+signed bytes start with that prefix, so a signed message cannot be sent as a transaction.  Nodes
+and contracts take a signature as 65 bytes, which @racket[signature->bytes] gives: see
+@secref["account-signatures"].
+
+@section[#:tag "guide-signers"]{Other Signers}
+
+@racket[node-signer] signs with an account the node holds, as anvil holds bob's.
+
+@examples[#:eval ev
+          #:label #f
+          (define bob-signer (node-signer bob))
+          (message-signed-by? (signer-sign-message bob-signer "hello") "hello" bob)]
+
+A key held elsewhere, such as in a hardware wallet, becomes a signer through @racket[gen:signer]:
+a structure that gives its address and signs a 32-byte digest.  What any signer returns is
+checked.  This one claims bob's address but signs with alice's key, and is refused.
+
+@examples[#:eval ev
+          #:label #f
+          (struct remote (address sign)
+            #:methods gen:signer
+            [(define (signer-address r) (remote-address r))
+             (define (signer-sign-digest r digest) ((remote-sign r) digest))])
+          (define impostor
+            (remote bob (lambda (digest) (sign-digest key digest))))
+          (with-handlers ([exn:fail:web3:signer? exn:fail:web3:signer-reason])
+            (signer-sign-message impostor "hello"))]
+
+@secref["signers"] has the rest, and @filepath{examples/13-signers.rkt} signs with a key and with
+an account the node holds.
+
+@(close-eval ev)
