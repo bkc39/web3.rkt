@@ -142,8 +142,8 @@ which copies the contract out and returns it: what a deploy returns is the code 
                           echo-code))]
 
 @racket[send-transaction/receipt] to @racket[#f] deploys init code, and
-@racket[receipt-contract-address] gives where.  Alice sends it from the node, and a signer works as
-well.
+@racket[receipt-contract-address] gives the new contract's address.  Here the node signs for alice;
+a signer works as well.
 
 @examples[#:eval ev
           #:label #f
@@ -152,8 +152,8 @@ well.
              (send-transaction/receipt alice #f #:data echo-init)))]
 
 @racket[call-transaction] calls the contract with call data as given, sending nothing, and returns
-what the contract returned.  When code reverts, the bytes it gives back are the
-@racket[abi-revert-data] of what @racket[exn->abi-revert] reads from the exception.
+what the contract returned.  If the contract reverts instead, @racket[exn->abi-revert] reads the
+exception, and @racket[abi-revert-data] gives the bytes.
 
 @examples[#:eval ev
           #:label #f
