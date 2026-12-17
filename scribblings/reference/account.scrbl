@@ -18,7 +18,8 @@ Re-exports @racket[secret-key?], @racket[generate-secret-key], @racket[secret-ke
          secret-key?]{
 Reads a secret key written as 64 hexadecimal digits, with or without @racket["0x"].
 Surrounding whitespace is not removed.  Raises @racket[exn:fail:web3:key] when the digits are
-zero or not less than @racket[secp256k1-order].
+zero or not less than @racket[secp256k1-order].  The key below is the published key of anvil's
+first account, for test chains only.
 
 @examples[#:eval account-eval
           (define key

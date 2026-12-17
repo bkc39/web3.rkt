@@ -164,8 +164,10 @@ leading zeros, so zero is the empty byte string.
           (bytes->hex-string
            (rlp-encode (list (natural->rlp-scalar 0) (natural->rlp-scalar 1024))))]
 
-A contract's address is the last 20 bytes of the Keccak-256 hash of the RLP of its creator's
-address and nonce.  @racket[create-address] computes it.  Here alice creates one with nonce 1.
+A contract created by a transaction, or by another contract's @tt{CREATE}, has as its address the
+last 20 bytes of the Keccak-256 hash of the RLP of its creator's address and nonce.
+@racket[create-address] computes it.  One made by @tt{CREATE2} has a rule of its own, which
+@racket[create2-address] computes.  Here alice creates a contract with nonce 1.
 
 @examples[#:eval rlp-guide-eval
           #:label #f
@@ -229,7 +231,9 @@ signed it.
           (define digest (keccak256 #"hello"))
           (recover-address (sign-digest key digest) digest)]
 
-See @filepath{examples/12-transactions.rkt}.
+@filepath{examples/09-accounts.rkt} signs a digest with a key made by @racket[generate-secret-key],
+and @filepath{examples/12-transactions.rkt} builds, signs and reads back a transaction of each
+type.
 
 @(close-eval abi-guide-eval)
 @(close-eval rlp-guide-eval)

@@ -27,7 +27,8 @@ The type is @racket[type] when given, else the one the fee fields given allow.  
 type 2 and another, the latest block decides: 2 when it has a base fee, else 0, or 1 with an
 @racket[access-list].  Fields of a type other than @racket[type], or of two types, raise
 @racket[exn:fail:contract] before any request.  An estimate that reverts raises
-@racket[exn:fail:web3:rpc:revert], decoded against @racket[errors].
+@racket[exn:fail:web3:rpc:revert], decoded against @racket[errors].  The key below is the published
+key of anvil's first account, for test chains only.
 
 @examples[#:eval send-eval
           (define key
@@ -184,8 +185,11 @@ already knows it, the first one arrived.  If it answers that the nonce is too lo
 with that nonce has been mined: look for the receipt of @racket[tx-hash].
 
 @racket[transaction] is @racket[#f] when the node signed the transaction, and @racket[tx-hash]
-is too when its answer was lost.  Then compare the account's nonce with what you expect before
-sending anything.
+is too when its answer was lost.  A chain mines one transaction for each nonce of an account, so a
+send given a @racket[#:nonce] read before it, with
+@racket[(eth-get-transaction-count address "pending")], can be made again with the same
+@racket[#:nonce]: at most one of the two is mined.  When @racket[tx-hash] is set, look for its
+receipt.
 
 @racket[cause] is the error, or @racket[#f] when the node answered something other than the
 hash.

@@ -159,7 +159,8 @@ The Keccak-256 hash of @racket[(transaction->bytes tx)], the digest a signer sig
 
 @defproc[(sign-transaction [key secret-key?] [tx transaction?]) signed-transaction?]{
 @racket[tx] signed with @racket[key].  The signature's @racket[s] is always low (EIP-2) and the
-same arguments always give the same bytes.  No error shows @racket[key].
+same arguments always give the same bytes.  No error shows @racket[key].  The key below is the
+published one of EIP-155's example, for tests only.
 
 @examples[#:eval transaction-eval
           (define eip-155-key

@@ -5,8 +5,8 @@
 
 @title[#:tag "guide-mainnet"]{Real Nodes}
 
-This chapter connects a program to a hosted node and handles what can go wrong.  The examples need
-no node: they use a port where nothing listens and mock providers.
+This chapter connects a program to a hosted node, and shows its limits, its retries and its
+errors.  The examples need no node: they use a port where nothing listens and mock providers.
 
 @section[#:tag "guide-node-url"]{A Node's URL}
 
@@ -40,37 +40,16 @@ Each attempt at a request has 30 seconds, from its start to the last byte of the
 @racketblock[
 (url->http-provider (getenv "ETH_RPC_URL") #:timeout 10)]
 
-A read is tried again when its failure may pass: an HTTP status of 429, 502, 503 or 504, which a
-busy node answers, or a connection that broke once the request was being written.  A refused
-connection and a timeout are not tried again.  A read is tried up to five times, and the waits
-between attempts are at most an eighth of a second, then a quarter, a half and one second.
-
-@racket[retry-provider] retries in the same way around any provider.  Here it wraps a mock node
-that is always busy, with no waits.
-
-@examples[#:eval mainnet-guide-eval
-          #:label #f
-          (define (busy method params)
-            (raise (exn:fail:web3:http (format "~a: busy" method)
-                                       (current-continuation-marks)
-                                       method "node.example" 443 503 '() #"")))
-          (define mock (mock-provider busy))
-          (define busy-node (retry-provider mock (retry-policy #:backoff 0)))
-          (with-handlers ([exn:fail:web3:http? exn:fail:web3:http-status])
-            (eth-block-number #:provider busy-node))
-          (length (mock-provider-calls mock))]
+A read is tried up to five times when its failure may pass, such as a busy node or a connection
+that broke during the request.  A refused connection and a timeout are not tried again.  The waits
+between attempts grow, and a node can ask for a longer one.  @secref["retries"] has the statuses
+and the waits.
 
 A send is tried once, whatever the policy: the first attempt may have reached the node, and
 @secref["guide-lost-sends"] says what to do then.
 
-@examples[#:eval mainnet-guide-eval
-          #:label #f
-          (with-handlers ([exn:fail:web3:http? exn:fail:web3:http-status])
-            (eth-send-raw-transaction #"\1" #:provider busy-node))
-          (length (mock-provider-calls mock))]
-
 @racket[#:retry] takes a @racket[retry-policy] of other attempts and waits, or @racket[#f] to try
-every request once.  @secref["retries"] has the details.
+every request once.
 
 @racketblock[
 (url->http-provider (getenv "ETH_RPC_URL")
@@ -79,9 +58,9 @@ every request once.  @secref["retries"] has the details.
 
 @section[#:tag "guide-node-errors"]{Which Error Is Which}
 
-A node can be out of reach, slow, busy or unwilling, and each raises an exception of its own:
-@secref["guide-errors"] lists them.  A timeout is a kind of transport failure, and an HTTP error
-whose body is a JSON-RPC error is a kind of refusal, so a handler tests the narrower kind first.
+@secref["guide-errors"] lists the exceptions a node's failures raise.  A timeout is a kind of
+transport failure, and an HTTP error whose body is a JSON-RPC error is a kind of refusal, so a
+handler tests the narrower kind first.
 
 @examples[#:eval mainnet-guide-eval
           #:label #f
@@ -100,30 +79,33 @@ whose body is a JSON-RPC error is a kind of refusal, so a handler tests the narr
             (with-handlers ([exn:fail:web3? trouble])
               (eth-block-number #:provider provider)))
           (block-number nowhere)
-          (block-number busy-node)
           (block-number (mock-provider (hash)))]
 
-@section[#:tag "guide-node-blocks"]{Many Blocks}
+@section[#:tag "guide-node-blocks"]{Reading Many Blocks}
 
 A chain grows while a program reads it, by a block every 12 seconds on mainnet.  Reads that must
-agree name the same block: read its number once and pass it to each.
+agree name the same block, as in @secref["guide-block-arguments"]: read its number once and pass
+it to each.
 
 @racketblock[
+(define alice "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
+(define bob "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
 (define head (eth-block-number))
 (define alice-balance (eth-get-balance alice head))
 (define bob-balance (eth-get-balance bob head))]
 
+Many public nodes keep balances, code and storage for recent blocks only, and refuse such a read
+at an older block.  A node that keeps them for every block is called an archive node.
+
 Most nodes limit the blocks one request for logs may cover.  @racket[get-logs] halves a request
 the node refuses as too large, and @racket[#:chunk] splits a long range into requests of that many
-blocks.
+blocks.  Here are the transfers of USDC, a token, in the last 50000 blocks.
 
 @racketblock[
+(define usdc "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48")
 (define transfer "Transfer(address indexed, address indexed, uint256)")
-(get-logs (log-filter #:address token #:event transfer
+(get-logs (log-filter #:address usdc #:event transfer
                       #:from-block (- head 50000) #:to-block head)
           #:chunk 1000)]
-
-Many public nodes keep the state of recent blocks only, and refuse a read of an older one.  A node
-that keeps every block's state is called an archive node.
 
 @(close-eval mainnet-guide-eval)

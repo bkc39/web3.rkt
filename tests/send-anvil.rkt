@@ -329,6 +329,35 @@
         (check-equal? (exn:fail:web3:rpc-method e) "eth_sendTransaction")
         (check-equal? (counter-count address) 1))))
 
+  (define (lost-answer-cases)
+    (test-case "a send whose answer was lost, sent again with its #:nonce, moves the ether once"
+      (define node (current-provider))
+      (define lossy
+        (mock-provider
+         (lambda (method params)
+           (define answer (rpc-call method params #:provider node))
+           (if (member method '("eth_sendRawTransaction" "eth_sendTransaction"))
+               (error "the connection was lost")
+               answer))))
+      (for* ([from (list (local-signer key1) account3)]
+             [row (in-list '((#f #rx"already imported") (#t #rx"nonce too low")))])
+        (match-define (list mined? refusal) row)
+        (define name (format "~a, first copy ~a" (if (signer? from) "signer" "address")
+                             (if mined? "mined" "pending")))
+        (define address (if (signer? from) (signer-address from) from))
+        (define to (fresh-address))
+        (define nonce (pending address))
+        (define (send provider)
+          (send-transaction from to #:value one-and-a-half #:nonce nonce #:provider provider))
+        (check-exn exn:fail:web3:sent? (lambda () (send lossy)) name)
+        (when mined?
+          (anvil-mine))
+        (define refused (raised-rpc (lambda () (send node))))
+        (check-regexp-match refusal (exn:fail:web3:rpc-rpc-message refused) name)
+        (anvil-mine)
+        (check-equal? (balance to) one-and-a-half name)
+        (check-equal? (pending address) (add1 nonce) name))))
+
   (cond
     [(not (current-anvil-path))
      (displayln "skipping send node tests: anvil not found")]
@@ -341,4 +370,6 @@
      (with-anvil (#:hardfork "berlin")
        (berlin-cases))
      (with-anvil (#:args '("--accounts" "0"))
-       (accountless-cases))]))
+       (accountless-cases))
+     (with-anvil (#:args '("--no-mining"))
+       (lost-answer-cases))]))
