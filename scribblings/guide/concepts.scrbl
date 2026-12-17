@@ -77,8 +77,8 @@ See @filepath{examples/11-units.rkt}.
 @section[#:tag "guide-block-arguments"]{Blocks}
 
 A read of state takes its block last, @racket["latest"] when it is left out.  A block is a number
-or a tag such as @racket["earliest"] or @racket["pending"].  Here alice sends bob one ether between
-two reads of his balance.
+or a tag such as @racket["earliest"] or @racket["pending"].  After alice sends bob one ether, bob's
+balance is read at the block before the transfer, at the latest block and at the first.
 
 @examples[#:eval ev
           #:label #f
@@ -142,7 +142,7 @@ on chain.
 
 @section[#:tag "guide-errors"]{Errors}
 
-Every failure of the library is an @racket[exn:fail:web3], and its subtypes say what happened.
+A failed request raises an @racket[exn:fail:web3], and its subtypes say what happened.
 
 @tabular[#:style 'boxed
          #:sep @hspace[2]

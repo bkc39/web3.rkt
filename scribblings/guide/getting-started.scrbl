@@ -40,8 +40,8 @@ Run this with @exec{racket first.rkt}.
   (printf "bob ~a ether\n" (wei->string (eth-get-balance bob))))]
 
 @racket[with-anvil] starts a local chain and makes it the current @tech{provider}, the connection
-every call below uses.  anvil holds the keys of the accounts @racket[eth-accounts] lists, so it
-signs for alice.  She paid the fee as well as the ether.
+every call in its body uses.  anvil holds the keys of the accounts @racket[eth-accounts] lists, so
+it signs for alice, who paid the fee as well as the ether.
 
 @section[#:tag "gs-real-node"]{A Real Node}
 
