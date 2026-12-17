@@ -1,0 +1,173 @@
+#lang racket/base
+
+(module+ test
+  (require (only-in racket/file file->bytes file->list file->string make-directory*)
+           (only-in racket/path path-only)
+           rackunit
+           (only-in racket/sandbox get-error-output get-output)
+           (only-in scribble/core part style)
+           (only-in scribble/example examples make-base-eval)
+           (only-in scribble/html-render render-mixin)
+           (only-in scribble/render render)
+           (only-in web3/anvil current-anvil-path)
+           (only-in "../scribblings/logged-eval.rkt"
+                    close-logged-eval
+                    docs-mode
+                    log-recorded-with
+                    make-logged-eval)
+           (only-in "../scribblings/record.rkt" record-chapters)
+           (only-in "helpers/temporary.rkt" with-temporary-directory))
+
+  (define (sample ev)
+    (examples #:eval ev
+              #:label #f
+              (define words '("alpha" "beta" "gamma"))
+              (map string-length words)
+              (printf "~a words\n" (length words))
+              (eprintf "and a warning\n")
+              (values 1 "two" #\3)
+              (build-list 40 (lambda (i) (* i i)))
+              (eval:error (vector-ref (list->vector words) 3))))
+
+  (define (render->string block dir)
+    (render (list (part #f '() '("Sample") (style #f '()) '() (list block) '()))
+            (list "sample")
+            #:render-mixin render-mixin
+            #:dest-dir dir)
+    (file->string (build-path dir "sample.html")))
+
+  (define (logged mode log)
+    (make-logged-eval mode log make-base-eval #:recorded-with (lambda (_ev) "sample/v1")))
+
+  (define (rendered mode log dir)
+    (define ev (logged mode log))
+    (define page (render->string (sample ev) dir))
+    (check-equal? (close-logged-eval ev) "")
+    page)
+
+  (define (record-log! log . exprs)
+    (define recorder (logged 'record log))
+    (for ([expr (in-list exprs)])
+      (with-handlers ([exn:fail? void])
+        (recorder expr)))
+    (close-logged-eval recorder))
+
+  (define (call-with-log proc)
+    (with-temporary-directory (dir)
+      (proc (build-path dir "logs" "sample.rktd") dir)))
+
+  (define (docs-mode-for value)
+    (define environment (environment-variables-copy (current-environment-variables)))
+    (environment-variables-set! environment #"WEB3_DOCS" (and value (string->bytes/utf-8 value)))
+    (parameterize ([current-environment-variables environment])
+      (docs-mode)))
+
+  (test-case "a recorded chapter replays to the page a live one renders"
+    (call-with-log
+     (lambda (log dir)
+       (define live (rendered 'live log (build-path dir "live")))
+       (define recorded (rendered 'record log (build-path dir "record")))
+       (define replayed (rendered 'replay log (build-path dir "replay")))
+       (check-equal? recorded live)
+       (check-equal? replayed live)
+       (check-regexp-match #rx"3 words" replayed)
+       (check-regexp-match #rx"and a warning" replayed)
+       (check-regexp-match #rx"vector-ref: index is out of range" replayed))))
+
+  (test-case "a log starts with what recorded it, one entry per form after it"
+    (call-with-log
+     (lambda (log _dir)
+       (record-log! log '(+ 1 2) '(display "hi"))
+       (check-equal? (log-recorded-with log) "sample/v1")
+       (check-equal? (file->list log)
+                     '((recorded-with "sample/v1")
+                       ((+ 1 2) (values "3\n") "" "")
+                       ((display "hi") (values "") "hi" ""))))))
+
+  (test-case "a replay prints what was printed and shows the values"
+    (define form '(begin (display "out") (eprintf "err") (values 1 'two)))
+    (call-with-log
+     (lambda (log _dir)
+       (record-log! log form)
+       (define ev (logged 'replay log))
+       (define shown
+         (call-with-values (lambda () (ev form))
+                           (lambda results (map (lambda (v) (format "~a" v)) results))))
+       (check-equal? shown '("1\n" "'two\n"))
+       (check-equal? (get-output ev) "out")
+       (check-equal? (get-error-output ev) "err")
+       (check-equal? (close-logged-eval ev) ""))))
+
+  (test-case "a raised error replays as the same message"
+    (call-with-log
+     (lambda (log _dir)
+       (record-log! log '(car 1))
+       (define ev (logged 'replay log))
+       (check-exn (lambda (e)
+                    (equal? (exn-message e)
+                            "car: contract violation\n  expected: pair?\n  given: 1"))
+                  (lambda () (ev '(car 1)))))))
+
+  (test-case "a changed form stops the replay and names the form and the command"
+    (call-with-log
+     (lambda (log _dir)
+       (record-log! log '(+ 1 2))
+       (define ev (logged 'replay log))
+       (check-exn (regexp (string-append
+                           "has no recorded evaluation of \\(\\+ 1 3\\) next; "
+                           "record it again with `racket scribblings/record.rkt sample`"))
+                  (lambda () (ev '(+ 1 3)))))))
+
+  (test-case "evaluations no example replayed fail the chapter's close"
+    (call-with-log
+     (lambda (log _dir)
+       (record-log! log '(+ 1 2) '(+ 3 4))
+       (define ev (logged 'replay log))
+       (ev '(+ 1 2))
+       (check-exn #rx"has evaluations no example replayed, from \\(\\+ 3 4\\) on; record it again"
+                  (lambda () (close-logged-eval ev))))))
+
+  (test-case "a replay never runs the expression"
+    (call-with-log
+     (lambda (log _dir)
+       (make-directory* (path-only log))
+       (with-output-to-file log
+         (lambda () (write '((begin (exit 7) 'done) (values "'done\n") "" ""))))
+       (define ev (logged 'replay log))
+       (check-equal? (format "~a" (ev '(begin (exit 7) 'done))) "'done\n"))))
+
+  (test-case "a record stopped by an example raising keeps the log as it was"
+    (call-with-log
+     (lambda (log _dir)
+       (record-log! log '(+ 1 2))
+       (define before (file->bytes log))
+       (define ev (logged 'record log))
+       (check-exn #rx"exception raised in example"
+                  (lambda () (examples #:eval ev (+ 1 2) (car 1))))
+       (check-equal? (file->bytes log) before))))
+
+  (test-case "a replay of a chapter with no log names the command"
+    (call-with-log
+     (lambda (log _dir)
+       (check-exn #rx"sample.rktd does not exist; record it again with `racket scribblings/record"
+                  (lambda () (logged 'replay log))))))
+
+  (test-case "WEB3_DOCS picks the mode, replay when unset"
+    (check-equal? (docs-mode-for #f) 'replay)
+    (check-equal? (docs-mode-for "replay") 'replay)
+    (check-equal? (docs-mode-for "record") 'record)
+    (check-equal? (docs-mode-for "live") 'live))
+
+  (test-case "any other WEB3_DOCS is refused with the values it may take"
+    (check-exn #rx"^web3-docs: WEB3_DOCS is \"Live\"; want live, record or replay"
+               (lambda () (docs-mode-for "Live"))))
+
+  (test-case "recording without anvil says so"
+    (parameterize ([current-anvil-path #f])
+      (check-exn #rx"^record: anvil not found; put it on PATH or set WEB3_ANVIL$"
+                 (lambda () (record-chapters)))))
+
+  (test-case "recording a chapter no file uses names the chapters"
+    (parameterize ([current-anvil-path "anvil"])
+      (check-exn #rx"^record: no chapter records \"nowhere\"; the chapters are \\(\"guide-anvil\" "
+                 (lambda () (record-chapters '("nowhere")))))))

@@ -78,6 +78,7 @@ Work inside the dev shell; it pins Racket, anvil and solc and links this checkou
 nix develop -c raco test -x -p web3      # unit tests, anvil tests, every example
 nix develop -c racket examples/00-provider.rkt
 nix develop -c raco setup --check-pkg-deps --unused-pkg-deps --pkgs web3   # docs + dependency check
+nix develop -c racket scribblings/record.rkt [chapter ...]   # record the manual's node examples
 nix build -L                             # hermetic build and tests
 ```
 
@@ -92,6 +93,14 @@ the `racket-deps` hash in `flake.nix` (the build prints the new one).
   two files share (evaluators, helpers, `for-label` modules) is in `scribblings/utils.rkt`.
   Tests read the manual's text through `tests/helpers/manual.rkt`'s `manual-text`.
 - The manual is terse and shows Racket only.  It never mentions Nix.
+- A Guide chapter whose examples need a node takes its evaluator from
+  `(make-anvil-eval "chapter")`: an anvil with a fixed start time and one second
+  between blocks, its answers recorded in `scribblings/logs/chapter.rktd` and
+  replayed when the manual is built (`WEB3_DOCS` is `replay`, the default, `record`
+  or `live`).  After changing such an example, or anything that changes what it
+  shows, run `racket scribblings/record.rkt` with the chapter's name in the dev
+  shell and commit the log; `tests/recordings.rkt` records every chapter again and
+  fails when a log differs.
 - Tests that need a node start their own with `with-anvil` and skip when
   `(current-anvil-path)` is `#f`: the package catalog's build server has no
   anvil.  Anything that can be tested without a node is.
