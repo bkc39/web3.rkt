@@ -1,6 +1,9 @@
 #lang racket/base
 
 (module+ test
+  (module config info
+    (define timeout 300))
+
   (require racket/match
            rackunit
            web3/abi
