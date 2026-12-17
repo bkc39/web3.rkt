@@ -1,61 +1,81 @@
 #lang scribble/manual
 @(require "../utils.rkt")
 
-@(define event-guide-eval (make-base-eval '(require web3)))
-
 @title[#:tag "guide-events"]{Events}
+@(define ev (make-anvil-eval "guide-events" #:directory token-directory))
 
-A contract logs what it does as events.  An event is written as Solidity declares it; its topic
-0, the hash of its signature, picks its logs out.
+This chapter reads what a contract logged: from one receipt, and from the whole chain.
 
-@racket[decode-log] reads a log as an event, whose arguments @racket[event-log-ref] gives by
-name.  The token that logs here is deployed as in @secref["guide-contracts"].
+A contract logs what it does as events.  A log holds topics and data: its first topic is the hash
+of the event's signature, the next ones are its @tt{indexed} arguments, and the data holds the
+rest.  Here alice deploys the token of @secref["guide-contracts"], sends bob 250, and bob sends
+her 100.
 
-@racketblock[
-(define-runtime-path token-artifact "contracts/out/Token.sol/Token.json")
+@examples[#:eval ev
+          #:label #f
+          (define-contract token #:file "Token.json")
+          (match-define (list alice bob _ ...) (eth-accounts))
+          (current-account alice)
+          (define gold (token-deploy "Gold" "GLD" 1000))
+          (receipt-succeeded? (token-transfer gold bob 250))
+          (define receipt (token-transfer gold alice 100 #:from bob))]
 
-(define init-code (contract-abi-bytecode (file->contract-abi token-artifact)))
-(define transfer "transfer(address,uint256)")]
+@section[#:tag "guide-contract-logs"]{A Contract's Events}
 
-@examples[#:eval event-guide-eval
+@racket[define-contract] binds each event with an @racketidfont{-event} suffix.
+@racket[contract-logs] gives a contract's logs of that event, decoded, and @racket[event-log-ref]
+reads an argument by name.  Without @racket[#:from-block], only the latest block is read.
+
+@examples[#:eval ev
+          #:label #f
+          (define transfers
+            (contract-logs gold token-transfer-event #:from-block "earliest"))
+          (define (amounts logs)
+            (map (lambda (entry) (event-log-ref entry 'value)) logs))
+          (amounts transfers)
+          (event-log-ref (first transfers) 'from)]
+
+The deploy logged the first transfer, from the zero address.  @racket[#:where] picks logs by the
+value of an indexed argument.
+
+@examples[#:eval ev
+          #:label #f
+          (amounts (contract-logs gold token-transfer-event
+                                  #:where (hasheq 'to alice)
+                                  #:from-block "earliest"))]
+
+@section[#:tag "guide-receipt-logs"]{The Events of One Receipt}
+
+@racket[receipt-logs] gives the logs a transaction made, and @racket[decode-log] reads one as an
+event.
+
+@examples[#:eval ev
+          #:label #f
+          (match-define (list raw) (receipt-logs receipt))
+          (define sent (decode-log token-transfer-event raw))
+          (event-log-name sent)
+          (event-log-ref sent 'value)]
+
+@section[#:tag "guide-log-filters"]{Any Contract's Events}
+
+An event written as Solidity declares it needs no binding: @racket[string->abi-event] reads it.
+@racket[log-filter] says which logs to fetch, here every transfer bob made on any contract, and
+@racket[get-logs] fetches and decodes them.
+
+@examples[#:eval ev
+          #:label #f
           (define transfer-event
             (string->abi-event
-             "event Transfer(address indexed from, address indexed to, uint256 value)"))
-          (define (print-transfer entry)
-            (printf "  ~a -> ~a ~a\n"
-                    (event-log-ref entry 'from) (event-log-ref entry 'to)
-                    (event-log-ref entry 'value)))]
+             "Transfer(address indexed from, address indexed to, uint256 value)"))
+          (define from-bob
+            (log-filter #:event transfer-event
+                        #:where (hasheq 'from bob)
+                        #:from-block "earliest"))
+          (amounts (get-logs from-bob))]
 
-@racket[receipt-logs] gives a receipt's logs, and @racket[get-logs] fetches the logs a
-@racket[log-filter] matches: from an address, of an event, with given values of its indexed
-arguments.  A filter reads the latest block unless given @racket[#:from-block].  The token's
-deploy is a transfer from the zero address, so every transfer is three here, and one of them is
-to bob.
-
-@racketblock[
-(with-anvil ()
-  (match-define (list alice bob carol _ ...) (eth-accounts))
-  (parameterize ([current-account alice])
-    (define token
-      (deploy-contract init-code "constructor(string,string,uint256)" "Token" "TOK" 1000))
-    (define receipt (contract-send token transfer bob 250))
-    (match-define (list raw) (receipt-logs receipt))
-    (printf "receipt\n")
-    (print-transfer (decode-log transfer-event raw))
-    (contract-send token transfer carol 100)
-    (printf "every transfer\n")
-    (define transfers
-      (log-filter #:address token #:event transfer-event #:from-block "earliest"))
-    (for ([entry (in-list (get-logs transfers))])
-      (print-transfer entry))
-    (printf "to bob\n")
-    (define to-bob
-      (log-filter #:address token #:event transfer-event #:where (hasheq 'to bob)
-                  #:from-block "earliest"))
-    (for ([entry (in-list (get-logs to-bob))])
-      (print-transfer entry))))]
-
-With @racket[#:chunk], @racket[get-logs] fetches a long range of blocks in requests of that many
-blocks, and halves a request the node refuses as too large.
+With @racket[#:chunk], @racket[get-logs] fetches a long range in requests of that many blocks,
+and halves a request the node refuses as too large.
 
 See @filepath{examples/07-events.rkt}.
+
+@(close-eval ev)
