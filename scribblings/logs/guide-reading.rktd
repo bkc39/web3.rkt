@@ -40,11 +40,8 @@
  (values "'(2 3 4)\n")
  ""
  "")
-((define block
-   (eth-get-block-by-number
-    (receipt-block-number legacy-receipt)
-    #:full-transactions?
-    #t))
+((define number (receipt-block-number legacy-receipt)) (values "") "" "")
+((define block (eth-get-block-by-number number #:full-transactions? #t))
  (values "")
  ""
  "")
@@ -53,8 +50,7 @@
 ((define legacy-tx (first (block-transactions block))) (values "") "" "")
 ((transaction-info-type legacy-tx) (values "0\n") "" "")
 ((transaction-info-value legacy-tx) (values "1000000000000000000\n") "" "")
-((block-transactions
-  (eth-get-block-by-number (receipt-block-number legacy-receipt)))
+((block-transactions (eth-get-block-by-number number))
  (values
   "'(\"0xc9b621cebb888165b37a29696b9265ba170ec5efb31004ebf41bf55a442b633b\")\n")
  ""

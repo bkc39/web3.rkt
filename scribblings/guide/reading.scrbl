@@ -25,7 +25,8 @@ bob one ether.
 
 @examples[#:eval ev
           #:label #f
-          (define receipt (send-transaction/receipt alice bob #:value (ether->wei 1)))
+          (define receipt
+            (send-transaction/receipt alice bob #:value (ether->wei 1)))
           (receipt-succeeded? receipt)
           (receipt-block-number receipt)
           (receipt-gas-used receipt)
@@ -53,15 +54,16 @@ Here alice sends a legacy, an EIP-2930 and an EIP-1559 transfer.
             (send-transaction/receipt alice bob #:value (ether->wei 3)
                                       #:max-priority-fee-per-gas (gwei->wei 2)
                                       #:max-fee-per-gas (gwei->wei 5)))
-          (map receipt-block-number (list legacy-receipt access-list-receipt dynamic-fee-receipt))
-          (define block
-            (eth-get-block-by-number (receipt-block-number legacy-receipt) #:full-transactions? #t))
+          (map receipt-block-number
+               (list legacy-receipt access-list-receipt dynamic-fee-receipt))
+          (define number (receipt-block-number legacy-receipt))
+          (define block (eth-get-block-by-number number #:full-transactions? #t))
           (block-timestamp block)
           (block-base-fee-per-gas block)
           (define legacy-tx (first (block-transactions block)))
           (transaction-info-type legacy-tx)
           (transaction-info-value legacy-tx)
-          (block-transactions (eth-get-block-by-number (receipt-block-number legacy-receipt)))]
+          (block-transactions (eth-get-block-by-number number))]
 
 See @filepath{examples/15-blocks.rkt}, where the three share a block.
 
@@ -70,7 +72,8 @@ its sender.
 
 @examples[#:eval ev
           #:label #f
-          (signed-transaction-sender (transaction-info->signed-transaction legacy-tx))]
+          (signed-transaction-sender
+           (transaction-info->signed-transaction legacy-tx))]
 
 @racket[eth-fee-history] gives, for each block, the priority fee paid at the 25th and 75th
 percentiles of gas.  Its base fees have one entry more than its blocks: the last is the next

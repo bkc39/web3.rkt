@@ -40,7 +40,8 @@ Impersonated, the stranger sends 7 to @racket[store].
 @examples[#:eval ev
           #:label #f
           (anvil-impersonate-account stranger)
-          (receipt-succeeded? (send-transaction/receipt stranger store #:data (word->bytes 7)))
+          (receipt-succeeded?
+           (send-transaction/receipt stranger store #:data (word->bytes 7)))
           (anvil-stop-impersonating-account stranger)
           (stored-value)]
 
