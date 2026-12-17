@@ -12,3 +12,4 @@
 @include-section["guide/accounts.scrbl"]
 @include-section["guide/anvil.scrbl"]
 @include-section["guide/mainnet.scrbl"]
+@include-section["guide/under-the-hood.scrbl"]

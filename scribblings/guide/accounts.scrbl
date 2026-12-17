@@ -61,27 +61,6 @@ address and nonce, which is what @racket[create-address] computes.
 
 See @filepath{examples/10-rlp.rkt}.
 
-@section[#:tag "guide-units"]{Units}
-
-Amounts of ether are exact integers of wei: a gwei is 10@superscript{9} wei and an ether
-10@superscript{18}.  @racket[ether->wei] and @racket[gwei->wei] read an amount written as a decimal
-string or given as an exact number, and @racket[wei->string] writes one back.
-
-@examples[#:eval units-eval
-          (ether->wei "1.5")
-          (gwei->wei 30)
-          (wei->string (* 21000 (gwei->wei 30)))]
-
-Nothing is rounded.  An amount finer than one wei is refused, and so is a flonum, which cannot
-hold most decimal amounts exactly.
-
-@examples[#:eval units-eval
-          (ether->wei 3/2)
-          (eval:error (ether->wei "0.0000000000000000001"))
-          (eval:error (ether->wei 1.5))]
-
-See @filepath{examples/11-units.rkt}.
-
 @section[#:tag "guide-transactions"]{Transactions}
 
 A transaction is built from its fields, signed with a secret key, and sent to a node as raw
