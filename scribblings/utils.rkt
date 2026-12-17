@@ -39,10 +39,12 @@
                      (only-in compiler/cm-accomplice register-external-file)
                      (only-in "logged-eval.rkt" chapter-log docs-mode record-command))
          (only-in racket/sandbox
+                  get-output
                   sandbox-eval-limits
                   sandbox-memory-limit
                   sandbox-path-permissions
                   sandbox-security-guard)
+         (only-in racket/string string-split)
          scribble/example
          scribble/manual
          syntax/parse/define
@@ -98,6 +100,7 @@
          hash-argument-contract
          hash-string-contract
          make-anvil-eval
+         module-example
          results-eval
          rlp-eval
          send-eval
@@ -227,6 +230,27 @@
                     (chapter-log chapter)
                     live-anvil-eval
                     #:recorded-with anvil-version))
+
+;; The module shown is the module evaluated, so a require it lacks fails the recording.
+(define-syntax-parse-rule (module-example #:eval ev:expr first-form form ...)
+  ;; racketmod lays the #lang line out by its source location: the line above the first form.
+  #:with lang (datum->syntax #'here
+                             'racket/base
+                             (vector (syntax-source #'first-form)
+                                     (sub1 (syntax-line #'first-form))
+                                     (syntax-column #'first-form)
+                                     (sub1 (syntax-position #'first-form))
+                                     1))
+  (list (racketmod lang first-form form ...)
+        (module-output ev '(module program racket/base first-form form ...))))
+
+(define (module-output ev module-form)
+  (get-output ev)
+  (ev module-form)
+  (ev '(require 'program))
+  (nested #:style 'code-inset
+          (tabular (for/list ([line (in-list (string-split (get-output ev) "\n"))])
+                     (list (racketoutput (literal line)))))))
 
 (define hash-string-contract (racket (and/c string? #px"^0x[0-9a-f]{64}$")))
 (define hash-argument-contract (racket (and/c string? #px"^0x[0-9a-fA-F]{64}$")))
