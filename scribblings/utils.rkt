@@ -39,12 +39,12 @@
                      (only-in compiler/cm-accomplice register-external-file)
                      (only-in "logged-eval.rkt" chapter-log docs-mode record-command))
          (only-in racket/sandbox
+                  get-error-output
                   get-output
                   sandbox-eval-limits
                   sandbox-memory-limit
                   sandbox-path-permissions
                   sandbox-security-guard)
-         (only-in racket/string string-split)
          scribble/example
          scribble/manual
          syntax/parse/define
@@ -231,26 +231,44 @@
                     live-anvil-eval
                     #:recorded-with anvil-version))
 
-;; The module shown is the module evaluated, so a require it lacks fails the recording.
-(define-syntax-parse-rule (module-example #:eval ev:expr first-form form ...)
+(begin-for-syntax
   ;; racketmod lays the #lang line out by its source location: the line above the first form.
-  #:with lang (datum->syntax #'here
-                             'racket/base
-                             (vector (syntax-source #'first-form)
-                                     (sub1 (syntax-line #'first-form))
-                                     (syntax-column #'first-form)
-                                     (sub1 (syntax-position #'first-form))
-                                     1))
-  (list (racketmod lang first-form form ...)
-        (module-output ev '(module program racket/base first-form form ...))))
+  (define (lang-above form)
+    (datum->syntax #'here
+                   'racket/base
+                   (vector (syntax-source form)
+                           (sub1 (syntax-line form))
+                           (syntax-column form)
+                           (sub1 (syntax-position form))
+                           1)))
 
-(define (module-output ev module-form)
+  (define (file->module-name file)
+    (string->symbol (regexp-replace #rx"[.]rkt$" (syntax-e file) ""))))
+
+(define-syntax-parse-rule (module-example #:eval ev:expr #:file file:str first-form form ...)
+  #:with lang (lang-above #'first-form)
+  #:with name (datum->syntax #'here (file->module-name #'file))
+  (cons (racketmod #:file file lang first-form form ...)
+        (module-output ev '(module name lang first-form form ...) 'name)))
+
+(define (module-output ev module-form name)
   (get-output ev)
+  (get-error-output ev)
   (ev module-form)
-  (ev '(require 'program))
-  (nested #:style 'code-inset
-          (tabular (for/list ([line (in-list (string-split (get-output ev) "\n"))])
-                     (list (racketoutput (literal line)))))))
+  (ev `(require ',name))
+  (define lines
+    (append (output-lines (get-output ev) racketoutput)
+            (output-lines (get-error-output ev) racketerror)))
+  (if (null? lines)
+      '()
+      (list (nested #:style 'code-inset (tabular (map list lines))))))
+
+(define (output-lines text style)
+  (for/list ([line (in-lines (open-input-string text))])
+    (for/list ([piece (in-list (regexp-match* #px" +|[^ ]+" line))])
+      (if (char=? (string-ref piece 0) #\space)
+          (hspace (string-length piece))
+          (style (literal piece))))))
 
 (define hash-string-contract (racket (and/c string? #px"^0x[0-9a-f]{64}$")))
 (define hash-argument-contract (racket (and/c string? #px"^0x[0-9a-fA-F]{64}$")))

@@ -157,14 +157,12 @@
                   `((make-string 81 #\x) (values ,(format "~s\n" (make-string 81 #\x))) "" "")
                   `((display "short") (values "") ,(make-string 81 #\y) "")
                   `((car 1) (raise ,(string-append "car: short\n" (make-string 82 #\z))) "" ""))
+      (define (shows width expr)
+        (format "~a shows a line of ~a characters for ~s" log width expr))
       (check-equal? (wide-lines log)
-                    (list (format "~a shows a line of 83 characters for ~s"
-                                  log
-                                  '(make-string 81 #\x))
-                          (format "~a shows a line of 81 characters for ~s"
-                                  log
-                                  '(display "short"))
-                          (format "~a shows a line of 82 characters for ~s" log '(car 1))))))
+                    (list (shows 83 '(make-string 81 #\x))
+                          (shows 81 '(display "short"))
+                          (shows 82 '(car 1))))))
 
   (test-case "a log recorded with another anvil fails a strict comparison"
     (with-temporary-directory (dir)

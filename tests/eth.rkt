@@ -545,6 +545,13 @@
     (check-equal? (call-mocked eth-coinbase '() "eth_coinbase" wrong-checksum)
                   `(,checksummed (("eth_coinbase")))))
 
+  (test-case "eth-get-logs gives an address as the node spelt it"
+    (define lowercase (string-downcase checksummed))
+    (match-define (list logs _)
+      (call-mocked eth-get-logs (list a-query) "eth_getLogs"
+                   (list (hash-set a-log 'address lowercase))))
+    (check-equal? (map (lambda (log) (hash-ref log 'address)) logs) (list lowercase)))
+
   (define object-endpoints
     `([,eth-call (,a-tx "latest") transaction]
       [,eth-estimate-gas (,a-tx) transaction]

@@ -1,7 +1,7 @@
 (recorded-with "anvil/v1.8.4")
 ((match-define (list alice bob _ ...) (eth-accounts)) (values "") "" "")
-((define mock (mock-provider (hash "eth_chainId" "0x1"))) (values "") "" "")
 ((eth-chain-id) (values "31337\n") "" "")
+((define mock (mock-provider (hash "eth_chainId" "0x1"))) (values "") "" "")
 ((eth-chain-id #:provider mock) (values "1\n") "" "")
 ((with-provider mock (eth-chain-id)) (values "1\n") "" "")
 ((rpc-call "eth_chainId" '()) (values "\"0x7a69\"\n") "" "")
@@ -18,10 +18,9 @@
  (values "9998999958000000000000\n")
  ""
  "")
-((define typo (string-append "0xF" (substring alice 3))) (values "") "" "")
-((eth-get-balance typo)
+((eth-get-balance "0xf39fd6e51aad88F6F4ce6aB8827279cffFb92266")
  (raise
-  "eth-get-balance: not an address: mixed case that is not its EIP-55 checksum\n  argument: 1st\n  given: \"0xF39Fd6e51aad88F6F4ce6aB8827279cffFb92266\"\n  blaming: top-level")
+  "eth-get-balance: not an address: mixed case that is not its EIP-55 checksum\n  argument: 1st\n  given: \"0xf39fd6e51aad88F6F4ce6aB8827279cffFb92266\"\n  blaming: top-level")
  ""
  "")
 ((receipt-transaction-hash receipt)
@@ -52,23 +51,5 @@
   ((exn:fail:web3:rpc? exn:fail:web3:rpc-code))
   (rpc-call "eth_noSuchMethod" '()))
  (values "-32601\n")
- ""
- "")
-((define echo "0x0000000000000000000000000000000000000ec0") (values "") "" "")
-((anvil-set-code echo "0x365f5f37365ffd") (values "") "" "")
-((define reverted
-   (with-handlers
-    ((exn:fail:web3:rpc? values))
-    (eth-call
-     (hasheq 'to echo 'data (encode-call "Error(string)" "too late")))))
- (values "")
- ""
- "")
-((exn-message reverted)
- (values "\"eth_call: execution reverted: too late\"\n")
- ""
- "")
-((abi-revert->string (rpc-exn->revert reverted))
- (values "\"Error(\\\"too late\\\")\"\n")
  ""
  "")

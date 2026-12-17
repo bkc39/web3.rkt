@@ -290,7 +290,8 @@ The signed, serialized transaction, or @racket[#f] for an unknown one; see
          (listof hash?)]{
 The logs matching @racket[filter], a hash table with keys such as
 @racket['address], @racket['topics], @racket['fromBlock] and
-@racket['toBlock].}
+@racket['toBlock], as the node's JSON.  @racket[get-logs] and @racket[receipt-logs] give
+@racket[log?] values.}
 
 @defproc[(wait-for-receipt [tx-hash #,hash-argument-contract]
                            [#:timeout timeout real? 30.0]

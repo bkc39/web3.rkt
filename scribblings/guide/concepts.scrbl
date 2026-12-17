@@ -4,8 +4,8 @@
 @title[#:tag "concepts"]{Concepts}
 @(define ev (make-anvil-eval "guide-concepts"))
 
-This chapter covers what every later chapter assumes: how a program reaches a node, which block
-it reads, and what amounts, addresses, records and errors look like in Racket.
+This chapter covers what the later ones assume: providers, units, blocks, addresses, records and
+errors.
 
 @itemlist[
  @item{A @deftech{provider} is a connection to a node.  @racket[url->http-provider] makes one from
@@ -19,18 +19,26 @@ it reads, and what amounts, addresses, records and errors look like in Racket.
 @secref["conventions"] lists the rules every procedure follows.  The examples here run against
 one anvil, with its first two accounts as alice and bob.
 
+@examples[#:eval ev
+          #:label #f
+          (match-define (list alice bob _ ...) (eth-accounts))]
+
 @section[#:tag "guide-providers"]{Providers and Endpoints}
 
 An endpoint is named after its method: @tt{eth_getBalance} is @racket[eth-get-balance].  It sends
-to @racket[current-provider], here the anvil, unless given @racket[#:provider];
-@racket[with-provider] makes another provider current while its body runs.  @racket[mock] is a
-@racket[mock-provider], which answers from a table.
+to @racket[current-provider], here the anvil.
 
 @examples[#:eval ev
           #:label #f
-          (match-define (list alice bob _ ...) (eth-accounts))
+          (eth-chain-id)]
+
+Given @racket[#:provider], an endpoint sends there instead, and @racket[with-provider] makes
+another provider current while its body runs.  @racket[mock] is a @racket[mock-provider], which
+answers from a table.
+
+@examples[#:eval ev
+          #:label #f
           (define mock (mock-provider (hash "eth_chainId" "0x1")))
-          (eth-chain-id)
           (eth-chain-id #:provider mock)
           (with-provider mock
             (eth-chain-id))]
@@ -42,20 +50,6 @@ to @racket[current-provider], here the anvil, unless given @racket[#:provider];
           (rpc-call "eth_chainId" '())]
 
 See @filepath{examples/00-provider.rkt}.
-
-@section[#:tag "guide-block-arguments"]{Blocks}
-
-A read of state takes its block last, @racket["latest"] when it is left out.  A block is a number
-or a tag such as @racket["earliest"] or @racket["pending"].
-
-@examples[#:eval ev
-          #:label #f
-          (define before (eth-block-number))
-          (define receipt
-            (send-transaction/receipt alice bob #:value (ether->wei 1)))
-          (eth-get-balance bob before)
-          (eth-get-balance bob)
-          (eth-get-balance bob "earliest")]
 
 @section[#:tag "guide-units"]{Numbers and Units}
 
@@ -80,29 +74,48 @@ hold most decimal amounts exactly.
 
 See @filepath{examples/11-units.rkt}.
 
+@section[#:tag "guide-block-arguments"]{Blocks}
+
+A read of state takes its block last, @racket["latest"] when it is left out.  A block is a number
+or a tag such as @racket["earliest"] or @racket["pending"].  Here alice sends bob one ether between
+two reads of his balance.
+
+@examples[#:eval ev
+          #:label #f
+          (define before (eth-block-number))
+          (define receipt
+            (send-transaction/receipt alice bob #:value (ether->wei 1)))
+          (eth-get-balance bob before)
+          (eth-get-balance bob)
+          (eth-get-balance bob "earliest")]
+
 @section[#:tag "guide-addresses"]{Addresses, Hashes and Bytes}
 
-Addresses come back in their EIP-55 checksum.  Any valid spelling goes in: all lowercase, all
-uppercase or the checksum.
+@racket[eth-accounts] and records give addresses in their EIP-55 checksum.  Any valid spelling
+goes in: all lowercase, all uppercase or the checksum.
 
 @examples[#:eval ev
           #:label #f
           alice
           (eth-get-balance (string-downcase alice))]
 
-A mixed-case address whose checksum is wrong is refused, since it is likely a typo.
+A mixed-case address whose checksum is wrong is refused, since it is likely a typo.  This one is
+alice's with its first @tt{F} in lowercase.
 
 @examples[#:eval ev
           #:label #f
-          (define typo (string-append "0xF" (substring alice 3)))
-          (eval:error (eth-get-balance typo))]
+          (eval:error (eth-get-balance "0xf39fd6e51aad88F6F4ce6aB8827279cffFb92266"))]
 
-Hashes are strings.  Data is bytes, and a storage word is read as a number with
-@racket[bytes->natural].
+Hashes are strings, such as the hash of alice's transfer to bob.
 
 @examples[#:eval ev
           #:label #f
-          (receipt-transaction-hash receipt)
+          (receipt-transaction-hash receipt)]
+
+Data is bytes, and a storage @tech{word} is read as a number with @racket[bytes->natural].
+
+@examples[#:eval ev
+          #:label #f
           (define vault "0x000000000000000000000000000000000000beef")
           (anvil-set-storage-at vault 0 42)
           (eth-get-storage-at vault 0)
@@ -110,7 +123,8 @@ Hashes are strings.  Data is bytes, and a storage word is read as a number with
 
 @section[#:tag "guide-records"]{Records and JSON}
 
-A receipt, a block or a transaction on chain is a value read through accessors.
+The receipt of that transfer is a record, read through accessors, as are blocks and transactions
+on chain.
 
 @examples[#:eval ev
           #:label #f
@@ -118,32 +132,36 @@ A receipt, a block or a transaction on chain is a value read through accessors.
           (receipt-from receipt)
           (receipt-gas-used receipt)]
 
-@racket[receipt->jsexpr] gives the node's own object, which must not be mutated.  A receipt that
-does not exist yet is @racket[#f].
+@racket[receipt->jsexpr] gives the node's own object.  A receipt that does not exist yet is
+@racket[#f].
 
 @examples[#:eval ev
           #:label #f
           (hash-ref (receipt->jsexpr receipt) 'gasUsed)
           (eth-get-transaction-receipt (string-append "0x" (make-string 64 #\0)))]
 
-Results with no record of their own, such as access lists and filter changes, stay hash tables
-as @racketmodname[json] reads them.
-
 @section[#:tag "guide-errors"]{Errors}
+
+Every failure of the library is an @racket[exn:fail:web3], and its subtypes say what happened.
 
 @tabular[#:style 'boxed
          #:sep @hspace[2]
          (list (list @bold{What happened} @bold{Raised})
-               (list "The node refused the request"
+               (list "The node refused the request, or a call or gas estimate reverted"
                      @racket[exn:fail:web3:rpc])
-               (list "A call or transaction reverted"
-                     @racket[exn:fail:web3:rpc])
+               (list "A mined transaction failed"
+                     @racket[exn:fail:web3:transaction])
                (list "The exchange with the node failed"
                      @racket[exn:fail:web3:transport])
                (list "The node answered with an HTTP error"
                      @racket[exn:fail:web3:http])
-               (list "An argument was refused before anything was sent"
-                     @racket[exn:fail:contract:blame]))]
+               (list "A send was handed over and its outcome is not known"
+                     @racket[exn:fail:web3:sent]))]
+
+An HTTP error whose body is a JSON-RPC error is an @racket[exn:fail:web3:rpc:http], a kind of
+@racket[exn:fail:web3:rpc].  An argument is refused before anything is sent, with
+@racket[exn:fail:contract] (its @racket[exn:fail:contract:blame] subtype from a contract) or the
+module's own exception, such as @racket[exn:fail:web3:units] above.
 
 A node refuses a method it lacks with code @racket[-32601].
 
@@ -152,20 +170,6 @@ A node refuses a method it lacks with code @racket[-32601].
           (with-handlers ([exn:fail:web3:rpc? exn:fail:web3:rpc-code])
             (rpc-call "eth_noSuchMethod" '()))]
 
-The code at @racket[echo] reverts with whatever data it is called with.  A revert's payload is in
-@racket[exn:fail:web3:rpc-data], and @racket[rpc-exn->revert] decodes it.
-
-@examples[#:eval ev
-          #:label #f
-          (define echo "0x0000000000000000000000000000000000000ec0")
-          (anvil-set-code echo "0x365f5f37365ffd")
-          (define reverted
-            (with-handlers ([exn:fail:web3:rpc? values])
-              (eth-call (hasheq 'to echo
-                                'data (encode-call "Error(string)" "too late")))))
-          (exn-message reverted)
-          (abi-revert->string (rpc-exn->revert reverted))]
-
-@secref["provider-errors"] has the fields of each.
+@secref["guide-contracts"] decodes a revert.
 
 @(close-eval ev)

@@ -4,7 +4,6 @@
          (only-in racket/file file->string)
          racket/match
          (only-in racket/path path-has-extension? path-only)
-         (only-in racket/string string-split string-trim)
          rackunit
          (only-in scribble/example make-base-eval))
 
@@ -28,10 +27,10 @@
                               blocks expectations))))
 
 (define (manual-examples evaluator)
-  (define manual (manual-text))
-  (define start (pregexp (string-append "@examples\\[#:eval " (regexp-quote evaluator) "\\s")))
-  (for/list ([position (in-list (regexp-match-positions* start manual))])
-    (example-forms (open-input-string (substring manual (cdr position))))))
+  (for/list ([block (in-list (code-blocks 'manual (manual-text)))]
+             #:when (and (equal? (code-block-kind block) "examples")
+                         (eq? (hash-ref (code-block-options block) '#:eval #f) evaluator)))
+    (map (lambda (stx) (evaluated-form (syntax->datum stx))) (code-block-forms block))))
 
 (define include-section #px"@include-section\\[\"([^\"]+)\"\\]")
 
@@ -59,17 +58,6 @@
              #:when (path-has-extension? path #".scrbl"))
     (simplify-path path)))
 
-(define (example-forms in)
-  (regexp-match #px"^\\s*" in)
-  (match (peek-char in)
-    [#\] '()]
-    [_ (cons (unwrap-error (read in)) (example-forms in))]))
-
-(define (unwrap-error form)
-  (match form
-    [`(eval:error ,inner) inner]
-    [_ form]))
-
 (define (outcome ev form)
   (with-handlers ([exn:fail? values])
     (ev form)))
@@ -93,48 +81,90 @@
         (exn-message result)
         name))]))
 
-(define example-block #px"@(examples|module-example)\\[")
+;; options maps a keyword to its value, or to #t for a keyword that takes none.
+(struct code-block (kind options forms))
 
-;; A form is typeset from its own column; `examples` puts "> " before it.
-(define (wide-example-lines path #:width [width 76])
-  (define text (file->string path))
-  (for*/list ([block (in-list (regexp-match-positions* example-block text #:match-select values))]
-              [stx (in-list (example-syntaxes path text (cdar block)))]
-              [widest (in-value (widest-line text stx (block-prompt text block)))]
-              #:when (> widest width))
-    (format "~a: a line of ~a characters in ~.s" path widest (syntax->datum stx))))
+(define code-block-start #px"@(examples|module-example|racketblock|racketmod)\\[")
 
-(define (block-prompt text block)
-  (match-define (list _ (cons start end)) block)
-  (if (equal? (substring text start end) "examples") 2 0))
+(define flag-keywords
+  '(#:once #:no-inset #:no-prompt #:result-only #:no-result #:hidden #:preserve-source-locations))
 
-(define (example-syntaxes path text start)
-  (define in (open-input-string text))
-  (port-count-lines! in)
-  (read-string start in)
-  (let loop ()
-    (regexp-match #px"^(?:\\s|;[^\n]*)*" in)
-    (match (peek-char in)
-      [#\] '()]
-      [_
-       (define stx (read-syntax path in))
-       (cond
-         [(keyword? (syntax-e stx))
-          (read-syntax path in)
-          (loop)]
-         [else (cons (unwrap-error-syntax stx) (loop))])])))
+(define (code-blocks source text)
+  (for/list ([found (in-list (regexp-match-positions* code-block-start text
+                                                      #:match-select values))])
+    (match-define (list (cons _ start) (cons kind-start kind-end)) found)
+    (define in (open-input-string text))
+    (port-count-lines! in)
+    (read-string start in)
+    (read-block-items (substring text kind-start kind-end) source in)))
 
-(define (unwrap-error-syntax stx)
+(define (read-block-items kind source in)
+  (let loop ([options (hasheq)] [forms '()])
+    (regexp-match #px"^(?:\\s|;[^\n]*|#\\|.*?\\|#)*" in)
+    (define stx (and (not (equal? (peek-char in) #\])) (read-syntax source in)))
+    (define datum (and stx (syntax-e stx)))
+    (cond
+      [(not stx) (code-block kind options (reverse forms))]
+      [(memq datum flag-keywords) (loop (hash-set options datum #t) forms)]
+      [(keyword? datum)
+       (loop (hash-set options datum (syntax->datum (read-syntax source in))) forms)]
+      [else (loop options (cons stx forms))])))
+
+(define (evaluated-form form)
+  (match form
+    [`(eval:error ,inner) inner]
+    [`(eval:alts ,_shown ,evaluated) evaluated]
+    [`(eval:check ,inner ,_expected) inner]
+    [_ form]))
+
+(define (shown-form stx)
   (match (syntax->list stx)
-    [(list (app syntax-e 'eval:error) inner) inner]
+    [(list (app syntax-e (or 'eval:error 'eval:alts 'eval:check)) shown _ ...) shown]
     [_ stx]))
 
+(define width-limit 76)
+(define prompt-width 2)
+
+(define (prompt-of block)
+  (match block
+    [(code-block "examples" options _) (if (hash-ref options '#:no-prompt #f) 0 prompt-width)]
+    [_ 0]))
+
+;; A form is typeset from its own column, each part at its source column, and a string
+;; literal on one line, however many lines it spans in the source.
+(define (wide-example-lines path)
+  (define text (file->string path))
+  (for*/list ([block (in-list (code-blocks path text))]
+              [stx (in-list (map shown-form (code-block-forms block)))]
+              [widest (in-value (widest-line text stx (prompt-of block)))]
+              #:when (> widest width-limit))
+    (format "~a: a line of ~a characters in ~.s" path widest (syntax->datum stx))))
+
 (define (widest-line text stx prompt)
-  (define start (sub1 (syntax-position stx)))
-  (define column (syntax-column stx))
-  (define source
-    (string-append (make-string column #\space)
-                   (substring text start (+ start (syntax-span stx)))))
+  (define origin (syntax-column stx))
   (for/fold ([widest 0])
-            ([line (in-list (string-split source "\n" #:trim? #f))])
-    (max widest (+ prompt (- (string-length (string-trim line #:left? #f)) column)))))
+            ([token (in-list (tokens stx))])
+    (match-define (cons start width) token)
+    (max widest (+ prompt (- (+ (column-at text start) width) origin)))))
+
+;; Each atom and each closing delimiter, as its start in the text and its typeset width.
+(define (tokens stx)
+  (define start (sub1 (syntax-position stx)))
+  (match (syntax-e stx)
+    [(? string? s) (list (cons start (string-length (format "~s" s))))]
+    [(or (? pair? items) (? vector? (app vector->list items)))
+     (cons (cons (+ start (syntax-span stx) -1) 1)
+           (apply append (map tokens (improper->list items))))]
+    [_ (list (cons start (syntax-span stx)))]))
+
+(define (improper->list items)
+  (match items
+    [(cons item rest) (cons item (improper->list rest))]
+    ['() '()]
+    [last (list last)]))
+
+(define (column-at text index)
+  (let loop ([i index])
+    (if (or (zero? i) (char=? (string-ref text (sub1 i)) #\newline))
+        (- index i)
+        (loop (sub1 i)))))

@@ -62,7 +62,7 @@
        (value ,sent-hash))))
 
   (test-case "M1: the manual's sending examples give what the manual shows"
-    (check-manual-examples "send-eval" expectations))
+    (check-manual-examples 'send-eval expectations))
 
   (test-case "M2: the manual's exn:fail:web3:fill reasons are the ones raised"
     (define manual (manual-text))

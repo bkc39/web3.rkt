@@ -1,17 +1,16 @@
 #lang scribble/manual
 @(require "../utils.rkt")
 
-@(define provider-guide-eval (make-base-eval '(require racket/generic racket/match web3)))
-
 @title[#:tag "under-the-hood"]{Under the Hood}
 @(define ev (make-anvil-eval "guide-under-the-hood"))
+@(define provider-guide-eval (make-base-eval '(require racket/generic racket/match web3)))
 
-This chapter extends the library from below: endpoints and providers of your own.
+This chapter adds endpoints and providers of your own.
 
 @section[#:tag "guide-endpoints"]{Defining an Endpoint}
 
-@racket[define-jsonrpc-endpoint] defines an endpoint for a method this library lacks, with
-contracts on its arguments and a conversion of its result.
+@racket[define-jsonrpc-endpoint] defines an endpoint for a method this library lacks.  Each
+argument is a contract and its encoder, and the result goes through @racket[#:result-transform].
 
 @examples[#:eval ev
           #:label #f
@@ -42,8 +41,7 @@ code that calls a node without one.  An entry is a result, or a procedure of the
              (define (provider-close provider)
                (inner-close (logging-inner provider)))])]
 
-The mock holds one balance and refuses every call.  A method its table lacks raises
-@racket[exn:fail:web3:rpc] with code @racket[-32601].
+The mock holds alice's balance and refuses @tt{eth_call}.
 
 @examples[#:eval provider-guide-eval
           #:label #f
@@ -53,14 +51,14 @@ The mock holds one balance and refuses every call.  A method its table lacks rai
           (define (balance-of params)
             (match-define (list address _block) params)
             (hash-ref balances address "0x0"))
-          (define (refuse-call params)
+          (define (refuse-call _params)
             (raise-rpc-error "eth_call" 3 "execution reverted" "0x"))
           (define node
             (mock-provider (hash "eth_chainId" "0x7a69"
                                  "eth_getBalance" balance-of
                                  "eth_call" refuse-call)))]
 
-Every request through the wrapper is logged, then answered by the mock, which records it.
+@racket[mock-provider-calls] keeps every request the mock received, with its params.
 
 @examples[#:eval provider-guide-eval
           #:label #f
@@ -75,4 +73,5 @@ Every request through the wrapper is logged, then answered by the mock, which re
 
 See @filepath{examples/03-custom-providers.rkt}.
 
+@(close-eval provider-guide-eval)
 @(close-eval ev)
