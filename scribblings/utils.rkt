@@ -38,7 +38,10 @@
          (for-syntax racket/base
                      (only-in compiler/cm-accomplice register-external-file)
                      (only-in "logged-eval.rkt" chapter-log docs-mode record-command))
+         ;; whole-module: define-runtime-path needs bindings only-in strips
+         racket/runtime-path
          (only-in racket/sandbox
+                  call-in-sandbox-context
                   get-error-output
                   get-output
                   sandbox-eval-limits
@@ -105,6 +108,7 @@
          rlp-eval
          send-eval
          signer-eval
+         token-directory
          transaction-eval
          units-eval)
 
@@ -202,8 +206,11 @@
                             'proof
                             '("0xe3a120c2575a0e9e593c00f959f8c92f12db2869c3395a3b0502d05e2516446f71f85b63")))))))
 
+;; Where Token.json is, so that the Guide's (define-contract token #:file "Token.json") finds it.
+(define-runtime-path token-directory "../examples/contracts/out/Token.sol")
+
 ;; A fixed start time and one second between blocks make every recording the same.
-(define (live-anvil-eval)
+(define (live-anvil-eval directory)
   (define ev
     (parameterize ([sandbox-memory-limit #f]
                    [sandbox-eval-limits #f]
@@ -212,12 +219,16 @@
       (make-base-eval '(require racket/list racket/match web3))))
   (ev '(current-provider (anvil-provider (start-anvil #:args '("--timestamp" "1767225600")))))
   (ev '(rpc-call "anvil_setBlockTimestampInterval" '(1)))
+  (when directory
+    (call-in-sandbox-context ev (lambda () (current-directory directory))))
   ev)
 
 (define (anvil-version ev)
   (ev '(rpc-call "web3_clientVersion" '())))
 
-(define-syntax-parse-rule (make-anvil-eval chapter:str)
+(define-syntax-parse-rule (make-anvil-eval chapter:str
+                                           (~optional (~seq #:directory directory:expr)
+                                                      #:defaults ([directory #'#f])))
   #:do [(define log (chapter-log (syntax-e #'chapter)))
         (when (file-exists? log)
           (register-external-file log))]
@@ -228,7 +239,7 @@
                       (syntax-e #'chapter))
   (make-logged-eval (docs-mode)
                     (chapter-log chapter)
-                    live-anvil-eval
+                    (lambda () (live-anvil-eval directory))
                     #:recorded-with anvil-version))
 
 (begin-for-syntax
