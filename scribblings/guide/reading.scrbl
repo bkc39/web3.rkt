@@ -20,7 +20,7 @@ A node such as anvil holds keys for the accounts @racket[eth-accounts] lists and
 
 @racket[send-transaction/receipt] sends a transaction from one of them, its fields given as
 keywords, and returns its receipt once it is mined; @racket[send-transaction] returns its hash at
-once.  The node signs with alice's key and gives the transaction her next nonce.  Here alice sends
+once.  The node signs with alice's key and gives the transaction alice's next nonce.  Here alice sends
 bob one ether.
 
 @examples[#:eval ev
