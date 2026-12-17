@@ -4,12 +4,14 @@
          (only-in racket/file file->string)
          racket/match
          (only-in racket/path path-has-extension? path-only)
+         (only-in racket/string string-split string-trim)
          rackunit
          (only-in scribble/example make-base-eval))
 
 (provide check-manual-blocks
          check-manual-examples
-         manual-text)
+         manual-text
+         wide-example-lines)
 
 (define (check-manual-blocks blocks)
   (define ev (make-base-eval '(require web3 (only-in keccak keccak256))))
@@ -90,3 +92,49 @@
         (pregexp (format "^~a: contract violation" (regexp-quote (symbol->string who))))
         (exn-message result)
         name))]))
+
+(define example-block #px"@(examples|module-example)\\[")
+
+;; A form is typeset from its own column; `examples` puts "> " before it.
+(define (wide-example-lines path #:width [width 76])
+  (define text (file->string path))
+  (for*/list ([block (in-list (regexp-match-positions* example-block text #:match-select values))]
+              [stx (in-list (example-syntaxes path text (cdar block)))]
+              [widest (in-value (widest-line text stx (block-prompt text block)))]
+              #:when (> widest width))
+    (format "~a: a line of ~a characters in ~.s" path widest (syntax->datum stx))))
+
+(define (block-prompt text block)
+  (match-define (list _ (cons start end)) block)
+  (if (equal? (substring text start end) "examples") 2 0))
+
+(define (example-syntaxes path text start)
+  (define in (open-input-string text))
+  (port-count-lines! in)
+  (read-string start in)
+  (let loop ()
+    (regexp-match #px"^(?:\\s|;[^\n]*)*" in)
+    (match (peek-char in)
+      [#\] '()]
+      [_
+       (define stx (read-syntax path in))
+       (cond
+         [(keyword? (syntax-e stx))
+          (read-syntax path in)
+          (loop)]
+         [else (cons (unwrap-error-syntax stx) (loop))])])))
+
+(define (unwrap-error-syntax stx)
+  (match (syntax->list stx)
+    [(list (app syntax-e 'eval:error) inner) inner]
+    [_ stx]))
+
+(define (widest-line text stx prompt)
+  (define start (sub1 (syntax-position stx)))
+  (define column (syntax-column stx))
+  (define source
+    (string-append (make-string column #\space)
+                   (substring text start (+ start (syntax-span stx)))))
+  (for/fold ([widest 0])
+            ([line (in-list (string-split source "\n" #:trim? #f))])
+    (max widest (+ prompt (- (string-length (string-trim line #:left? #f)) column)))))
