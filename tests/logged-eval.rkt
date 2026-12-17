@@ -269,5 +269,11 @@
 
   (test-case "recording a chapter no file uses names the chapters"
     (parameterize ([current-anvil-path "anvil"])
-      (check-exn #rx"^record: no chapter records \"nowhere\"; the chapters are \\(\"guide-anvil\" "
+      (define chapters (sort (hash-keys (anvil-chapters)) string<?))
+      (check-exn (regexp (string-append "^"
+                                        (regexp-quote
+                                         (format "record: no chapter records ~s; the chapters are ~s"
+                                                 "nowhere"
+                                                 chapters))
+                                        "$"))
                  (lambda () (record-chapters '("nowhere")))))))
