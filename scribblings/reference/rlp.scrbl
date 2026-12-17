@@ -5,6 +5,8 @@
 
 @defmodule[web3/rlp]
 
+@guide-introduction["guide-rlp"]
+
 The @hyperlink["https://ethereum.org/en/developers/docs/data-structures-and-encoding/rlp/"]{RLP}
 serialization.  An item is a byte string or a list of items; integers are written as scalars.
 

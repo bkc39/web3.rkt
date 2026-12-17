@@ -10,6 +10,7 @@
            web3
            (submod web3/contract internal)
            "abi-gen.rkt"
+           (only-in "helpers/manual.rkt" check-manual-examples)
            "helpers/mock.rkt"
            "modules.rkt"
            "util.rkt")
@@ -466,22 +467,15 @@
                                        #:errors '() #:provider (current-provider)))))))
 
   (test-case "the manual's examples give what it shows"
-    (define node
-      (mock-provider (hash "eth_call" (bytes->hex-string (abi-encode '(string uint8) '("Token" 18))))))
-    (check-equal? (call-with-values (lambda () (contract-call token "meta()(string,uint8)" #:provider node))
-                                    list)
-                  '("Token" 18))
-    (define refusing
-      (mock-provider (lambda (method _params)
-                       (raise-rpc-error method 3 "execution reverted"
-                                        (bytes->hex-string (encode-call insufficient-balance 0 5))))))
-    (check-exn #rx"^eth_call: reverted with InsufficientBalance[(]0, 5[)]$"
-               (lambda ()
-                 (contract-call token "transfer(address,uint256)(bool)" token 5
-                                #:errors (list insufficient-balance) #:provider refusing)))
-    (check-equal? (create-address "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266" 0) token)
-    (check-equal? (create2-address "0x0000000000000000000000000000000000000000" 0 #"\0")
-                  "0x4D1A2e2bB4F88F0250f26Ffff098B0b30B26BF38"))
+    (check-manual-examples
+     'contract-eval
+     `(((void)
+        (void)
+        (values "Token" 18)
+        (void)
+        (raises "eth_call: reverted with InsufficientBalance(0, 5)"))
+       ((value ,token))
+       ((value "0x4D1A2e2bB4F88F0250f26Ffff098B0b30B26BF38")))))
 
   (test-case "exn:fail:web3:transaction is an exn:fail:web3, not an RPC error"
     (define e (exn:fail:web3:transaction "m" (current-continuation-marks) mined #f #f))

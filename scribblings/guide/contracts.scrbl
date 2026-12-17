@@ -17,9 +17,9 @@ the contract's bytecode, which deploys it.  The token here is web3's example
 artifact beside the program, as @filepath{Token.json}.
 
 @racket[define-contract] reads the ABI when the program is compiled and binds a procedure for each
-function.  Each procedure checks its arguments against the ABI, and @secref["binding-contracts"]
-gives their names.  @racket[current-account] is the account that sends when @racket[#:from] is
-left out, here alice.
+function.  Each procedure checks its arguments against the ABI, and
+@secref["binding-contracts"] in the Reference gives their names.  @racket[current-account] is the
+account that sends when @racket[#:from] is left out, here alice.
 
 @examples[#:eval ev
           #:label #f
@@ -128,6 +128,8 @@ when the program runs from another one; @racket[#:file] is relative to the progr
             (contract-instance (file->contract-abi "Token.json") gold))
           (contract-call gold-instance 'balanceOf bob)]
 
+@secref["contract-instances"] in the Reference has the rest.
+
 @section[#:tag "guide-raw-contract"]{Contracts Without an ABI}
 
 Code with no ABI takes bytes and returns bytes.  The contract here is 8 bytes written by hand, and
@@ -172,6 +174,6 @@ A receipt does not hold a transaction's output; its call trace does, as @racket[
 
 @filepath{examples/16-raw-contract.rkt} also deploys from a signer, makes a contract halt, and
 compares the gas a send used with its estimate, @racket[intrinsic-gas] and @racket[floor-gas].
-@secref["halts"] and @secref["trace-calls"] have the rest.
+@secref["halts"] and @secref["trace-calls"] in the Reference have the rest.
 
 @(close-eval ev)

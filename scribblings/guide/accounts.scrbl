@@ -36,7 +36,8 @@ A program reads its own key from the environment and never from its source:
 @racketblock[
 (define key (hex-string->secret-key (getenv "ALICE_KEY")))]
 
-@racket[generate-secret-key] makes a new key at random.
+@racket[generate-secret-key] makes a new key at random, and @secref["account-keys"] in the
+Reference has the rest.
 
 @section[#:tag "guide-sending"]{Sending from a Signer}
 
@@ -80,7 +81,8 @@ A field given, such as @racket[#:gas-limit], is kept, and the node is not asked 
 from a signer always asks the node for its chain id, which must match a @racket[#:chain-id] given.
 
 @racket[send-transaction] takes an address or a signer.  From an address, the node signs, as in
-@secref["reading"]; from a signer, the signer signs.
+@secref["reading"]; from a signer, the signer signs.  @secref["sending"] in the Reference has the
+rest.
 
 @section[#:tag "guide-signer-contracts"]{Contracts from a Signer}
 
@@ -174,7 +176,7 @@ wallets do, and @racket[message-signed-by?] checks a signature against a message
 A fixed prefix, the message's length and the message are joined, and what is signed is a 32-byte
 hash of them.  No transaction's signed bytes start with that prefix, so a signed message cannot be
 sent as a transaction.  Nodes and contracts take a signature as 65 bytes, which
-@racket[signature->bytes] gives: see @secref["account-signatures"].
+@racket[signature->bytes] gives: see @secref["account-signatures"] in the Reference.
 
 @section[#:tag "guide-signers"]{Other Signers}
 
@@ -200,7 +202,7 @@ checked.  This one claims bob's address but signs with alice's key, and is refus
           (with-handlers ([exn:fail:web3:signer? exn:fail:web3:signer-reason])
             (signer-sign-message impostor "hello"))]
 
-@secref["signers"] has the rest, and @filepath{examples/13-signers.rkt} signs with a key and with
-an account the node holds.
+@secref["signers"] in the Reference has the rest, and @filepath{examples/13-signers.rkt} signs
+with a key and with an account the node holds.
 
 @(close-eval ev)

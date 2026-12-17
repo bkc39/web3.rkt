@@ -72,15 +72,17 @@
 
 (define (outcome ev form)
   (with-handlers ([exn:fail? values])
-    (ev form)))
+    (call-with-values (lambda () (ev form)) list)))
 
 (define (check-form ev form expectation)
   (define name (format "~s" form))
   (define result (outcome ev form))
   (match expectation
-    ['(void) (check-pred void? result name)]
-    [`(prints ,text) (check-equal? (format "~a" result) text name)]
-    [`(value ,v) (check-equal? result v name)]
+    ['(void) (check-equal? result (list (void)) name)]
+    [`(prints ,text)
+     (check-equal? (and (list? result) (map (lambda (v) (format "~a" v)) result)) (list text) name)]
+    [`(value ,v) (check-equal? result (list v) name)]
+    [`(values ,vs ...) (check-equal? result vs name)]
     [`(raises ,message)
      (check-pred exn:fail? result name)
      (when (exn:fail? result)

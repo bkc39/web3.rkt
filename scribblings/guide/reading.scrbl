@@ -33,7 +33,8 @@ sends bob one ether.
           (eth-get-transaction-count alice)
           (wei->string (eth-get-balance bob))]
 
-@secref["endpoints"] lists the endpoints; @secref["guide-sending"] signs in Racket, not on the node.
+@secref["endpoints"] in the Reference lists the endpoints; @secref["guide-sending"] signs in
+Racket, not on the node.
 
 See @filepath{examples/01-chain-state.rkt}.
 
@@ -85,7 +86,7 @@ block's.
           (fee-history-reward history)
           (fee-history-base-fee-per-gas history)]
 
-@secref["eth-transaction-info"] and @secref["eth-block"] list every field of a transaction, a
-block and a fee history.
+@secref["eth-transaction-info"] and @secref["eth-block"] in the Reference list every field of a
+transaction, a block and a fee history.
 
 @(close-eval ev)

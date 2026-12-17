@@ -75,7 +75,8 @@ The mock holds alice's balance and refuses @tt{eth_call}.
               (eth-call (hasheq 'to token 'data "0x"))))
           (length (mock-provider-calls node))]
 
-See @filepath{examples/03-custom-providers.rkt}.
+@secref["provider-writing"] in the Reference has the rest.  See
+@filepath{examples/03-custom-providers.rkt}.
 
 @section[#:tag "guide-abi"]{Encoding and Decoding}
 
@@ -143,7 +144,8 @@ stops after the first argument.
           #:label #f
           (eval:error (decode-call transfer (subbytes call-data 0 36)))]
 
-See @filepath{examples/05-abi-decode.rkt}.
+@secref["abi"] in the Reference has every type and the rest.  See
+@filepath{examples/05-abi-decode.rkt}.
 
 @section[#:tag "guide-rlp"]{Recursive Length Prefix}
 
@@ -178,7 +180,7 @@ last 20 bytes of the Keccak-256 hash of the RLP of its creator's address and non
            (bytes->hex-string (subbytes (keccak256 preimage) 12)))
           (create-address alice 1)]
 
-See @filepath{examples/10-rlp.rkt}.
+@secref["rlp"] in the Reference has the rest.  See @filepath{examples/10-rlp.rkt}.
 
 @section[#:tag "guide-transactions"]{Transactions by Hand}
 
@@ -231,6 +233,7 @@ signed it.
           (define digest (keccak256 #"hello"))
           (recover-address (sign-digest key digest) digest)]
 
+@secref["transactions"] in the Reference has the other types and the rest.
 @filepath{examples/09-accounts.rkt} signs a digest with a key made by @racket[generate-secret-key],
 and @filepath{examples/12-transactions.rkt} builds, signs and reads back a transaction of each
 type.

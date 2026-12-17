@@ -16,6 +16,7 @@
            web3
            "abi-gen.rkt"
            "bounded.rkt"
+           (only-in "helpers/manual.rkt" check-manual-examples)
            "modules.rkt"
            "util.rkt")
 
@@ -543,38 +544,38 @@
       (check-not-false (member name allowed) name)))
 
   (test-case "the manual's examples give what it shows"
-    (define balance-of (abi-function "balanceOf" (list (abi-parameter "owner" 'address)) '(uint256) 'view))
-    (check-equal? (abi-signature->string balance-of #:outputs? #t) "balanceOf(address)(uint256)")
-    (check-equal? (bytes->hex-string (function-selector balance-of)) "0x70a08231")
-    (define veiw (raised-type-error (lambda () (string->abi-item "function balanceOf(address owner) veiw returns (uint256)"))))
-    (check-regexp-match (string-append "^string->abi-item: unknown modifier veiw; expected external,"
-                                       " public, view, pure, payable or returns")
-                        (exn-message veiw))
-    (check-regexp-match #rx"at: position 34" (exn-message veiw))
-    (check-equal? (abi-item->string '(function transfer ([to address] [amount uint256]) #:returns ([#f bool])))
-                  "function transfer(address to, uint256 amount) returns (bool)")
-    (check-equal? (abi-item->sexp "constructor(string name_, uint256 supply) payable")
-                  '(constructor ([name_ string] [supply uint256]) #:payable))
-    (check-equal? (abi-item->jsexpr "error InsufficientBalance(uint256 have, uint256 want)")
-                  #hasheq((type . "error") (name . "InsufficientBalance")
-                          (inputs . (#hasheq((name . "have") (type . "uint256"))
-                                     #hasheq((name . "want") (type . "uint256"))))))
-    (define erc20
-      (contract-abi (list "function balanceOf(address owner) view returns (uint256)"
-                          "function transfer(address to, uint256 amount) returns (bool)"
-                          "event Transfer(address indexed from, address indexed to, uint256 value)")))
-    (check-equal? (format "~v" erc20) "#<contract-abi functions: balanceOf, transfer; events: Transfer>")
-    (check-equal? (bytes->hex-string (encode-call (contract-abi-function erc20 'transfer)
-                                                  "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" 250))
-                  (string-append "0xa9059cbb00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c8"
-                                 "00000000000000000000000000000000000000000000000000000000000000fa"))
-    (define nft (contract-abi (list "function safeTransferFrom(address from, address to, uint256 id)"
-                                    "function safeTransferFrom(address from, address to, uint256 id, bytes data)")))
-    (check-equal? (abi-item->string (contract-abi-function nft 'safeTransferFrom #:arity 4))
-                  "function safeTransferFrom(address from, address to, uint256 id, bytes data)")
-    (check-equal? (abi-item->string (contract-abi-function nft "safeTransferFrom(address,address,uint256)"))
-                  "function safeTransferFrom(address from, address to, uint256 id)")
-    (check-equal? (contract-abi->jsexpr (contract-abi '((function count () #:view #:returns ([#f uint256])))))
-                  (list #hasheq((type . "function") (name . "count") (inputs . ())
-                                (outputs . (#hasheq((name . "") (type . "uint256"))))
-                                (stateMutability . "view"))))))
+    (define balance-of
+      (string-append "(abi-function \"balanceOf\" (list (abi-parameter \"owner\" (abi-address)))"
+                     " (list (abi-parameter #f (abi-uint 256))) 'view)"))
+    (check-manual-examples
+     'description-eval
+     `(((void)
+        (prints ,balance-of)
+        (value "balanceOf(address)(uint256)")
+        (value "0x70a08231"))
+       ((prints ,balance-of)
+        (raises ,(string-append "string->abi-item: unknown modifier veiw; expected external,"
+                                " public, view, pure, payable or returns: \"function"
+                                " balanceOf(address owner) veiw returns (uint256)\"\n"
+                                "  at: position 34")))
+       ((value "function transfer(address to, uint256 amount) returns (bool)")
+        (value (constructor ([name_ string] [supply uint256]) #:payable)))
+       ((value #hasheq((type . "error") (name . "InsufficientBalance")
+                       (inputs . (#hasheq((name . "have") (type . "uint256"))
+                                  #hasheq((name . "want") (type . "uint256")))))))
+       ((void)
+        (prints "#<contract-abi functions: balanceOf, transfer; events: Transfer>")
+        (value ,(string-append
+                 "0xa9059cbb00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c8"
+                 "00000000000000000000000000000000000000000000000000000000000000fa")))
+       ((void)
+        (value "function safeTransferFrom(address from, address to, uint256 id, bytes data)")
+        (value "function safeTransferFrom(address from, address to, uint256 id)")
+        (raises ,(string-append "contract-abi-function: ambiguous: safeTransferFrom has 2"
+                                " overloads; pass #:arity or a signature:"
+                                " safeTransferFrom(address,address,uint256),"
+                                " safeTransferFrom(address,address,uint256,bytes)")))
+       ((value (#hasheq((type . "function") (name . "count") (inputs . ())
+                        (outputs . (#hasheq((name . "") (type . "uint256"))))
+                        (stateMutability . "view"))))))))
+)

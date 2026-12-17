@@ -6,15 +6,13 @@
            racket/runtime-path
            rackunit
            (only-in web3 http-provider-url)
+           (only-in "../../scribblings/recording.rkt" recorded-answers)
            (only-in "../canned-node.rkt" call-with-canned-node error-body result-body)
            (only-in "../helpers/examples.rkt" example-lines example-tests))
 
   (define-runtime-path recorded "17-mainnet.rktd")
 
-  (define answers
-    (for/hash ([entry (in-list (call-with-input-file recorded read))])
-      (match-define (list method params result) entry)
-      (values (list method params) result)))
+  (define answers (recorded-answers recorded))
 
   (define (recorded-answer request)
     (match-define (hash-table ('id id) ('method method) ('params params)) request)

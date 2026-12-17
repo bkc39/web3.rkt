@@ -5,6 +5,8 @@
 
 @defmodule[web3/send]
 
+@guide-introduction["guide-sending"]
+
 Completing transactions from a node, signing them with a signer, sending them, and calling with
 them.  No error here shows a signer or a key.
 
@@ -54,9 +56,11 @@ key of anvil's first account, for test chains only.
           (transaction-max-fee-per-gas tx)
           (eval:error (fill-transaction signer recipient #:chain-id 1 #:provider node))
           (eval:error
-           (fill-transaction signer recipient #:type 0 #:access-list '() #:provider node))
+           (fill-transaction signer recipient #:type 0 #:access-list '()
+                             #:provider node))
           (define legacy-node
-            (mock-provider (hash-set answers "eth_getBlockByNumber" (hasheq 'number "0x1"))))
+            (mock-provider
+             (hash-set answers "eth_getBlockByNumber" (hasheq 'number "0x1"))))
           (eval:error (fill-transaction signer recipient #:type 2 #:provider legacy-node))]}
 
 @deftogether[(@defproc/filling[(send-signed-transaction [signer signer?]
@@ -112,11 +116,11 @@ chain id only when @racket[chain-id] is given, and one other than the node's rai
 fees.
 
 @examples[#:eval send-eval
+          (define tx-hash
+            "0x353911be23e52e6b62f32b2323be63d06541c4ab17382cde9ff87b3174c3c9f6")
           (define node-account
-            (mock-provider
-             (hash "eth_estimateGas" "0x5208"
-                   "eth_sendTransaction"
-                   "0x353911be23e52e6b62f32b2323be63d06541c4ab17382cde9ff87b3174c3c9f6")))
+            (mock-provider (hash "eth_estimateGas" "0x5208"
+                                 "eth_sendTransaction" tx-hash)))
           (send-transaction "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266" recipient
                             #:value (ether->wei "1.5") #:provider node-account)
           (mock-provider-calls node-account)]}
@@ -138,8 +142,7 @@ raises @racket[exn:fail:web3:rpc:revert] decoded against @racket[errors], as for
 @examples[#:eval send-eval
           (define echo
             (mock-provider
-             (hash "eth_call"
-                   "0x000000000000000000000000000000000000000000000000000000000000002a")))
+             (hash "eth_call" (bytes->hex-string (word->bytes 42)))))
           (call-transaction #f recipient #:data (word->bytes 42) #:provider echo)
           (mock-provider-calls echo)
           (define reverting
@@ -166,7 +169,8 @@ answer of 0, or one that is not a quantity below 2@superscript{64}, raises
 
 @examples[#:eval send-eval
           (define estimating (mock-provider (hash "eth_estimateGas" "0x5830")))
-          (estimate-transaction signer recipient #:data (word->bytes 42) #:provider estimating)
+          (estimate-transaction signer recipient #:data (word->bytes 42)
+                                #:provider estimating)
           (mock-provider-calls estimating)]}
 
 @defstruct*[(exn:fail:web3:fill exn:fail:web3) ([reason (or/c 'chain-id 'no-base-fee 'fee-cap)])]{
@@ -212,19 +216,21 @@ and the functions @racket[define-contract] makes.
           (define flaky
             (mock-provider
              (lambda (method params)
-               (if (and (equal? method "eth_sendRawTransaction") (box-cas! lost #t #f))
-                   (raise (exn:fail:web3:transport
-                           "eth_sendRawTransaction: the connection to node:8545 ended"
-                           (current-continuation-marks)
-                           method "node" 8545 'response #f))
-                   (hash-ref answers method)))))
+               (when (and (equal? method "eth_sendRawTransaction")
+                          (box-cas! lost #t #f))
+                 (raise (exn:fail:web3:transport
+                         "eth_sendRawTransaction: the connection to node:8545 ended"
+                         (current-continuation-marks)
+                         method "node" 8545 'response #f)))
+               (hash-ref answers method))))
           (define e
             (with-handlers ([exn:fail:web3:sent? values])
               (send-signed-transaction signer recipient #:value (ether->wei "1.5")
                                        #:provider flaky)))
           (exn-message e)
           (eth-send-raw-transaction
-           (bytes->hex-string (signed-transaction->bytes (exn:fail:web3:sent-transaction e)))
+           (bytes->hex-string
+            (signed-transaction->bytes (exn:fail:web3:sent-transaction e)))
            #:provider flaky)]}
 
 @defstruct*[(exn:break:web3:sent exn:break)

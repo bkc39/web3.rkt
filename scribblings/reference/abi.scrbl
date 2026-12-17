@@ -2,12 +2,16 @@
 @(require "../utils.rkt")
 
 @(define halt-eval (make-base-eval '(require web3/halt web3/rpc)))
+@(define event-type-eval (make-base-eval '(require web3)))
+@(define description-eval (make-base-eval '(require web3)))
 @(define (evm-error name) (tt name))
 @(define (wording . content) (apply tt content))
 
 @title[#:tag "abi"]{Contract ABI}
 
 @defmodule[web3/abi]
+
+@guide-introduction["guide-abi"]
 
 Encodes and decodes values for the
 @hyperlink["https://docs.soliditylang.org/en/latest/abi-spec.html"]{contract ABI}
@@ -160,9 +164,12 @@ expected, a string or s-expression such as the ones below works too.
  [maybe-indexed code:blank #:indexed]
  [maybe-anonymous code:blank #:anonymous]]
 
-@examples[#:eval event-eval
-          (string->abi-event "event Transfer(address indexed from, address indexed to, uint256 value)")
-          (abi-event->string '(event Deposit ([from address #:indexed] [value uint256] [memo string])))]}
+@examples[#:eval event-type-eval
+          (string->abi-event
+           "Transfer(address indexed from, address indexed to, uint256 value)")
+          (abi-event->string '(event Deposit ([from address #:indexed]
+                                              [value uint256]
+                                              [memo string])))]}
 
 @defthing[abi-event-spec/c flat-contract?]{
 An @racket[abi-event], string or s-expression.}
@@ -180,9 +187,10 @@ The canonical forms.}
 @defproc[(abi-event->signature [e abi-event-spec/c]) abi-signature?]{
 The signature whose hash is the event's topic.
 
-@examples[#:eval event-eval
+@examples[#:eval event-type-eval
           (abi-signature->string
-           (abi-event->signature "Deposit(address indexed from, uint256 value, string memo)"))]}
+           (abi-event->signature
+            "Deposit(address indexed from, uint256 value, string memo)"))]}
 
 @section[#:tag "abi-values"]{Values}
 
@@ -223,7 +231,8 @@ Tuples, nested arrays and arrays of dynamic types raise
 @racket[exn:fail:web3:abi:type].
 
 @examples[#:eval abi-eval
-          (bytes->hex-string (abi-encode-packed '(uint16 bytes1 string) (list 1 #"A" "hi")))]}
+          (bytes->hex-string
+           (abi-encode-packed '(uint16 bytes1 string) (list 1 #"A" "hi")))]}
 
 @defproc[(encode-call [signature abi-signature-spec/c] [v any/c] ...) bytes?]{
 Call data: the selector of @racket[signature] and the encoding of the
@@ -266,7 +275,9 @@ The values @racket[data] encodes as @racket[types].
 
 @examples[#:eval abi-eval
           (abi-decode '(uint8 string) (abi-encode '(uint8 string) '(7 "hi")))
-          (abi-decode '(address) (abi-encode '(address) '("0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed")))
+          (abi-decode '(address)
+                      (abi-encode '(address)
+                                  '("0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed")))
           (eval:error (abi-decode '(uint8) (word->bytes 256)))]}
 
 @defproc[(decode-result [signature abi-signature-spec/c] [data bytes?]) list?]{
@@ -284,7 +295,8 @@ The arguments in call data for @racket[signature]; the inverse of
 @examples[#:eval abi-eval
           (decode-call "transfer(address,uint256)"
                        (encode-call "transfer(address,uint256)"
-                                    "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed" 1000))]}
+                                    "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed"
+                                    1000))]}
 
 @section[#:tag "abi-reverts"]{Reverts}
 
@@ -310,7 +322,8 @@ The name of the error, and the first four bytes of its data.}
 The selector of a custom error.
 
 @examples[#:eval abi-eval
-          (bytes->hex-string (error-selector "InsufficientBalance(uint256,uint256)"))]}
+          (bytes->hex-string
+           (error-selector "InsufficientBalance(uint256,uint256)"))]}
 
 @defproc[(decode-revert [data bytes?]
                         [#:errors errors (listof abi-signature-spec/c) '()])
@@ -348,9 +361,12 @@ not decode is returned unrecognised.
 
 @examples[#:eval abi-eval
           (with-handlers ([exn:fail:web3:rpc?
-                           (lambda (e) (abi-revert->string (or (rpc-exn->revert e) (raise e))))])
+                           (lambda (e)
+                             (abi-revert->string
+                              (or (rpc-exn->revert e) (raise e))))])
             (raise-rpc-error "eth_call" 3 "execution reverted"
-                             (bytes->hex-string (encode-call "Error(string)" "oops!"))))]}
+                             (bytes->hex-string
+                              (encode-call "Error(string)" "oops!"))))]}
 
 @defproc[(rpc-exn->revert-exn [e exn:fail:web3:rpc?]
                               [#:errors errors (listof abi-signature-spec/c) '()])
@@ -370,7 +386,8 @@ error's data, this reads the revert decoded when @racket[e] was raised.
             (rpc-exn->revert-exn
              (with-handlers ([exn:fail:web3:rpc? values])
                (raise-rpc-error "eth_call" 3 "execution reverted"
-                                (bytes->hex-string (encode-call "Error(string)" "oops!")))))))
+                                (bytes->hex-string
+                                 (encode-call "Error(string)" "oops!")))))))
           (exn->abi-revert (exn:fail "f: no" (current-continuation-marks)))]}
 
 @defstruct*[(exn:fail:web3:rpc:revert exn:fail:web3:rpc) ([revert abi-revert?])]{
@@ -473,9 +490,11 @@ its @racket[rpc-message] names; for an @racket[exn:fail:web3:transaction], its @
 @racket[#f] for anything else.
 
 @examples[#:eval halt-eval
-          (exn->halt (with-handlers ([exn:fail:web3:rpc? values])
-                       (raise-rpc-error "eth_call" -32003 "EVM error InvalidFEOpcode")))
-          (exn->halt (exn:fail "EVM error InvalidFEOpcode" (current-continuation-marks)))]}
+          (exn->halt
+           (with-handlers ([exn:fail:web3:rpc? values])
+             (raise-rpc-error "eth_call" -32003 "EVM error InvalidFEOpcode")))
+          (exn->halt
+           (exn:fail "EVM error InvalidFEOpcode" (current-continuation-marks)))]}
 
 @section[#:tag "abi-errors"]{Errors}
 
@@ -580,9 +599,12 @@ outputs, so it works wherever a signature does: @racket[encode-call],
 parameter is an unnamed parameter.  Two parameters with one name raise
 @racket[exn:fail:web3:abi:type].
 
-@examples[#:eval abi-eval
+@examples[#:eval description-eval
  (define balance-of
-   (abi-function "balanceOf" (list (abi-parameter "owner" 'address)) '(uint256) 'view))
+   (abi-function "balanceOf"
+                 (list (abi-parameter "owner" 'address))
+                 '(uint256)
+                 'view))
  balance-of
  (abi-signature->string balance-of #:outputs? #t)
  (bytes->hex-string (function-selector balance-of))]}
@@ -635,16 +657,20 @@ semicolon, starting with @tt{function}, @tt{event}, @tt{error},
 dropped.  Anything else raises @racket[exn:fail:web3:abi:type], with the
 position of the offending token for a string.
 
-@examples[#:eval abi-eval
- (string->abi-item "function balanceOf(address owner) external view returns (uint256)")
- (eval:error (string->abi-item "function balanceOf(address owner) veiw returns (uint256)"))]}
+@examples[#:eval description-eval
+ (string->abi-item
+  "function balanceOf(address owner) external view returns (uint256)")
+ (eval:error
+  (string->abi-item
+   "function balanceOf(address owner) veiw returns (uint256)"))]}
 
 @deftogether[(@defproc[(abi-item->string [i abi-item-spec/c]) string?]
               @defproc[(abi-item->sexp [i abi-item-spec/c]) pair?])]{
 The canonical forms.
 
-@examples[#:eval abi-eval
- (abi-item->string '(function transfer ([to address] [amount uint256]) #:returns ([#f bool])))
+@examples[#:eval description-eval
+ (abi-item->string '(function transfer ([to address] [amount uint256])
+                              #:returns ([#f bool])))
  (abi-item->sexp "constructor(string name_, uint256 supply) payable")]}
 
 @deftogether[(@defproc[(jsexpr->abi-item [v any/c]) abi-item?]
@@ -653,7 +679,7 @@ An item of a Solidity JSON ABI.  @tt{internalType} and the names of tuple
 components are not kept; the legacy @tt{constant} and @tt{payable} keys
 are read.  Anything else raises @racket[exn:fail:web3:abi:type].
 
-@examples[#:eval abi-eval
+@examples[#:eval description-eval
  (abi-item->jsexpr "error InsufficientBalance(uint256 have, uint256 want)")]}
 
 @defproc[(contract-abi [items (listof abi-item-spec/c)]
@@ -670,15 +696,19 @@ with one signature, anonymity and number of indexed parameters but
 different indexed positions, or two constructors, fallbacks or receives,
 raise @racket[exn:fail:web3:abi:type].
 
-@examples[#:eval abi-eval
+@examples[#:eval description-eval
  (define erc20
    (contract-abi
     (list "function balanceOf(address owner) view returns (uint256)"
           "function transfer(address to, uint256 amount) returns (bool)"
-          "event Transfer(address indexed from, address indexed to, uint256 value)")))
+          '(event Transfer ([from address #:indexed]
+                            [to address #:indexed]
+                            [value uint256])))))
  erc20
- (bytes->hex-string (encode-call (contract-abi-function erc20 'transfer)
-                                 "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" 250))]}
+ (bytes->hex-string
+  (encode-call (contract-abi-function erc20 'transfer)
+               "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+               250))]}
 
 @deftogether[(@defproc[(contract-abi? [v any/c]) boolean?]
               @defproc[(contract-abi-items [d contract-abi?]) (listof abi-item?)]
@@ -700,13 +730,17 @@ The function named @racket[key], with the signature @racket[key], or
 of inputs, to pick one.  A key that names no function, or more than one,
 raises @racket[exn:fail:web3:abi].
 
-@examples[#:eval abi-eval
+@examples[#:eval description-eval
  (define nft
    (contract-abi
     (list "function safeTransferFrom(address from, address to, uint256 id)"
-          "function safeTransferFrom(address from, address to, uint256 id, bytes data)")))
+          '(function safeTransferFrom ([from address]
+                                       [to address]
+                                       [id uint256]
+                                       [data bytes])))))
  (abi-item->string (contract-abi-function nft 'safeTransferFrom #:arity 4))
- (abi-item->string (contract-abi-function nft "safeTransferFrom(address,address,uint256)"))
+ (abi-item->string
+  (contract-abi-function nft "safeTransferFrom(address,address,uint256)"))
  (eval:error (contract-abi-function nft 'safeTransferFrom))]}
 
 @deftogether[(@defproc[(contract-abi-event [d contract-abi?]
@@ -731,5 +765,6 @@ bytecode key holding the wrong kind of value, and anything else raise
 @defproc[(contract-abi->jsexpr [d contract-abi?]) (listof hash?)]{
 The JSON ABI of @racket[d].
 
-@examples[#:eval abi-eval
- (contract-abi->jsexpr (contract-abi '((function count () #:view #:returns ([#f uint256])))))]}
+@examples[#:eval description-eval
+ (contract-abi->jsexpr
+  (contract-abi '((function count () #:view #:returns ([#f uint256])))))]}

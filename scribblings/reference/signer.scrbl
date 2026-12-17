@@ -5,6 +5,8 @@
 
 @defmodule[web3/signer]
 
+@guide-introduction["guide-keys"]
+
 Signing for an address without knowing how.  What every signer returns is checked: a signature
 has a low @racket[s] and recovers the signer's address, and a signed transaction is the one asked
 for.  No procedure here shows an argument in an error.
@@ -55,7 +57,8 @@ is @racket[#f], holds: messages through @racket[eth-sign], transactions through
 node's errors, such as for an account it does not hold, raise @racket[exn:fail:web3:rpc].
 
 @examples[#:eval signer-eval
-          (define node-account (node-signer "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"))
+          (define node-account
+            (node-signer "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"))
           node-account
           (eval:error (signer-sign-digest node-account (hash-message "hello")))]}
 
@@ -74,8 +77,10 @@ changing it changes neither the caller's bytes nor what the result is checked ag
 @examples[#:eval signer-eval
           (struct liar (key)
             #:methods gen:signer
-            [(define (signer-address l) "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
-             (define (signer-sign-digest l digest) (sign-digest (liar-key l) digest))])
+            [(define (signer-address l)
+               "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
+             (define (signer-sign-digest l digest)
+               (sign-digest (liar-key l) digest))])
           (eval:error (signer-sign-message (liar key) "hello"))]}
 
 @section[#:tag "signer-errors"]{Errors}

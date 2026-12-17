@@ -69,7 +69,6 @@ A real node holds no keys of yours: @secref["guide-sending"] signs in Racket.
 
 Sending has been tested on anvil only, not on a public network.
 
-@secref["concepts"] names what the rest of the Guide assumes, and @secref["conventions"] the rules
-every procedure follows.
+@secref["concepts"] names what the rest of the Guide assumes.
 
 @(close-eval ev)

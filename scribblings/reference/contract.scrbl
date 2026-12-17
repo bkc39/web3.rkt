@@ -1,9 +1,13 @@
 #lang scribble/manual
 @(require "../utils.rkt")
 
+@(define instance-eval (make-base-eval '(require web3)))
+
 @title[#:tag "contracts"]{Contracts}
 
 @defmodule[web3/contract]
+
+@guide-introduction["guide-contracts"]
 
 Deploying contracts and calling their functions from accounts the node
 manages or from signers.  Signatures are written as for @racket[encode-call]; a call's
@@ -44,14 +48,16 @@ for an @racket[abi-function], or a function looked up, that is not
           (define token "0x5FbDB2315678afecb367f032d93F642f64180aa3")
           (define node
             (mock-provider
-             (hash "eth_call" (bytes->hex-string (abi-encode '(string uint8) '("Token" 18))))))
+             (hash "eth_call"
+                   (bytes->hex-string (abi-encode '(string uint8) '("Token" 18))))))
           (contract-call token "meta()(string,uint8)" #:provider node)
           (define refusing
             (mock-provider
              (lambda (method params)
-               (raise-rpc-error method 3 "execution reverted"
-                                (bytes->hex-string
-                                 (encode-call "InsufficientBalance(uint256,uint256)" 0 5))))))
+               (raise-rpc-error
+                method 3 "execution reverted"
+                (bytes->hex-string
+                 (encode-call "InsufficientBalance(uint256,uint256)" 0 5))))))
           (eval:error
            (contract-call token "transfer(address,uint256)(bool)" token 5
                           #:errors '("InsufficientBalance(uint256,uint256)")
@@ -91,9 +97,11 @@ address, the node signs it (@tt{eth_sendTransaction}).  Calls and estimates from
 address.
 
 @racketblock[
-(define receipt (contract-send token "transfer(address,uint256)" bob 250 #:from alice))
+(define receipt
+  (contract-send token "transfer(address,uint256)" bob 250 #:from alice))
 (receipt-succeeded? receipt)
-(contract-send token "transfer(address,uint256)" bob 250 #:from (local-signer key))
+(contract-send token "transfer(address,uint256)" bob 250
+               #:from (local-signer key))
 ]}
 
 @deftogether[(
@@ -123,7 +131,8 @@ receipt.  Gas, senders and failures are as for @racket[contract-send].
 
 @racketblock[
 (define token
-  (deploy-contract token-code "constructor(string,string,uint256)" "Token" "TOK" 1000000))
+  (deploy-contract token-code "constructor(string,string,uint256)"
+                   "Token" "TOK" 1000000))
 ]}
 
 @defproc[(create-address [sender address?]
@@ -131,7 +140,7 @@ receipt.  Gas, senders and failures are as for @racket[contract-send].
          checksum-address?]{
 The address of the contract @racket[sender] creates with @racket[nonce].  That is the last 20
 bytes of the Keccak-256 hash of the RLP list of @racket[sender]'s bytes and
-@racket[(natural->rlp-scalar nonce)]; see @secref["guide-rlp"].
+@racket[(natural->rlp-scalar nonce)]; see @secref["guide-rlp"] in the Guide.
 
 @examples[#:eval contract-eval
           (create-address "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266" 0)]}
@@ -172,25 +181,35 @@ function or event name.  Its errors decode every revert; @racket[provider]
 and @racket[from], when given, replace @racket[current-provider] and
 @racket[current-account].
 
-@examples[#:eval contract-eval
+@examples[#:eval instance-eval
  (define token-abi
-   (contract-abi (list "function balanceOf(address owner) view returns (uint256)"
-                       "function transfer(address to, uint256 amount) returns (bool)"
-                       "error InsufficientBalance(uint256 have, uint256 want)")))
- (define node (mock-provider (hash "eth_call" (bytes->hex-string (abi-encode '(uint256) '(1000))))))
+   (contract-abi
+    (list "function balanceOf(address owner) view returns (uint256)"
+          "function transfer(address to, uint256 amount) returns (bool)"
+          "error InsufficientBalance(uint256 have, uint256 want)")))
+ (define node
+   (mock-provider
+    (hash "eth_call" (bytes->hex-string (abi-encode '(uint256) '(1000))))))
  (define gold
-   (contract-instance token-abi "0x5fbdb2315678afecb367f032d93f642f64180aa3" #:provider node))
+   (contract-instance token-abi
+                      "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+                      #:provider node))
  gold
- (contract-call gold 'balanceOf "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
+ (contract-call gold 'balanceOf
+                "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
  (mock-provider-calls node)
  (define refusing
    (mock-provider
     (lambda (method params)
-      (raise-rpc-error method 3 "execution reverted"
-                       (bytes->hex-string (encode-call "InsufficientBalance(uint256,uint256)" 0 5))))))
- (eval:error (contract-send gold 'transfer "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" 5
-                            #:from "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
-                            #:provider refusing))]}
+      (raise-rpc-error
+       method 3 "execution reverted"
+       (bytes->hex-string
+        (encode-call "InsufficientBalance(uint256,uint256)" 0 5))))))
+ (eval:error
+  (contract-send gold 'transfer
+                 "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" 5
+                 #:from "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+                 #:provider refusing))]}
 
 @deftogether[(@defproc[(contract-instance? [v any/c]) boolean?]
               @defproc[(contract-instance-abi [i contract-instance?]) contract-abi?]
@@ -306,14 +325,17 @@ followed by a lowercase letter; they are lowercased and joined with
 @litchar{-}.  Two bindings with one name are a syntax error naming both,
 and a name with no words, such as @tt{_}, needs @racket[#:rename].
 
-@examples[#:eval contract-eval
+@examples[#:eval instance-eval
  (define-contract erc20
    "function balanceOf(address owner) view returns (uint256)"
    "function transfer(address to, uint256 amount) returns (bool)"
    "error InsufficientBalance(uint256 have, uint256 want)")
  (define token "0x5FbDB2315678afecb367f032d93F642f64180aa3")
- (define node (mock-provider (hash "eth_call" (bytes->hex-string (abi-encode '(uint256) '(1000))))))
- (erc20-balance-of token "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266" #:provider node)
+ (define node
+   (mock-provider
+    (hash "eth_call" (bytes->hex-string (abi-encode '(uint256) '(1000))))))
+ (erc20-balance-of token "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+                   #:provider node)
  (eval:error (erc20-transfer token token 5 #:from token #:provider refusing))
  (eval:error (erc20-balance-of token))]
 

@@ -7,6 +7,8 @@
 
 @defmodule[web3/rpc]
 
+@guide-introduction["guide-providers"]
+
 A provider delivers JSON-RPC requests to a node: over HTTP
 (@racket[url->http-provider]), from a table (@racket[mock-provider]),
 or any other way a structure implementing @racket[gen:provider] chooses.
@@ -101,10 +103,13 @@ the function's arguments before their conversion, in their specs' order.
 
 @racketblock[
 (define-jsonrpc-endpoint eth_getBalance
-  (-> string? [block-param/c block-param->string #:default "latest"] exact-nonnegative-integer?)
+  (-> string?
+      [block-param/c block-param->string #:default "latest"]
+      exact-nonnegative-integer?)
   #:result-transform hex-string->number)
 (define-jsonrpc-endpoint eth_getBlockByNumber
-  (-> [block-param/c block-param->string] #:full-transactions? [boolean? #:default #f]
+  (-> [block-param/c block-param->string]
+      #:full-transactions? [boolean? #:default #f]
       (or/c #f hash?))
   #:result-transform (lambda (v) (and (hash? v) v)))
 ]}
@@ -142,7 +147,8 @@ given, nor @tt{Authorization} when @racket[url] has a user.
 
 @racketblock[
 (define api-key (getenv "NODE_API_KEY"))
-(url->http-provider "https://node.example/rpc" #:headers (hash "X-Api-Key" api-key))]
+(url->http-provider "https://node.example/rpc"
+                    #:headers (hash "X-Api-Key" api-key))]
 
 No message or printed provider shows the URL, the password or a header's value.
 
@@ -178,7 +184,8 @@ stage it had reached.  An answer read whole as they pass is returned.  With @rac
 
 @examples[#:eval provider-eval
           (with-handlers ([exn:fail:web3:transport? exn:fail:web3:transport-stage])
-            (rpc-call "eth_chainId" '() #:provider (url->http-provider "http://127.0.0.1:1")))]
+            (rpc-call "eth_chainId" '()
+                      #:provider (url->http-provider "http://127.0.0.1:1")))]
 
 Reads are tried up to five times by default, as @secref["retries"] describes, each attempt
 with @racket[timeout] seconds of its own.  With @racket[#:retry #f], every request is tried once.
@@ -238,7 +245,8 @@ A method with @tt{send} in its name, in upper or lower case, is always tried onc
 @racket[retry-method?] says: sending it again could pay twice.
 
 @racketblock[
-(url->http-provider "https://node.example/rpc" #:retry (retry-policy #:attempts 3))]}
+(url->http-provider "https://node.example/rpc"
+                    #:retry (retry-policy #:attempts 3))]}
 
 @defproc[(retry-policy? [v any/c]) boolean?]{
 Recognizes values made by @racket[retry-policy].}
@@ -260,8 +268,10 @@ provider's custodian is tried once more, and raises @racket[exn:fail:web3:transp
                  [(zero? busy) "0x1"]
                  [else
                   (set! busy (sub1 busy))
-                  (raise (exn:fail:web3:http "eth_chainId: busy" (current-continuation-marks)
-                                             method "node.example" 443 503 '() #""))]))))
+                  (raise (exn:fail:web3:http "eth_chainId: busy"
+                                             (current-continuation-marks)
+                                             method "node.example" 443 503
+                                             '() #""))]))))
           (rpc-call "eth_chainId" '()
                     #:provider (retry-provider node (retry-policy #:backoff 0)))
           (length (mock-provider-calls node))]}
@@ -300,7 +310,9 @@ status 429, 502, 503 or 504, or an @racket[exn:fail:web3:transport] at stage
 answered are not retried.
 
 @racketblock[
-(retry-policy #:retry-exn? (lambda (e) (or (retryable-exn? e) (exn:fail:web3:timeout? e))))]}
+(retry-policy
+ #:retry-exn?
+ (lambda (e) (or (retryable-exn? e) (exn:fail:web3:timeout? e))))]}
 
 @section[#:tag "provider-writing"]{Writing a Provider}
 
@@ -323,7 +335,8 @@ strings, names in lower case.
        (printf ";; ~a ~s took ~a ms\n"
                method
                params
-               (real->decimal-string (- (current-inexact-milliseconds) start) 1))))
+               (real->decimal-string
+                (- (current-inexact-milliseconds) start) 1))))
    (define (provider-close p)
      (inner-close (logging-inner p)))])
 
@@ -345,15 +358,12 @@ method it lacks raises @racket[exn:fail:web3:rpc] with code
 @racket[-32601].  Handlers answer with an error by calling
 @racket[raise-rpc-error].  A mock can be shared between threads.
 
-@racketblock[
-(define p (mock-provider (hash "eth_chainId" "0x1"
-                               "eth_getBalance" "0xff")))
-(define alice "0x00000000000000000000000000000000000a11ce")
-(eth-get-balance alice 5 #:provider p)
-(code:comment "=> 255")
-(mock-provider-calls p)
-(code:comment "=> '((\"eth_getBalance\" \"0x00000000000000000000000000000000000a11ce\" \"0x5\"))")
-]}
+@examples[#:eval provider-eval
+          (define p (mock-provider (hash "eth_chainId" "0x1"
+                                         "eth_getBalance" "0xff")))
+          (define alice "0x00000000000000000000000000000000000a11ce")
+          (eth-get-balance alice 5 #:provider p)
+          (mock-provider-calls p)]}
 
 @defproc[(mock-provider? [v any/c]) boolean?]{
 Recognizes providers made by @racket[mock-provider].}
@@ -381,7 +391,9 @@ put a reverting call's return data in @racket[data] as a hex string.
 
 @racketblock[
 (with-handlers ([exn:fail:web3:rpc?
-                 (lambda (e) (abi-revert->string (or (rpc-exn->revert e) (raise e))))])
+                 (lambda (e)
+                   (abi-revert->string
+                    (or (rpc-exn->revert e) (raise e))))])
   (eth-call (hasheq 'to contract 'data "0x")))
 ]}
 
@@ -453,7 +465,7 @@ Reads a JSON-RPC quantity: @racket["0x"] and hexadecimal digits in either case.
 @racket["0x"] alone reads as @racket[0].  A string without the prefix is not a quantity, even
 when all its digits are decimal.
 
-@examples[#:eval contract-eval
+@examples[#:eval provider-eval
           (hex-string->number "0x10")
           (eval:error (hex-string->number "10"))]}
 
@@ -471,6 +483,6 @@ prefix.  Raises an error if the number of digits is odd.}
 @racket[bs] read as a big-endian unsigned number; @racket[#""] is @racket[0].  On 32 bytes it is
 the inverse of @racket[word->bytes].
 
-@examples[#:eval contract-eval
+@examples[#:eval provider-eval
           (bytes->natural (bytes 1 0))
           (bytes->natural (word->bytes 42))]}

@@ -16,8 +16,8 @@ errors.
        amount is an exact integer of them.}
  @item{A @deftech{word} is 32 bytes, the unit of contract storage and of the ABI.}]
 
-@secref["conventions"] lists the rules every procedure follows.  The examples here run against
-one anvil, with its first two accounts as alice and bob.
+@secref["conventions"] in the Reference lists the rules every procedure follows.  The examples
+here run against one anvil, with its first two accounts as alice and bob.
 
 @examples[#:eval ev
           #:label #f
@@ -49,7 +49,7 @@ answers from a table.
           #:label #f
           (rpc-call "eth_chainId" '())]
 
-See @filepath{examples/00-provider.rkt}.
+@secref["providers"] in the Reference has the rest.  See @filepath{examples/00-provider.rkt}.
 
 @section[#:tag "guide-units"]{Numbers and Units}
 
@@ -72,7 +72,8 @@ hold most decimal amounts exactly.
           (eval:error (ether->wei "0.0000000000000000001"))
           (eval:error (ether->wei 1.5))]
 
-See @filepath{examples/11-units.rkt}.
+@secref["units"] in the Reference covers other units and a token's decimals.  See
+@filepath{examples/11-units.rkt}.
 
 @section[#:tag "guide-block-arguments"]{Blocks}
 
@@ -121,6 +122,8 @@ Data is bytes, and a storage @tech{word} is read as a number with @racket[bytes-
           (eth-get-storage-at vault 0)
           (bytes->natural (eth-get-storage-at vault 0))]
 
+@secref["addresses"] in the Reference converts addresses to bytes and numbers.
+
 @section[#:tag "guide-records"]{Records and JSON}
 
 The receipt of that transfer is a record, read through accessors, as are blocks and transactions
@@ -139,6 +142,8 @@ on chain.
           #:label #f
           (hash-ref (receipt->jsexpr receipt) 'gasUsed)
           (eth-get-transaction-receipt (string-append "0x" (make-string 64 #\0)))]
+
+@secref["eth-receipt"] in the Reference lists every field of a receipt.
 
 @section[#:tag "guide-errors"]{Errors}
 
