@@ -1,7 +1,8 @@
 #lang racket/base
 
 (module+ test
-  (require (only-in racket/contract
+  (require (only-in casemate ->kebab-case)
+           (only-in racket/contract
                     ->
                     ->i
                     any
@@ -14,13 +15,14 @@
                     listof
                     or/c)
            (only-in racket/list drop-right last make-list)
-           (only-in racket/match match-define)
+           (only-in racket/match match match-define)
            racket/string
            rackunit
            (only-in libsecp256k1 integer->secret-key)
            web3
            (only-in web3/private/argument address/c hash-argument/c)
            (only-in "helpers/accounts.rkt" anvil-keys)
+           (only-in "helpers/secrets.rkt" check-no-leak marker-hex)
            (only-in "util.rkt" anvil-alice anvil-bob))
 
   (define typo "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD")
@@ -186,6 +188,48 @@
     (define party (format "~a" (blame-positive (exn:fail:contract:blame-object e))))
     (check-regexp-match #rx"tests/refusals[.]rkt" party)
     (check-false (regexp-match? #rx"eth[.]rkt" party)))
+
+  (define-namespace-anchor here)
+
+  (define (endpoint-forms file)
+    (define source
+      (call-with-input-file (collection-file-path file "web3")
+        (lambda (in) (parameterize ([read-accept-reader #t] [read-accept-lang #t]) (read in)))))
+    (match-define (list 'module _ _ (cons '#%module-begin forms)) source)
+    (filter (lambda (form) (and (pair? form) (eq? (car form) 'define-jsonrpc-endpoint))) forms))
+
+  (define (positional-count specs)
+    (match specs
+      ['() 0]
+      [(list* (? keyword?) _ more) (positional-count more)]
+      [(cons _ more) (add1 (positional-count more))]))
+
+  (test-case "every endpoint refuses a wrong count or an unknown keyword naming no argument"
+    (define endpoints
+      (for*/list ([file (in-list '("eth.rkt" "anvil.rkt" "private/trace-endpoints.rkt"))]
+                  [form (in-list (endpoint-forms file))])
+        (match-define (list* _ method (list '-> specs ... _) _) form)
+        (cons (eval (->kebab-case method) (namespace-anchor->namespace here))
+              (positional-count specs))))
+    (check-true (> (length endpoints) 50))
+    (define marker (string-append "0x" marker-hex))
+    (for ([endpoint (in-list endpoints)])
+      (match-define (cons procedure most) endpoint)
+      (define name (format "~a" (object-name procedure)))
+      (for ([thunk (in-list
+                    (list (lambda () (apply procedure (make-list (add1 most) marker)))
+                          (lambda () (keyword-apply procedure '(#:marker-key) (list marker) '()))))]
+            [given (in-list
+                    (list (format "given: ~a argument~a" (add1 most) (if (zero? most) "" "s"))
+                          "given: keyword #:marker-key"))])
+        (define e (refusal thunk))
+        (check-pred exn:fail:contract:blame? e name)
+        (when e
+          (define message (exn-message e))
+          (check-regexp-match (regexp (string-append "\n  " given "\n")) message)
+          (check-regexp-match #rx"tests/refusals[.]rkt"
+                              (format "~a" (blame-positive (exn:fail:contract:blame-object e))))
+          (check-no-leak message name)))))
 
   (define key (car anvil-keys))
   (define digits (substring key 2))

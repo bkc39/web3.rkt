@@ -254,11 +254,64 @@
       (check-equal? (eth-get-uncle-by-block-number-and-hash 16 "0xbb" #:full? #t)
                     '("eth_getUncleByBlockNumberAndHash" "0xaa" 16 #t "0xbb"))
       (check-blames-here (eth-get-uncle-by-block-number-and-hash 16 "0xbb" #:full? 'yes))
-      (check-pred exn:fail:contract:arity?
-                  (raised (lambda () (eth-get-uncle-by-block-number-and-hash 16 #t "0xbb")))))
+      (define e (raised (lambda () (eth-get-uncle-by-block-number-and-hash 16 #t "0xbb"))))
+      (check-pred exn:fail:contract:blame? e)
+      (check-regexp-match #rx"\n  expected: 2 arguments\n  given: 3 arguments\n" (exn-message e)))
     (check-equal? (mock-provider-calls p)
                   '(("eth_getUncleByBlockNumberAndHash" "0x10" #f "0xbb")
                     ("eth_getUncleByBlockNumberAndHash" "0x10" #t "0xbb"))))
+
+  (define optional-module
+    '(module optional racket/base
+       (require web3)
+       (provide node test-converted test-unconverted)
+       (define node (mock-provider (lambda (method params) "0x1")))
+       (define-jsonrpc-endpoint test_converted
+         (-> string? [exact-nonnegative-integer? number->hex-string #:default 16] list?)
+         #:result-reader list)
+       (define-jsonrpc-endpoint test_unconverted (-> [string? #:default #f] list?)
+         #:result-reader list)))
+
+  (define (optional-namespace)
+    (define ns (make-base-namespace))
+    (eval optional-module ns)
+    (eval '(require web3 'optional) ns)
+    ns)
+
+  (test-case "an optional positional spec sends its default converted, and the reader sees it"
+    (define ns (optional-namespace))
+    (check-equal? (eval '(list (test-converted "a" #:provider node)
+                               (test-converted "b" 3 #:provider node)
+                               (test-unconverted #:provider node)
+                               (test-unconverted "c" #:provider node))
+                        ns)
+                  '(("test_converted" "0x1" "a" 16)
+                    ("test_converted" "0x1" "b" 3)
+                    ("test_unconverted" "0x1" #f)
+                    ("test_unconverted" "0x1" "c")))
+    (check-equal? (eval '(mock-provider-calls node) ns)
+                  '(("test_converted" "a" "0x10")
+                    ("test_converted" "b" "0x3")
+                    ("test_unconverted" #f)
+                    ("test_unconverted" "c")))
+    (define refused
+      (raised (lambda () (eval '(test-converted "a" -1 #:provider node) ns))))
+    (check-pred exn:fail:contract? refused)
+    (check-regexp-match #rx"\n  given: -1\n  in: the 2nd argument of\n" (exn-message refused)))
+
+  (test-case "a required positional spec cannot follow an optional one"
+    (define refused
+      (raised (lambda ()
+                (parameterize ([current-namespace (make-base-namespace)])
+                  (eval '(module late-required racket/base
+                           (require web3/rpc)
+                           (define-jsonrpc-endpoint eth_foo
+                             (-> [string? #:default "a"] [symbol? symbol->string] string?))))))))
+    (check-pred exn:fail:syntax? refused)
+    (check-regexp-match #rx"a required argument cannot follow an optional one"
+                        (exn-message refused))
+    (check-equal? (map syntax->datum (exn:fail:syntax-exprs refused))
+                  '([symbol? symbol->string])))
 
   (test-case "a keyword spec cannot be #:provider"
     (check-exn #rx"every endpoint takes #:provider"

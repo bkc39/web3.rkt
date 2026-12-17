@@ -2,8 +2,8 @@
 
 (module+ test
   (require json
-           (only-in racket/contract flat-contract-predicate)
-           (only-in racket/list list-set)
+           (only-in racket/contract exn:fail:contract:blame? flat-contract-predicate)
+           (only-in racket/list last list-set take)
            (only-in racket/match match match-define match-lambda match-lambda**)
            (only-in racket/string string-prefix? string-split)
            rackunit
@@ -120,6 +120,23 @@
       (match-define (list procedure arguments method _ answer expected) row)
       (match-define (list result _) (call-mocked procedure arguments method answer))
       (check-equal? result expected method)))
+
+  (define state-reads
+    `([,eth-get-balance (,addr) "eth_getBalance" "0x2a"]
+      [,eth-get-transaction-count (,addr) "eth_getTransactionCount" "0x3"]
+      [,eth-get-code (,addr) "eth_getCode" "0x6001"]
+      [,eth-get-storage-at (,addr 1) "eth_getStorageAt" "0x2a"]
+      [,eth-get-proof (,addr (0 255)) "eth_getProof" ,two-slot-proof]
+      [,eth-call (,a-tx) "eth_call" "0x002a"]
+      [,eth-create-access-list (,a-tx) "eth_createAccessList" ,an-access-list]))
+
+  (test-case "a read of state without its block sends and returns what one at \"latest\" does"
+    (for ([row (in-list state-reads)])
+      (match-define (list procedure arguments method answer) row)
+      (define at-latest (call-mocked procedure (append arguments '("latest")) method answer))
+      (match-define (list _ (list (cons _ params))) at-latest)
+      (check-equal? (last params) "latest" method)
+      (check-equal? (call-mocked procedure arguments method answer) at-latest method)))
 
   (test-case "E3: a missing typed object or raw transaction is #f"
     (for ([row (in-list `([,eth-get-block-receipts ("latest") "eth_getBlockReceipts" null]
@@ -263,10 +280,27 @@
       (match-define (list procedure arguments _ _ _ _) row)
       (check-blames-here (apply-with-provider procedure arguments 'nope))))
 
-  (test-case "the wrong number of arguments is an arity error naming the endpoint"
-    (define e (raised (lambda () (eth-fee-history 1 "latest" #:provider (mock-provider (hash))))))
-    (check-pred exn:fail:contract:arity? e)
-    (check-regexp-match #rx"procedure: eth-fee-history\n" (exn-message e)))
+  (define (first-lines thunk)
+    (define e (raised thunk))
+    (check-pred exn:fail:contract:blame? e)
+    (take (string-split (exn-message e) "\n") 3))
+
+  (test-case "a wrong count or an unknown keyword is refused by counts and keywords"
+    (check-equal? (first-lines (lambda () (eth-get-balance)))
+                  '("eth-get-balance: contract violation"
+                    "  expected: 1 argument or 2 arguments"
+                    "  given: 0 arguments"))
+    (check-equal? (first-lines (lambda () (eth-get-balance addr "latest" 1)))
+                  '("eth-get-balance: contract violation"
+                    "  expected: 1 argument or 2 arguments"
+                    "  given: 3 arguments"))
+    (check-equal? (first-lines (lambda () (eth-get-block-by-number "latest" #:block 1)))
+                  '("eth-get-block-by-number: contract violation"
+                    "  expected: keywords #:full-transactions?, #:provider"
+                    "  given: keyword #:block"))
+    (check-equal? (cadr (first-lines (lambda () (eth-get-balance addr "head"))))
+                  "  expected: block-param/c")
+    (check-blames-here (eth-fee-history 1 "latest" #:provider (mock-provider (hash)))))
 
   (test-case "a bad argument's blame points at the endpoint's definition"
     (define message (exn-message (raised (lambda () (eth-chain-id #:provider 'nope)))))
@@ -276,7 +310,7 @@
   (test-case "an endpoint is a first-class procedure"
     (define node (mock-provider (hash "eth_chainId" "0x7a69" "eth_getBalance" "0x1")))
     (check-equal? (object-name eth-chain-id) 'eth-chain-id)
-    (check-equal? (procedure-arity eth-get-balance) 2)
+    (check-equal? (object-name eth-get-balance) 'eth-get-balance)
     (check-equal? (keyword-apply eth-chain-id '(#:provider) (list node) '()) 31337)
     (check-equal? (apply eth-get-balance addr '("latest") #:provider node) 1)
     (with-provider node

@@ -10,9 +10,9 @@ support for local [anvil](https://book.getfoundry.sh/anvil/) nodes.
 ;; a throwaway local chain, as the current provider
 (with-anvil ()
   (define me (car (eth-accounts)))
-  (eth-get-balance me "latest")                     ; => 10000000000000000000000
+  (eth-get-balance me)                              ; => 10000000000000000000000
   (anvil-set-code "0x...c0de" "0x602a60005260206000f3")
-  (eth-call (hasheq 'to "0x...c0de" 'data "0x") "latest"))
+  (eth-call (hasheq 'to "0x...c0de" 'data "0x")))
 
 ;; any node
 (with-provider (url->http-provider "https://eth.llamarpc.com")
