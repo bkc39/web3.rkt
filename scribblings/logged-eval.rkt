@@ -1,6 +1,7 @@
 #lang racket/base
 
 (require (only-in racket/file file->list make-directory*)
+         (only-in racket/function negate)
          (only-in racket/match == match)
          (only-in racket/path file-name-from-path path-only)
          (only-in racket/port with-output-to-string)
@@ -10,7 +11,8 @@
          (only-in racket/sandbox call-in-sandbox-context)
          (only-in scribble/example close-eval make-base-eval))
 
-(provide close-logged-eval
+(provide chapter-log
+         close-logged-eval
          current-logs-directory
          docs-mode
          log-recorded-with
@@ -22,6 +24,9 @@
 (define current-logs-directory (make-parameter default-logs-directory))
 
 (define record-command "racket scribblings/record.rkt")
+
+(define (chapter-log chapter [dir (current-logs-directory)])
+  (build-path dir (string-append chapter ".rktd")))
 
 (define (docs-mode)
   (match (getenv "WEB3_DOCS")
@@ -102,6 +107,7 @@
     (delete-file recording)))
 
 (struct recorded (text)
+  #:transparent
   #:property prop:custom-write
   (lambda (v out _mode) (write-string (recorded-text v) out)))
 
@@ -128,9 +134,6 @@
       (exn-message e)
       (format "uncaught exception: ~s" e)))
 
-(define (not-a-break? raised)
-  (not (exn:break? raised)))
-
 (define (append-entry! log entry)
   (with-output-to-file log #:exists 'append (lambda () (pretty-write entry))))
 
@@ -143,7 +146,7 @@
        (record! (list 'raise (raised->message raised)))
        (raise raised))
      (define results
-       (with-handlers ([not-a-break? record-raise!])
+       (with-handlers ([(negate exn:break?) record-raise!])
          (parameterize ([current-eval live-eval])
            (call-with-values (lambda () (live-eval form)) list))))
      (record! (cons 'values (map print->string results)))

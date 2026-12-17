@@ -3,6 +3,8 @@
 (module+ test
   (require (only-in racket/file file->bytes file->list file->string make-directory*)
            (only-in racket/path path-only)
+           ;; whole-module: define-runtime-path needs bindings only-in strips
+           racket/runtime-path
            rackunit
            (only-in racket/sandbox get-error-output get-output)
            (only-in scribble/core part style)
@@ -15,8 +17,10 @@
                     docs-mode
                     log-recorded-with
                     make-logged-eval)
-           (only-in "../scribblings/record.rkt" record-chapters)
+           (only-in "../scribblings/record.rkt" anvil-chapters record-chapters)
            (only-in "helpers/temporary.rkt" with-temporary-directory))
+
+  (define-runtime-path utils-path "../scribblings/utils.rkt")
 
   (define (sample ev)
     (examples #:eval ev
@@ -56,11 +60,14 @@
     (with-temporary-directory (dir)
       (proc (build-path dir "logs" "sample.rktd") dir)))
 
-  (define (docs-mode-for value)
+  (define (call-with-docs-mode value thunk)
     (define environment (environment-variables-copy (current-environment-variables)))
     (environment-variables-set! environment #"WEB3_DOCS" (and value (string->bytes/utf-8 value)))
     (parameterize ([current-environment-variables environment])
-      (docs-mode)))
+      (thunk)))
+
+  (define (docs-mode-for value)
+    (call-with-docs-mode value docs-mode))
 
   (test-case "a recorded chapter replays to the page a live one renders"
     (call-with-log
@@ -127,6 +134,25 @@
        (check-exn #rx"has evaluations no example replayed, from \\(\\+ 3 4\\) on; record it again"
                   (lambda () (close-logged-eval ev))))))
 
+  (test-case "a changed form inside eval:error fails the chapter's close"
+    (call-with-log
+     (lambda (log _dir)
+       (record-log! log '(+ 1 2))
+       (define ev (logged 'replay log))
+       (examples #:eval ev #:label #f (eval:error (+ 1 3)))
+       (check-exn #rx"has no recorded evaluation of \\(\\+ 1 3\\) next; record it again"
+                  (lambda () (close-logged-eval ev))))))
+
+  (test-case "an eval:check replays as it was recorded"
+    (call-with-log
+     (lambda (log _dir)
+       (define recorder (logged 'record log))
+       (examples #:eval recorder #:label #f (eval:check (+ 1 2) 3))
+       (check-equal? (close-logged-eval recorder) "")
+       (define ev (logged 'replay log))
+       (examples #:eval ev #:label #f (eval:check (+ 1 2) 3))
+       (check-equal? (close-logged-eval ev) ""))))
+
   (test-case "a replay never runs the expression"
     (call-with-log
      (lambda (log _dir)
@@ -152,6 +178,18 @@
        (check-exn #rx"sample.rktd does not exist; record it again with `racket scribblings/record"
                   (lambda () (logged 'replay log))))))
 
+  (test-case "a chapter whose log does not exist does not compile for replay"
+    (check-exn (regexp (string-append "guide-nowhere.rktd does not exist; record it with "
+                                      "`racket scribblings/record.rkt guide-nowhere`"))
+               (lambda ()
+                 (call-with-docs-mode
+                  #f
+                  (lambda ()
+                    (parameterize ([current-namespace (make-base-namespace)])
+                      (expand `(module chapter racket/base
+                                 (require (file ,(path->string utils-path)))
+                                 (make-anvil-eval "guide-nowhere")))))))))
+
   (test-case "WEB3_DOCS picks the mode, replay when unset"
     (check-equal? (docs-mode-for #f) 'replay)
     (check-equal? (docs-mode-for "replay") 'replay)
@@ -161,6 +199,13 @@
   (test-case "any other WEB3_DOCS is refused with the values it may take"
     (check-exn #rx"^web3-docs: WEB3_DOCS is \"Live\"; want live, record or replay"
                (lambda () (docs-mode-for "Live"))))
+
+  (test-case "chapters are found in regular files only"
+    (with-temporary-directory (dir)
+      (with-output-to-file (build-path dir "chapter.scrbl")
+        (lambda () (write '(define ev (make-anvil-eval "guide-x")))))
+      (make-file-or-directory-link "someone@host.1234:1" (build-path dir ".#chapter.scrbl"))
+      (check-equal? (hash-keys (anvil-chapters dir)) '("guide-x"))))
 
   (test-case "recording without anvil says so"
     (parameterize ([current-anvil-path #f])

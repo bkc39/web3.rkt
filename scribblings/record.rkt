@@ -9,6 +9,7 @@
          (only-in "logged-eval.rkt" current-logs-directory))
 
 (provide anvil-chapters
+         record-chapter
          record-chapters)
 
 (define-runtime-path scribblings-dir ".")
@@ -16,26 +17,26 @@
 
 (define chapter-use #px"\\(make-anvil-eval \"([^\"]+)\"\\)")
 
-(define (anvil-chapters)
-  (for*/hash ([path (in-directory scribblings-dir)]
-              #:when (path-has-extension? path #".scrbl")
+(define (anvil-chapters [dir scribblings-dir])
+  (for*/hash ([path (in-directory dir)]
+              #:when (and (path-has-extension? path #".scrbl") (file-exists? path))
               [name (in-list (regexp-match* chapter-use (file->string path) #:match-select cadr))])
     (values name (simplify-path path))))
 
-(define (record-chapters [names (sort (hash-keys (anvil-chapters)) string<?)]
-                         #:into [dir (current-logs-directory)])
+(define (record-chapters [names '()] #:into [dir (current-logs-directory)])
   (unless (current-anvil-path)
     (raise-user-error 'record "anvil not found; put it on PATH or set WEB3_ANVIL"))
   (define chapters (anvil-chapters))
+  (define known (sort (hash-keys chapters) string<?))
   (define scrbls
-    (for/list ([name (in-list names)])
+    (for/list ([name (in-list (if (null? names) known names))])
       (hash-ref chapters
                 name
                 (lambda ()
                   (raise-user-error 'record
                                     "no chapter records ~s; the chapters are ~s"
                                     name
-                                    (sort (hash-keys chapters) string<?))))))
+                                    known)))))
   (for ([scrbl (in-list scrbls)])
     (record-chapter scrbl dir)))
 
@@ -51,6 +52,7 @@
                     [current-environment-variables environment]
                     [current-logs-directory dir]
                     [current-namespace (make-base-namespace)])
+       ;; The chapter must see this current-logs-directory, not a fresh instance's.
        (namespace-attach-module here (module-path-index-resolve logged-eval))
        (dynamic-require scrbl 'doc)))
    (lambda ()
@@ -66,6 +68,4 @@
                   "and writes what it answered to scribblings/logs/."
                   #:args names
                   names))
-  (if (null? names)
-      (record-chapters)
-      (record-chapters names)))
+  (record-chapters names))

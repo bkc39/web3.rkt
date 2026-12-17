@@ -6,6 +6,7 @@
                     racket/base
                     racket/contract
                     racket/generic
+                    racket/list
                     racket/match
                     racket/runtime-path
                     (except-in web3 keccak256)
@@ -35,7 +36,8 @@
                     web3/transaction
                     web3/units)
          (for-syntax racket/base
-                     (only-in compiler/cm-accomplice register-external-file))
+                     (only-in compiler/cm-accomplice register-external-file)
+                     (only-in "logged-eval.rkt" chapter-log docs-mode record-command))
          (only-in racket/sandbox
                   sandbox-eval-limits
                   sandbox-memory-limit
@@ -45,8 +47,8 @@
          scribble/manual
          syntax/parse/define
          (only-in "logged-eval.rkt"
+                  chapter-log
                   close-logged-eval
-                  current-logs-directory
                   docs-mode
                   make-logged-eval))
 
@@ -58,6 +60,7 @@
                                   racket/base
                                   racket/contract
                                   racket/generic
+                                  racket/list
                                   racket/match
                                   racket/runtime-path
                                   web3
@@ -211,17 +214,17 @@
 (define (anvil-version ev)
   (ev '(rpc-call "web3_clientVersion" '())))
 
-(define-for-syntax (chapter-log-source chapter)
-  (define-values (dir _name _dir?)
-    (split-path (variable-reference->module-source (#%variable-reference))))
-  (build-path dir "logs" (string-append chapter ".rktd")))
-
 (define-syntax-parse-rule (make-anvil-eval chapter:str)
-  #:do [(define log (chapter-log-source (syntax-e #'chapter)))
+  #:do [(define log (chapter-log (syntax-e #'chapter)))
         (when (file-exists? log)
           (register-external-file log))]
+  #:fail-when (and (eq? (docs-mode) 'replay) (not (file-exists? log)))
+              (format "~a does not exist; record it with `~a ~a`"
+                      log
+                      record-command
+                      (syntax-e #'chapter))
   (make-logged-eval (docs-mode)
-                    (build-path (current-logs-directory) (string-append chapter ".rktd"))
+                    (chapter-log chapter)
                     live-anvil-eval
                     #:recorded-with anvil-version))
 
