@@ -99,13 +99,19 @@ at an older block.  A node that keeps them for every block is called an archive 
 
 Most nodes limit the blocks one request for logs may cover.  @racket[get-logs] halves a request
 the node refuses as too large, and @racket[#:chunk] splits a long range into requests of that many
-blocks.  Here are the transfers of USDC, a token, in the last 50000 blocks.
+blocks.  Here are the transfers to bob of USDC, a token, in the last 50000 blocks.
 
 @racketblock[
 (define usdc "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48")
-(define transfer "Transfer(address indexed, address indexed, uint256)")
+(define transfer
+  (string->abi-event
+   "Transfer(address indexed from, address indexed to, uint256 value)"))
 (get-logs (log-filter #:address usdc #:event transfer
+                      #:where (hasheq 'to bob)
                       #:from-block (- head 50000) #:to-block head)
           #:chunk 1000)]
+
+Name an indexed argument when you can: every transfer of a busy token in that range can be
+millions of logs.
 
 @(close-eval mainnet-guide-eval)
