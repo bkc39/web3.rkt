@@ -342,7 +342,7 @@
                                 (-> string? [string? #:default "a"])))]
           [spec (in-list '([string? #:default] [string? #:default "a"]))])
       (check-match (definition-refusal `(define-jsonrpc-endpoint eth_foo ,signature))
-                   (list (regexp #rx"expected a contract; [[]contract #:default value[]] must precede")
+                   (list (regexp #rx"expected a contract; .* must precede the result contract")
                          (== (list spec))))))
 
   (test-case "a keyword spec cannot be #:provider"

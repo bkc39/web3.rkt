@@ -14,7 +14,7 @@
                     exn:fail:contract:blame?
                     listof
                     or/c)
-           (only-in racket/list drop-right last make-list remove-duplicates)
+           (only-in racket/list drop-right filter-map last make-list remove-duplicates)
            (only-in racket/match match match-define)
            racket/string
            rackunit
@@ -192,10 +192,13 @@
 
   (define-namespace-anchor here)
 
-  (define (source-path resolved)
-    (match (resolved-module-path-name resolved)
-      [(cons path _) path]
-      [path path]))
+  (define (web3-source resolved)
+    (define name (module-name resolved))
+    (and name
+         (equal? (collection name) "web3")
+         (match (resolved-module-path-name resolved)
+           [(cons path _) path]
+           [path path])))
 
   (define (endpoint-forms path)
     (match-define (list 'module _ _ (cons '#%module-begin forms))
@@ -204,13 +207,7 @@
     (filter (lambda (form) (and (pair? form) (eq? (car form) 'define-jsonrpc-endpoint))) forms))
 
   (define endpoint-names
-    (for*/list ([path (in-list
-                       (remove-duplicates
-                        (for/list ([resolved (in-list (import-closure 'web3))]
-                                   #:when (equal? (and (module-name resolved)
-                                                       (collection (module-name resolved)))
-                                                  "web3"))
-                          (source-path resolved))))]
+    (for*/list ([path (in-list (remove-duplicates (filter-map web3-source (import-closure 'web3))))]
                 [form (in-list (endpoint-forms path))])
       (match-define (list* _ method _) form)
       (->kebab-case method)))

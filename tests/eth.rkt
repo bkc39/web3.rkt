@@ -133,7 +133,8 @@
           eth-create-access-list))
 
   (test-case "a read of state without its block sends \"latest\" for it, with the same result"
-    (define rows (filter (lambda (row) (memq (car row) reads-of-state)) endpoints))
+    (define rows
+      (filter (match-lambda [(cons procedure _) (memq procedure reads-of-state)]) endpoints))
     (check-equal? (length rows) (length reads-of-state))
     (for ([row (in-list rows)])
       (match-define (list procedure arguments method params answer expected) row)
