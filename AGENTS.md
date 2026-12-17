@@ -100,8 +100,8 @@ the `racket-deps` hash in `flake.nix` (the build prints the new one).
   or `live`).  After changing such an example, or anything that changes what it
   shows, run `racket scribblings/record.rkt` with the chapter's name in the dev
   shell and commit the log; `tests/recordings.rkt` records every chapter again and
-  fails when a log differs, skipping the comparison with another anvil outside `nix build`
-  (whose `WEB3_RECORDINGS=strict` fails it instead).
+  fails when a log differs.  With an anvil of another version it skips the comparison,
+  or fails when `WEB3_RECORDINGS` is `strict`, as in `nix build` and the dev shell.
 - Tests that need a node start their own with `with-anvil` and skip when
   `(current-anvil-path)` is `#f`: the package catalog's build server has no
   anvil.  Anything that can be tested without a node is.
