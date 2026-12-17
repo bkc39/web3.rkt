@@ -1,7 +1,7 @@
 #lang scribble/manual
 @(require "../utils.rkt")
 
-@title[#:tag "Addresses"]{Addresses}
+@title[#:tag "addresses"]{Addresses}
 
 @defmodule[web3/address]
 

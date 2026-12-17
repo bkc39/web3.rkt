@@ -3,7 +3,7 @@
 
 @(define eth-eval (make-base-eval '(require web3)))
 
-@title[#:tag "Ethereum_Endpoints"]{Ethereum Endpoints}
+@title[#:tag "endpoints"]{Ethereum Endpoints}
 
 @defmodule[web3/eth]
 
@@ -23,7 +23,7 @@ once each non-integer is written as a flonum, as the node reads them.}
           #:value (integer-in 0 (sub1 (expt 2 256)))]{
 A storage slot: a 256-bit word.}
 
-@section[#:tag "Node_and_Chain"]{Node and Chain}
+@section[#:tag "eth-chain"]{Node and Chain}
 
 @deftogether[(
 @defproc[(web3-client-version [#:provider provider (or/c #f provider?) (current-provider)])
@@ -95,7 +95,7 @@ since the Merge and answer with an error.}
 Keccak-256 of @racket[data], computed by the node.  To hash locally, use
 @racketidfont{keccak256}, which @racketmodname[web3] provides.}
 
-@section[#:tag "State"]{State}
+@section[#:tag "eth-state"]{State}
 
 @defproc[(eth-get-balance [address address?]
                           [block block-param/c "latest"]
@@ -149,7 +149,7 @@ slot in order, raises @racket[exn:fail:web3]; the proof itself is not verified.
 The code deployed at @racket[address] at @racket[block], or @racket[#""] for an account without
 code.}
 
-@section[#:tag "Blocks"]{Blocks}
+@section[#:tag "eth-block-reads"]{Blocks}
 
 @deftogether[(
 @defproc[(eth-get-block-by-number [block block-param/c]
@@ -196,7 +196,7 @@ block number or index is not the one asked for raises @racket[exn:fail:web3].}
          exact-nonnegative-integer?])]{
 The number of transactions in a block; @racket[0] for an unknown block.}
 
-@section[#:tag "Calls_and_Transactions"]{Calls and Transactions}
+@section[#:tag "eth-calls"]{Calls and Transactions}
 
 @defproc[(eth-call [tx hash?]
                    [block block-param/c "latest"]
@@ -304,7 +304,7 @@ Raises @racket[exn:fail:web3] if no receipt appears within
 @racket[timeout] seconds, or if the receipt is not @racket[tx-hash]'s.
 Its last poll is a read like any other, so its retries may run past @racket[timeout].}
 
-@section[#:tag "Filters"]{Filters}
+@section[#:tag "eth-filters"]{Filters}
 
 @defproc[(eth-new-filter [filter (and/c hash? jsexpr?)]
                          [#:provider provider (or/c #f provider?) (current-provider)])
@@ -343,7 +343,7 @@ Every log a log filter matches.}
          boolean?]{
 Removes the filter; @racket[#f] if the node had none with that id.}
 
-@section[#:tag "Receipts"]{Receipts}
+@section[#:tag "eth-receipt"]{Receipts}
 
 @defmodule[web3/eth/receipt]
 
@@ -396,7 +396,7 @@ else.  Unknown fields are kept in @racket[receipt->jsexpr].
 @defproc[(receipt->jsexpr [r receipt?]) hash?]{
 The node's object @racket[r] was read from.}
 
-@section[#:tag "Transactions_on_Chain"]{Transactions on Chain}
+@section[#:tag "eth-transaction-info"]{Transactions on Chain}
 
 @defmodule[web3/eth/transaction-info]
 

@@ -1,7 +1,7 @@
 #lang scribble/manual
 @(require "../utils.rkt")
 
-@title[#:tag "Contracts"]{Contracts}
+@title[#:tag "contracts"]{Contracts}
 
 @defmodule[web3/contract]
 
@@ -159,7 +159,7 @@ other transactions in the block changed the state it depends on.  A creation is 
 the sender's next nonce, so at another address, and a failure that depends on the address, such
 as an address collision, is not reproduced.}
 
-@section[#:tag "Contract_Instances"]{Contract Instances}
+@section[#:tag "contract-instances"]{Contract Instances}
 
 @defproc[(contract-instance [abi contract-abi?] [address address?]
                             [#:provider provider (or/c #f provider?) #f]

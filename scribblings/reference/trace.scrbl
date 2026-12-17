@@ -33,7 +33,7 @@ node's JSON.  They need a node that implements them, such as one started with
 @racket[start-anvil].  In the examples, @racket[call-trace-json] is anvil's trace of a mined call
 and @racket[halted-json] its trace of a call that met an invalid opcode.
 
-@section[#:tag "Call_Traces"]{Call Traces}
+@section[#:tag "trace-calls"]{Call Traces}
 
 @defproc[(call-trace? [v any/c]) boolean?]{
 Recognizes call traces: one frame of the call tracer, a call or a creation with the frames of the
@@ -102,7 +102,7 @@ with an error; anvil answers so for reverts and halts alike.  A node that answer
 instead raises it as @racket[call-transaction] does: a revert as
 @racket[exn:fail:web3:rpc:revert], decoded against @racket[errors].}
 
-@section[#:tag "Tracing_Methods"]{Tracing Methods}
+@section[#:tag "trace-methods"]{Tracing Methods}
 
 @deftogether[(
 @defproc[(debug-trace-call [tx hash?]

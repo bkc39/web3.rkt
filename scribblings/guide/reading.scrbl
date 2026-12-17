@@ -36,7 +36,7 @@ from 0 to 1.
   (print-accounts alice bob))]
 
 Blocks and transactions are read as in @secref["guide-blocks"], and code and storage the same
-way; @secref["Ethereum_Endpoints"] lists the endpoints.  A transaction signed here, not by the node, is sent as in
+way; @secref["endpoints"] lists the endpoints.  A transaction signed here, not by the node, is sent as in
 @secref["guide-sending"].
 
 See @filepath{examples/01-chain-state.rkt}.
@@ -90,7 +90,7 @@ Its base fees have one entry more than its blocks: the last is the next block's.
   (printf "next base fee ~a gwei\n"
           (wei->string (last (fee-history-base-fee-per-gas history)) 'gwei)))]
 
-@secref["Transactions_on_Chain"] and @secref["eth-block"] list every field of a transaction, a
+@secref["eth-transaction-info"] and @secref["eth-block"] list every field of a transaction, a
 block and a fee history.
 
 See @filepath{examples/15-blocks.rkt}.

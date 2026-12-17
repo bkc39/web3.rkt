@@ -12,7 +12,7 @@ an argument in an error.
 Re-exports @racket[secret-key?], @racket[generate-secret-key], @racket[secret-key->public-key],
 @racket[public-key?] and @racket[secp256k1-order] from @racketmodname[libsecp256k1].
 
-@section[#:tag "Keys_and_Addresses"]{Keys and Addresses}
+@section[#:tag "account-keys"]{Keys and Addresses}
 
 @defproc[(hex-string->secret-key [s (and/c string? #px"^(?:0[xX])?[0-9a-fA-F]{64}$")])
          secret-key?]{
@@ -36,7 +36,7 @@ Keccak-256 hash of the key's 64-byte uncompressed point.
 @examples[#:eval account-eval
           (public-key->address (secret-key->public-key key))]}
 
-@section[#:tag "Signatures"]{Signatures}
+@section[#:tag "account-signatures"]{Signatures}
 
 @defstruct*[signature ([r (integer-in 1 (sub1 secp256k1-order))]
                        [s (integer-in 1 (sub1 secp256k1-order))]

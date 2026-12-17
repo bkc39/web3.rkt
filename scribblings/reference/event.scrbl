@@ -1,14 +1,14 @@
 #lang scribble/manual
 @(require "../utils.rkt")
 
-@title[#:tag "Events"]{Events}
+@title[#:tag "events"]{Events}
 
 @defmodule[web3/event]
 
 Reading the logs contracts emit.  Also provides everything in
 @racketmodname[web3/abi/event] and @racketmodname[web3/eth/log].
 
-@section[#:tag "Logs"]{Logs}
+@section[#:tag "event-logs"]{Logs}
 
 @defmodule[web3/eth/log]
 
@@ -53,7 +53,7 @@ else.  Unknown fields are kept in @racket[log->jsexpr].
 @defproc[(log->jsexpr [l log?]) hash?]{
 The node's object @racket[l] was read from.}
 
-@section[#:tag "Topics_and_Decoding"]{Topics and Decoding}
+@section[#:tag "event-topics"]{Topics and Decoding}
 
 @defmodule[web3/abi/event]
 
@@ -129,7 +129,7 @@ A decoded log; also a @racket[log?].}
 The event, its name, the arguments in order, and one argument by name or
 position; a key that names no parameter is a contract violation.}
 
-@section[#:tag "Filters_and_Fetching"]{Filters and Fetching}
+@section[#:tag "event-filters"]{Filters and Fetching}
 
 @defproc[(log-filter [#:address address (or/c #f
                                               address?

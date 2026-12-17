@@ -26,7 +26,7 @@ digests, such as a node signer.}
 @defproc[(signer-sign-transaction [signer signer?] [tx transaction?]) signed-transaction?]{
 @racket[tx] signed by @racket[signer].}
 
-@section[#:tag "Local_Signers"]{Local Signers}
+@section[#:tag "signer-local"]{Local Signers}
 
 @defproc[(local-signer [key secret-key?]) local-signer?]{
 A signer holding @racket[key].  It signs as @racket[sign-digest], @racket[sign-message] and
@@ -38,7 +38,7 @@ A signer holding @racket[key].  It signs as @racket[sign-digest], @racket[sign-m
 @defproc[(local-signer? [v any/c]) boolean?]{
 Whether @racket[v] is a signer made by @racket[local-signer].}
 
-@section[#:tag "Node_Signers"]{Node Signers}
+@section[#:tag "signer-node"]{Node Signers}
 
 @defproc[(node-signer [address address?]
                       [#:provider provider (or/c #f provider?) #f])
@@ -56,7 +56,7 @@ node's errors, such as for an account it does not hold, raise @racket[exn:fail:w
 @defproc[(node-signer? [v any/c]) boolean?]{
 Whether @racket[v] is a signer made by @racket[node-signer].}
 
-@section[#:tag "Writing_a_Signer"]{Writing a Signer}
+@section[#:tag "signer-writing"]{Writing a Signer}
 
 @defthing[gen:signer any/c]{
 A generic interface.  An implementation defines @racket[signer-address] and at least one of

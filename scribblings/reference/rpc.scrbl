@@ -3,7 +3,7 @@
 
 @(define provider-eval (make-base-eval '(require openssl web3)))
 
-@title[#:tag "Providers_and_Calls"]{Providers and Calls}
+@title[#:tag "providers"]{Providers and Calls}
 
 @defmodule[web3/rpc]
 
@@ -109,7 +109,7 @@ the function's arguments before their conversion, in their specs' order.
   #:result-transform (lambda (v) (and (hash? v) v)))
 ]}
 
-@section[#:tag "HTTP_Providers"]{HTTP Providers}
+@section[#:tag "provider-http"]{HTTP Providers}
 
 @defproc[(url->http-provider [url string?]
                              [#:headers headers (and/c (hash/c string? string?) immutable?)
@@ -302,7 +302,7 @@ answered are not retried.
 @racketblock[
 (retry-policy #:retry-exn? (lambda (e) (or (retryable-exn? e) (exn:fail:web3:timeout? e))))]}
 
-@section[#:tag "Writing_a_Provider"]{Writing a Provider}
+@section[#:tag "provider-writing"]{Writing a Provider}
 
 @defthing[gen:provider any/c]{
 A generic interface with the methods @racket[provider-request], which
@@ -331,7 +331,7 @@ strings, names in lower case.
   (eth-block-number))
 ]}
 
-@section[#:tag "Mock_Providers"]{Mock Providers}
+@section[#:tag "provider-mock"]{Mock Providers}
 
 @defproc[(mock-provider [handler (or/c (-> string? list? jsexpr?)
                                        (hash/c string?
@@ -363,7 +363,7 @@ Recognizes providers made by @racket[mock-provider].}
 The requests @racket[provider] has received, oldest first, each as
 @racket[(cons method params)].}
 
-@section[#:tag "Errors"]{Errors}
+@section[#:tag "provider-errors"]{Errors}
 
 @defstruct*[(exn:fail:web3 exn:fail) ()]{
 Raised for failures specific to this library, such as calling an
@@ -442,7 +442,7 @@ from it, as by @racket[rpc-exn->revert-exn], is an
 Raises @racket[exn:fail:web3:rpc] with the given fields and the message
 @racket["method: message"], as a provider does for an error response.}
 
-@section[#:tag "Hex_Strings"]{Hex Strings}
+@section[#:tag "hex-strings"]{Hex Strings}
 
 @defproc[(hex-string? [v any/c]) boolean?]{
 Recognizes strings of the form @racket["0x"] followed by zero or more

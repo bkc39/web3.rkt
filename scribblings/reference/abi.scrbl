@@ -5,7 +5,7 @@
 @(define (evm-error name) (tt name))
 @(define (wording . content) (apply tt content))
 
-@title[#:tag "Contract_ABI"]{Contract ABI}
+@title[#:tag "abi"]{Contract ABI}
 
 @defmodule[web3/abi]
 
@@ -15,7 +15,7 @@ and decodes reverts.  Also provides everything in
 @racketmodname[web3/abi/type], @racketmodname[web3/abi/event-type] and
 @racketmodname[web3/abi/description].
 
-@section[#:tag "ABI_Types"]{ABI Types}
+@section[#:tag "abi-types"]{ABI Types}
 
 @defmodule[web3/abi/type]
 
@@ -205,7 +205,7 @@ Integers must be exact, and vectors are not lists.  @racket[abi-value?] cannot c
 checksum, so it accepts a mixed-case address that the encoders, and so every call, send and
 topic, refuse with @racket[exn:fail:web3:abi:value].
 
-@section[#:tag "Encoding"]{Encoding}
+@section[#:tag "abi-encoding"]{Encoding}
 
 @defproc[(abi-encode [types (listof abi-type-spec/c)] [vs list?]) bytes?]{
 The standard encoding of @racket[vs] as values of @racket[types].  Raises
@@ -251,7 +251,7 @@ the @tt{keccak} package's, so requiring it from both is no conflict.}
 Reads @racket[bs] as consecutive 32-byte big-endian words.  A trailing
 chunk shorter than 32 bytes is read as a number on its own.}
 
-@section[#:tag "Decoding"]{Decoding}
+@section[#:tag "abi-decoding"]{Decoding}
 
 Decoders treat their input as untrusted.  They return the values in
 @secref["abi-values"], with addresses checksummed, and raise
@@ -286,7 +286,7 @@ The arguments in call data for @racket[signature]; the inverse of
                        (encode-call "transfer(address,uint256)"
                                     "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed" 1000))]}
 
-@section[#:tag "Reverts"]{Reverts}
+@section[#:tag "abi-reverts"]{Reverts}
 
 A revert's data is a selector and arguments, like call data.
 @tt{Error(string)} and @tt{Panic(uint256)} are always recognised; custom
@@ -503,7 +503,7 @@ index followed by element and component indices.}
 Bytes that do not decode.  @racket[offset] indexes the data passed in;
 @racket[type] is the type being read there.}
 
-@section[#:tag "Conformance_Vectors"]{Conformance Vectors}
+@section[#:tag "abi-vectors"]{Conformance Vectors}
 
 @defmodule[web3/abi/vectors]
 
@@ -539,7 +539,7 @@ Solidity's decoder accepts them.}
 @defthing[abi-reject-vectors (listof abi-reject-vector?)]{
 The rejected inputs.}
 
-@section[#:tag "ABI_Descriptions"]{ABI Descriptions}
+@section[#:tag "abi-descriptions"]{ABI Descriptions}
 
 @defmodule[web3/abi/description]
 

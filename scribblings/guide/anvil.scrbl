@@ -33,6 +33,6 @@ snapshot taken before undoes the send, and slot 0 holds 0 again.
   (evm-revert snapshot)
   (printf "reverted, stored ~a\n" (stored-value)))]
 
-@secref["Local_Nodes_with_anvil"] has the rest of anvil's methods.
+@secref["anvil"] has the rest of anvil's methods.
 
 See @filepath{examples/02-anvil.rkt}.

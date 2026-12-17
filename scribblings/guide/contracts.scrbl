@@ -9,7 +9,7 @@
 
 A contract is called with call data: a four-byte selector, from the Keccak-256 hash of the
 function's canonical signature, then the arguments in the contract ABI's encoding.  Types are
-written as Solidity writes them, as s-expressions, or as @secref["ABI_Types"] structs.
+written as Solidity writes them, as s-expressions, or as @secref["abi-types"] structs.
 @racket[encode-call] encodes a call.  A string or an array is written after the fixed-size words,
 which hold its offset: for @tt{submit}, the string's offset, the array's, the string's length and
 bytes, then the array's length and elements.

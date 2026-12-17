@@ -1,11 +1,11 @@
 #lang scribble/manual
 @(require "../utils.rkt")
 
-@title[#:tag "Local_Nodes_with_anvil"]{Local Nodes with anvil}
+@title[#:tag "anvil"]{Local Nodes with anvil}
 
 @defmodule[web3/anvil]
 
-@section[#:tag "Running_anvil"]{Running anvil}
+@section[#:tag "anvil-running"]{Running anvil}
 
 @defparam[current-anvil-path path (or/c #f path-string?)]{
 The anvil executable used by @racket[start-anvil].  Defaults to the
@@ -55,7 +55,7 @@ the @racket[body]s return or raise.
   (eth-accounts))
 ]}
 
-@section[#:tag "anvil_Methods"]{anvil Methods}
+@section[#:tag "anvil-methods"]{anvil Methods}
 
 These wrap anvil's own methods and the hardhat-style @tt{evm_*}
 methods.  They need a node that implements them, such as one started
@@ -107,7 +107,7 @@ its key, or stops doing so.}
 Saves the chain state and returns its id, or restores the state saved
 as @racket[snapshot].}
 
-@section[#:tag "Tracing"]{Tracing}
+@section[#:tag "anvil-tracing"]{Tracing}
 
 @racketmodname[web3/anvil] also provides @racket[debug-trace-call] and
 @racket[debug-trace-transaction], described with the other tracing methods in

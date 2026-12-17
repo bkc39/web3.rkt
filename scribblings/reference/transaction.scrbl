@@ -11,7 +11,7 @@ Legacy (with and without @hyperlink["https://eips.ethereum.org/EIPS/eip-155"]{EI
 fields, signed, written as the raw bytes nodes take, and read back.  Values are immutable.
 Addresses are returned in their EIP-55 form, and an address given is an @racket[address?].
 
-@section[#:tag "Building_Transactions"]{Building Transactions}
+@section[#:tag "transaction-building"]{Building Transactions}
 
 @deftogether[(@defthing[uint64/c flat-contract?]
               @defthing[uint256/c flat-contract?])]{
@@ -137,7 +137,7 @@ less pays this.
           (floor-gas (bytes 0 1 2 3))
           (max (intrinsic-gas (bytes 0 1 2 3)) (floor-gas (bytes 0 1 2 3)))]}
 
-@section[#:tag "Signing"]{Signing}
+@section[#:tag "transaction-signing"]{Signing}
 
 @defproc[(transaction->bytes [tx transaction?]) bytes?]{
 The bytes a signature of @racket[tx] covers: the EIP-2718 type byte and the RLP of the fields.
@@ -188,7 +188,7 @@ Whether @racket[v] is a signed transaction.}
 The transaction, its signature, the address that signed it, and its hash: the Keccak-256 hash of
 its raw bytes, which identifies it to a node.}
 
-@section[#:tag "Raw_Transactions"]{Raw Transactions}
+@section[#:tag "transaction-raw"]{Raw Transactions}
 
 @defproc[(signed-transaction->bytes [stx signed-transaction?]) bytes?]{
 The raw bytes nodes take, a fresh byte string.}
@@ -217,7 +217,7 @@ Raw bytes that are not a signed transaction, other than RLP that is not canonica
 @racket[field] names the field at fault, or is @racket[#f] when the fault is the whole
 transaction's.}
 
-@section[#:tag "Transactions_as_JSON"]{Transactions as JSON}
+@section[#:tag "transaction-json"]{Transactions as JSON}
 
 @defproc[(transaction->jsexpr [tx transaction?] [#:from from address?]) hash?]{
 @racket[tx] as the transaction object nodes take for @tt{eth_signTransaction} and
