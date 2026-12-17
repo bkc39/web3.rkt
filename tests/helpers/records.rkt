@@ -1,11 +1,11 @@
 #lang racket/base
 
 (require racket/format
-         (only-in racket/file file->string)
          (only-in racket/match match)
          rackunit
          (only-in web3/private/record field-row-field field-row-provided?)
          (only-in web3/rpc exn:fail:web3?)
+         (only-in "manual.rkt" manual-text)
          (only-in "../modules.rkt" exported-names)
          (only-in "../util.rkt" raised))
 
@@ -37,7 +37,7 @@
       [#f (fail (~a "no expected value for " name))])))
 
 (define (check-in-web3-and-manual names)
-  (define manual (file->string (collection-file-path "scribblings/web3.scrbl" "web3")))
+  (define manual (manual-text))
   (define exported (exported-names 'web3))
   (for ([name (in-list names)])
     (check-not-false (memq name exported) (~a name))

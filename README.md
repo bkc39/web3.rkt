@@ -66,8 +66,9 @@ Keccak-256 comes from [keccak-rkt](https://github.com/bkc39/keccak-rkt).
 
 ## Documentation
 
-The manual is in `scribblings/web3.scrbl`; `raco setup web3` renders it
-locally, and `raco docs web3` opens it.
+The manual starts at `scribblings/web3.scrbl`, with a Guide in `scribblings/guide/` and a
+Reference in `scribblings/reference/`; `raco setup web3` renders it locally, and
+`raco docs web3` opens it.
 
 ## Examples
 

@@ -2,7 +2,6 @@
 
 (module+ test
   (require (only-in racket/contract exn:fail:contract:blame?)
-           (only-in racket/file file->string)
            racket/format
            racket/list
            racket/match
@@ -14,6 +13,7 @@
            (only-in (submod web3/eth/call-trace internal) call-trace-fields)
            (only-in (submod web3/trace internal) call-tracer-options)
            (only-in "helpers/call-objects.rkt" call-object-rows)
+           (only-in "helpers/manual.rkt" manual-text)
            "helpers/mock.rkt"
            (only-in "helpers/records.rkt"
                     check-fields check-in-web3-and-manual message-of provided-accessors)
@@ -249,7 +249,7 @@
     (check-in-web3-and-manual documented))
 
   (test-case "T8: call-transaction/trace's manual entry lists the fill keywords"
-    (define manual (file->string (collection-file-path "scribblings/web3.scrbl" "web3")))
+    (define manual (manual-text))
     (check-regexp-match #rx"@defproc/filling\\[\\(call-transaction/trace " manual))
 
   (test-case "T8: web3/trace, web3 and web3/anvil export their tracing names"

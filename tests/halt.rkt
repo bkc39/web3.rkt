@@ -2,7 +2,6 @@
 
 (module+ test
   (require (only-in racket/contract flat-contract-predicate)
-           (only-in racket/file file->string)
            racket/list
            racket/match
            rackunit
@@ -11,6 +10,7 @@
                     exn:fail:web3:transaction)
            web3/halt
            (only-in (submod web3/halt internal) halt-table)
+           (only-in "helpers/manual.rkt" manual-text)
            "modules.rkt"
            (only-in "util.rkt" check-blames-here))
 
@@ -112,9 +112,9 @@
   (struct manual-row (halt names wordings))
 
   (define (manual-halt-rows)
-    (define manual (file->string (collection-file-path "scribblings/web3.scrbl" "web3")))
+    (define manual (manual-text))
     (match-define (list _ table)
-      (regexp-match #px"@subsection\\[#:tag \"halts\"\\].*?(@tabular\\[.*?)\n\n" manual))
+      (regexp-match #px"@section\\[#:tag \"halts\"\\].*?(@tabular\\[.*?)\n\n" manual))
     (for/list ([row (in-list (rest (regexp-split #rx"\\(list @racket\\['" table)))])
       (match-define (list _ halt) (regexp-match #px"^([a-z-]+)\\]" row))
       (manual-row (string->symbol halt) (marked "evm-error" row) (marked "wording" row))))
