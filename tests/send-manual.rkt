@@ -1,8 +1,7 @@
 #lang racket/base
 
 (module+ test
-  (require (only-in racket/file file->string)
-           (only-in racket/match match-define)
+  (require (only-in racket/match match-define)
            (only-in racket/string string-split)
            rackunit
            (only-in web3/private/send fill-reasons)
@@ -66,8 +65,7 @@
     (check-manual-examples "send-eval" expectations))
 
   (test-case "M2: the manual's exn:fail:web3:fill reasons are the ones raised"
-    (define manual
-      (file->string (collection-file-path "scribblings/web3.scrbl" "web3")))
+    (define manual (manual-text))
     (match-define (list _ documented)
       (regexp-match #px"exn:fail:web3:fill exn:fail:web3\\) \\(\\[reason \\(or/c ([^)]*)\\)" manual))
     (check-equal? (sort (map (lambda (s) (string->symbol (substring s 1)))

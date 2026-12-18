@@ -1,0 +1,329 @@
+#lang scribble/manual
+@(require "../utils.rkt")
+
+@title[#:tag "contracts"]{Contracts}
+
+@defmodule[web3/contract]
+
+Deploying contracts and calling their functions from accounts the node
+manages or from signers.  Signatures are written as for @racket[encode-call]; a call's
+outputs follow its inputs, as in @racket["balanceOf(address)(uint256)"].
+Arguments and results are as in @secref["abi-values"].  A revert raises
+@racket[exn:fail:web3:rpc:revert], decoded against @racket[errors] and the
+built-in @tt{Error} and @tt{Panic}.
+
+@defparam[current-account account (or/c #f address? signer?) #:value #f]{
+The sender when no @racket[#:from] is given: an address the node sends from, or a signer.
+Sending with no sender raises
+@racket[exn:fail:web3]; a call with none has no @tt{from}.}
+
+@defproc[(contract-call [target (or/c address? contract-instance?)]
+                        [function (or/c string? symbol? abi-signature?)]
+                        [arg any/c] ...
+                        [#:from from (or/c #f address? signer?) (current-account)]
+                        [#:value value exact-nonnegative-integer? 0]
+                        [#:gas gas (or/c #f exact-positive-integer?) #f]
+                        [#:block block block-param/c "latest"]
+                        [#:errors errors (listof (or/c string? abi-signature?)) '()]
+                        [#:provider provider (or/c #f provider?) (current-provider)])
+         any]{
+Calls @racket[function] at @racket[target] with @racket[eth-call] and
+returns its outputs as multiple values: one value per output, none for
+@tt{()}.  @racket[function] must give its outputs.  Nothing is sent.  With
+a @racket[contract-instance], @racket[function] may be a name, resolved by
+its number of arguments, and the instance's ABI errors, provider and sender
+are the defaults.  With an address, @racket[function] must be a signature,
+with its parentheses; a name is a contract violation.  An instance looks
+up names and signature strings in its ABI, and one it does not hold raises
+@racket[exn:fail:web3:abi]; an @racket[abi-signature] or
+@racket[abi-function] value is used as given.  A @racket[value] above 0
+for an @racket[abi-function], or a function looked up, that is not
+@tt{payable} raises @racket[exn:fail:web3:abi].
+
+@examples[#:eval contract-eval
+          (define token "0x5FbDB2315678afecb367f032d93F642f64180aa3")
+          (define node
+            (mock-provider
+             (hash "eth_call" (bytes->hex-string (abi-encode '(string uint8) '("Token" 18))))))
+          (contract-call token "meta()(string,uint8)" #:provider node)
+          (define refusing
+            (mock-provider
+             (lambda (method params)
+               (raise-rpc-error method 3 "execution reverted"
+                                (bytes->hex-string
+                                 (encode-call "InsufficientBalance(uint256,uint256)" 0 5))))))
+          (eval:error
+           (contract-call token "transfer(address,uint256)(bool)" token 5
+                          #:errors '("InsufficientBalance(uint256,uint256)")
+                          #:provider refusing))]}
+
+@defproc[(contract-send [target (or/c address? contract-instance?)]
+                        [function (or/c string? symbol? abi-signature?)]
+                        [arg any/c] ...
+                        [#:from from (or/c #f address? signer?) (current-account)]
+                        [#:value value exact-nonnegative-integer? 0]
+                        [#:gas gas (or/c #f exact-positive-integer?) #f]
+                        [#:errors errors (listof (or/c string? abi-signature?)) '()]
+                        [#:provider provider (or/c #f provider?) (current-provider)])
+         receipt?]{
+Sends a transaction calling @racket[function] from @racket[from], and
+returns its receipt once mined.  Outputs in
+@racket[function] are ignored.  With a @racket[contract-instance],
+@racket[function] may be a name, resolved by its number of arguments, and
+the instance's ABI errors, provider and sender are the defaults; names,
+signatures and @racket[value] are checked as for @racket[contract-call].
+Without @racket[gas] the gas is estimated first, so a transaction that would revert raises
+@racket[exn:fail:web3:rpc:revert] and is not sent, and one that would halt raises
+@racket[exn:fail:web3:rpc], whose halt @racket[exn->halt] reads.  A transaction mined with
+status 0 raises @racket[exn:fail:web3:transaction], with the revert or the halt its replay
+ended in.  A malformed or zero
+estimate raises @racket[exn:fail:web3] and nothing is sent.
+
+Once the transaction is sent, the receipt is awaited for up to 30 seconds.
+The node's refusals are raised unchanged; a send whose outcome is unknown,
+such as one whose receipt never came, raises @racket[exn:fail:web3:sent].
+
+From a signer, the transaction is completed as by @racket[fill-transaction], with @racket[gas]
+as its gas limit and @racket[value] its value, so a @racket[gas] of 2@superscript{64} or more or
+a @racket[value] of 2@superscript{256} or more raises @racket[exn:fail:contract] before any
+request.  It is then signed by the signer and sent with @tt{eth_sendRawTransaction}.  From an
+address, the node signs it (@tt{eth_sendTransaction}).  Calls and estimates from a signer use its
+address.
+
+@racketblock[
+(define receipt (contract-send token "transfer(address,uint256)" bob 250 #:from alice))
+(receipt-succeeded? receipt)
+(contract-send token "transfer(address,uint256)" bob 250 #:from (local-signer key))
+]}
+
+@deftogether[(
+@defproc[(deploy-contract [init-code (or/c bytes? (and/c string? #px"^0x(?:[0-9a-fA-F]{2})*$"))]
+                          [constructor (or/c string? abi-signature?) "constructor()"]
+                          [arg any/c] ...
+                          [#:from from (or/c #f address? signer?) (current-account)]
+                          [#:value value exact-nonnegative-integer? 0]
+                          [#:gas gas (or/c #f exact-positive-integer?) #f]
+                          [#:errors errors (listof (or/c string? abi-signature?)) '()]
+                          [#:provider provider (or/c #f provider?) (current-provider)])
+         checksum-address?]
+@defproc[(deploy-contract/receipt
+          [init-code (or/c bytes? (and/c string? #px"^0x(?:[0-9a-fA-F]{2})*$"))]
+          [constructor (or/c string? abi-signature?) "constructor()"]
+          [arg any/c] ...
+          [#:from from (or/c #f address? signer?) (current-account)]
+          [#:value value exact-nonnegative-integer? 0]
+          [#:gas gas (or/c #f exact-positive-integer?) #f]
+          [#:errors errors (listof (or/c string? abi-signature?)) '()]
+          [#:provider provider (or/c #f provider?) (current-provider)])
+         (values checksum-address? receipt?)])]{
+Deploys @racket[init-code] with the @racket[arg]s encoded as the inputs of
+@racket[constructor], a signature named @tt{constructor}, and returns the
+new contract's address, and with @racket[deploy-contract/receipt] its
+receipt.  Gas, senders and failures are as for @racket[contract-send].
+
+@racketblock[
+(define token
+  (deploy-contract token-code "constructor(string,string,uint256)" "Token" "TOK" 1000000))
+]}
+
+@defproc[(create-address [sender address?]
+                         [nonce (integer-in 0 (- (expt 2 64) 2))])
+         checksum-address?]{
+The address of the contract @racket[sender] creates with @racket[nonce].  That is the last 20
+bytes of the Keccak-256 hash of the RLP list of @racket[sender]'s bytes and
+@racket[(natural->rlp-scalar nonce)]; see @secref["guide-rlp"].
+
+@examples[#:eval contract-eval
+          (create-address "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266" 0)]}
+
+@defproc[(create2-address [deployer address?]
+                          [salt (or/c (and/c bytes? (property/c bytes-length (=/c 32)))
+                                      (integer-in 0 (sub1 (expt 2 256))))]
+                          [init-code (or/c bytes? (and/c string? #px"^0x(?:[0-9a-fA-F]{2})*$"))])
+         checksum-address?]{
+The address @tt{CREATE2} gives @racket[init-code] deployed by
+@racket[deployer] with @racket[salt], 32 bytes or an integer.
+
+@examples[#:eval contract-eval
+          (create2-address "0x0000000000000000000000000000000000000000" 0 #"\0")]}
+
+@defstruct*[(exn:fail:web3:transaction exn:fail:web3)
+            ([receipt receipt?] [revert (or/c #f abi-revert?)] [halt (or/c #f halt/c)])]{
+A transaction that was mined and failed.  It is replayed with @racket[eth-call] at its block:
+@racket[revert] is what the replay reverted with, and @racket[halt] the halt it ended in (see
+@secref["halts"]).  Both are @racket[#f] when the replay did not fail, could not be made, or
+failed in words from which no revert could be read and that name no halt in the table; the
+message carries the
+node's words.  The replay runs after the whole block, so it may not reproduce the failure when
+other transactions in the block changed the state it depends on.  A creation is replayed from
+the sender's next nonce, so at another address, and a failure that depends on the address, such
+as an address collision, is not reproduced.}
+
+@section[#:tag "contract-instances"]{Contract Instances}
+
+@defproc[(contract-instance [abi contract-abi?] [address address?]
+                            [#:provider provider (or/c #f provider?) #f]
+                            [#:from from (or/c #f address? signer?) #f])
+         contract-instance?]{
+A contract at @racket[address] described by @racket[abi]:
+@racket[contract-call], @racket[contract-send],
+@racket[contract-estimate-gas] and @racket[contract-logs] take it with a
+function or event name.  Its errors decode every revert; @racket[provider]
+and @racket[from], when given, replace @racket[current-provider] and
+@racket[current-account].
+
+@examples[#:eval contract-eval
+ (define token-abi
+   (contract-abi (list "function balanceOf(address owner) view returns (uint256)"
+                       "function transfer(address to, uint256 amount) returns (bool)"
+                       "error InsufficientBalance(uint256 have, uint256 want)")))
+ (define node (mock-provider (hash "eth_call" (bytes->hex-string (abi-encode '(uint256) '(1000))))))
+ (define gold
+   (contract-instance token-abi "0x5fbdb2315678afecb367f032d93f642f64180aa3" #:provider node))
+ gold
+ (contract-call gold 'balanceOf "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
+ (mock-provider-calls node)
+ (define refusing
+   (mock-provider
+    (lambda (method params)
+      (raise-rpc-error method 3 "execution reverted"
+                       (bytes->hex-string (encode-call "InsufficientBalance(uint256,uint256)" 0 5))))))
+ (eval:error (contract-send gold 'transfer "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" 5
+                            #:from "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+                            #:provider refusing))]}
+
+@deftogether[(@defproc[(contract-instance? [v any/c]) boolean?]
+              @defproc[(contract-instance-abi [i contract-instance?]) contract-abi?]
+              @defproc[(contract-instance-address [i contract-instance?]) checksum-address?]
+              @defproc[(contract-instance-provider [i contract-instance?]) (or/c #f provider?)]
+              @defproc[(contract-instance-from [i contract-instance?])
+                       (or/c #f address? signer?)])]{}
+
+@defproc[(contract-estimate-gas [target (or/c address? contract-instance?)]
+                                [function (or/c string? symbol? abi-signature?)]
+                                [arg any/c] ...
+                                [#:from from
+                                 (or/c #f address? signer?) (current-account)]
+                                [#:value value exact-nonnegative-integer? 0]
+                                [#:errors errors (listof (or/c string? abi-signature?)) '()]
+                                [#:provider provider (or/c #f provider?) (current-provider)])
+         exact-nonnegative-integer?]{
+The gas a @racket[contract-send] of the same arguments would be given.  A
+call that would revert raises @racket[exn:fail:web3:rpc:revert].}
+
+@defproc[(contract-logs [target (or/c address? contract-instance?)]
+                        [event (or/c #f abi-event-spec/c symbol?) #f]
+                        [#:where where hash? (hasheq)]
+                        [#:from-block from block-param/c "latest"]
+                        [#:to-block to block-param/c "latest"]
+                        [#:chunk chunk (or/c #f exact-positive-integer?) #f]
+                        [#:provider provider (or/c #f provider?) (current-provider)])
+         (listof log?)]{
+The logs @racket[target] emitted from block @racket[from] to @racket[to], by default in the
+latest block only, as @racket[get-logs] gives them:
+@racket[event]'s, filtered by @racket[where], or all of them, decoded with
+an instance's events.  A name is allowed only with an instance, and
+@racket[where] only with an @racket[event]; anything else is a contract
+violation.  A name the instance's ABI does not hold, and a @racket[where]
+that names no indexed parameter of @racket[event], raise
+@racket[exn:fail:web3:abi].}
+
+@defproc[(deploy-contract-instance [abi (and/c contract-abi? contract-abi-bytecode)]
+                                   [arg any/c] ...
+                                   [#:from from
+                                    (or/c #f address? signer?) (current-account)]
+                                   [#:value value exact-nonnegative-integer? 0]
+                                   [#:gas gas (or/c #f exact-positive-integer?) #f]
+                                   [#:errors errors (listof (or/c string? abi-signature?)) '()]
+                                   [#:provider provider (or/c #f provider?) (current-provider)])
+         contract-instance?]{
+Deploys @racket[abi]'s bytecode with the @racket[arg]s for its
+constructor, as @racket[deploy-contract] does, and returns the new contract
+as an instance.  A @racket[value] above 0 for a constructor that is not
+payable is a contract violation.}
+
+@deftogether[(@defproc[(read-contract-abi [in input-port? (current-input-port)]) contract-abi?]
+              @defproc[(file->contract-abi [path path-string?]) contract-abi?])]{
+@racket[jsexpr->contract-abi] of the JSON in @racket[in] or the file
+@racket[path].  Text that is not one JSON value raises
+@racket[exn:fail:web3:abi:type]; a file that cannot be read raises
+@racket[exn:fail:filesystem].}
+
+@section[#:tag "binding-contracts"]{Binding Contracts}
+
+@defform[#:literals (function error constructor fallback receive event)
+         (define-contract id clause ...+)
+         #:grammar ([clause (code:line #:file path-string)
+                            (code:line item ...+)
+                            (code:line #:bytecode bytecode-expr)
+                            (code:line #:rename ([key rename-id] ...))]
+                    [item string-literal sexp-item]
+                    [key string-literal])
+         #:contracts ([bytecode-expr
+                       (or/c #f bytes? (and/c string? #px"^0x(?:[0-9a-fA-F]{2})*$"))])]{
+Binds @racket[id] to a @racket[contract-abi], read from the JSON ABI or
+artifact @racket[path-string] (relative to the enclosing file) when the
+module is compiled, or written as @tech{items}.  It also binds, for each
+function, a procedure named @racket[id] followed by the function's name in
+the table below; for each event, that name followed by
+@racketidfont{-event}, bound to the @racket[abi-event]; and, when the
+bytecode is known, @racket[id]@racketidfont{-deploy}, which deploys it
+with the constructor's inputs and returns the address.  There is one
+source, @racket[#:file] or the items, which come together, and at most one
+@racket[#:bytecode] and one @racket[#:rename], before or after it.  With
+@racket[#:bytecode], @racket[id]@racketidfont{-deploy} is bound even when
+@racket[bytecode-expr] gives none, and then raises @racket[exn:fail:web3].
+
+A function procedure takes the contract's address and the function's
+inputs: a @tt{view} or @tt{pure} function is a @racket[contract-call],
+any other a @racket[contract-send], with their keywords (@racket[#:from] may be a signer;
+@racket[#:value]
+only for a @tt{payable} function) and the ABI's errors.  Overloads with
+different numbers of inputs share one procedure; @racket[#:rename] gives a
+function (@racket["name"]), an overload (@racket["name(T,...)"]) or an
+event (@racket["event Name"], or @racket["event Name(T,...)"] when the name
+is overloaded) another name.  Arity and keywords are checked where a
+procedure is applied, and mistakes in the items are syntax errors at the
+item.  Two events with one signature, which a @racket[contract-abi] allows
+when they index different numbers of parameters, cannot be bound.
+
+@tabular[#:sep @hspace[2]
+         (list (list @bold{Solidity} @bold{bound, with @racket[id] @racketidfont{token}})
+               (list @tt{balanceOf} @racketidfont{token-balance-of})
+               (list @tt{tokenURI} @racketidfont{token-token-uri})
+               (list @tt{DOMAIN_SEPARATOR} @racketidfont{token-domain-separator})
+               (list @tt{onERC721Received} @racketidfont{token-on-erc721-received})
+               (list @tt{IPFSHash} @racketidfont{token-ipfs-hash})
+               (list @tt{v2Swap} @racketidfont{token-v2-swap})
+               (list @tt{__ERC20_init} @racketidfont{token-erc20-init})
+               (list @tt{balanceOf$} @racketidfont{token-balance-of$})
+               (list @elem{event @tt{Transfer}} @racketidfont{token-transfer-event})
+               (list "the bytecode" @racketidfont{token-deploy}))]
+
+Words split at underscores, before an uppercase letter that follows a
+lowercase letter or a digit, and before the last letter of an uppercase run
+followed by a lowercase letter; they are lowercased and joined with
+@litchar{-}.  Two bindings with one name are a syntax error naming both,
+and a name with no words, such as @tt{_}, needs @racket[#:rename].
+
+@examples[#:eval contract-eval
+ (define-contract erc20
+   "function balanceOf(address owner) view returns (uint256)"
+   "function transfer(address to, uint256 amount) returns (bool)"
+   "error InsufficientBalance(uint256 have, uint256 want)")
+ (define token "0x5FbDB2315678afecb367f032d93F642f64180aa3")
+ (define node (mock-provider (hash "eth_call" (bytes->hex-string (abi-encode '(uint256) '(1000))))))
+ (erc20-balance-of token "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266" #:provider node)
+ (eval:error (erc20-transfer token token 5 #:from token #:provider refusing))
+ (eval:error (erc20-balance-of token))]
+
+@racketblock[
+(define-contract token #:file "contracts/out/Token.sol/Token.json")
+(define gold (token-deploy "Gold" "GLD" 1000000))
+(token-balance-of gold alice)
+]}
+
+@defform[(contract-bindings-out id ...)]{
+In @racket[provide]: each @racket[id] and every name its
+@racket[define-contract] bound.  @racket[(all-defined-out)] provides them
+too.}

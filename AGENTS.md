@@ -5,8 +5,9 @@ Guidance for agents working in this repository.
 ## What this is
 
 `web3`: an Ethereum client library for Racket.  One package, one collection
-(`web3`), one manual (`scribblings/web3.scrbl`).  Consumers are yul and
-bezzle, which pin it as a flake input.
+(`web3`), one manual (`scribblings/web3.scrbl`, a front page over a Guide, one
+chapter a file in `scribblings/guide/`, and a Reference, one module group a file in
+`scribblings/reference/`).  Consumers are yul and bezzle, which pin it as a flake input.
 
 | module | holds |
 |---|---|
@@ -85,8 +86,11 @@ the `racket-deps` hash in `flake.nix` (the build prints the new one).
 
 ## Rules
 
-- Every public binding has a contract, an entry in `scribblings/web3.scrbl`
-  and a test.  API documentation lives in the manual, not in comments.
+- Every public binding has a contract, an entry in its module's file under
+  `scribblings/reference/` and a test.  API documentation lives in the manual, not in
+  comments.  A Guide section goes in its chapter's file under `scribblings/guide/`; what
+  two files share (evaluators, helpers, `for-label` modules) is in `scribblings/utils.rkt`.
+  Tests read the manual's text through `tests/helpers/manual.rkt`'s `manual-text`.
 - The manual is terse and shows Racket only.  It never mentions Nix.
 - Tests that need a node start their own with `with-anvil` and skip when
   `(current-anvil-path)` is `#f`: the package catalog's build server has no
@@ -97,7 +101,7 @@ the `racket-deps` hash in `flake.nix` (the build prints the new one).
   `tests/fixtures.rkt` fails when sources and artifacts disagree.
 - Every user-visible feature has a test and a reference entry.  Each area of
   the library has an example: a short program, one flow, whose `main`
-  submodule prints a few lines; a Guide subsection that describes it, shows
+  submodule prints a few lines; a Guide section that describes it, shows
   its code and names the file; a row in `examples/README.md`; and its own
   `tests/examples/NN-name.rkt`, which checks what `main` prints.  A new
   example takes the next number.
