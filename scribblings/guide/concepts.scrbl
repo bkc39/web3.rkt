@@ -170,6 +170,6 @@ A node refuses a method it lacks with code @racket[-32601].
           (with-handlers ([exn:fail:web3:rpc? exn:fail:web3:rpc-code])
             (rpc-call "eth_noSuchMethod" '()))]
 
-@secref["guide-contracts"] decodes a revert.
+@secref["guide-reverts"] decodes a revert.
 
 @(close-eval ev)
