@@ -235,7 +235,7 @@ signed it.
           (define digest (keccak256 #"hello"))
           (recover-address (sign-digest key digest) digest)]
 
-@secref["transactions"] in the Reference builds the other two types as well.
+@secref["transactions"] in the Reference covers the other two types.
 
 @filepath{examples/09-accounts.rkt} signs a digest with a key made by @racket[generate-secret-key],
 and @filepath{examples/12-transactions.rkt} builds, signs and reads back a transaction of each

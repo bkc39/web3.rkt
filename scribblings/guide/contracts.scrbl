@@ -131,8 +131,8 @@ when the program runs from another one; @racket[#:file] is relative to the progr
             (contract-instance (file->contract-abi "Token.json") gold))
           (contract-call gold-instance 'balanceOf bob)]
 
-@secref["contract-instances"] in the Reference also estimates gas, reads logs and deploys through an
-instance.
+@secref["contract-instances"] in the Reference covers estimating gas, reading logs and deploying
+through an instance.
 
 @section[#:tag "guide-raw-contract"]{Contracts Without an ABI}
 

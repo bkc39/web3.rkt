@@ -75,8 +75,8 @@ hold most decimal amounts exactly.
           (eval:error (ether->wei "0.0000000000000000001"))
           (eval:error (ether->wei 1.5))]
 
-@secref["units"] in the Reference reads and writes amounts in other units, such as a number of
-decimals.  See @filepath{examples/11-units.rkt}.
+@secref["units"] in the Reference covers units of any number of decimals.  See
+@filepath{examples/11-units.rkt}.
 
 @section[#:tag "guide-block-arguments"]{Reading at a Block}
 
@@ -127,7 +127,7 @@ Data is bytes, and a storage @tech{word} is read as a number with @racket[bytes-
           (eth-get-storage-at vault 0)
           (bytes->natural (eth-get-storage-at vault 0))]
 
-@secref["addresses"] in the Reference converts addresses to bytes and numbers.
+@secref["addresses"] in the Reference covers converting addresses to bytes and numbers.
 
 @section[#:tag "guide-records"]{Records and JSON}
 
