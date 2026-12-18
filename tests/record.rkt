@@ -17,6 +17,10 @@
                     withdrawal-fields
                     withdrawal-noun)
            (only-in web3/eth/log jsexpr->log log->jsexpr)
+           (only-in web3/eth/proof
+                    jsexpr->account-proof jsexpr->storage-proof storage-proof->jsexpr)
+           (only-in (submod web3/eth/proof internal)
+                    account-proof-fields account-proof-noun storage-proof-fields storage-proof-noun)
            (only-in (submod web3/eth/log internal) log-fields log-noun)
            (only-in web3/eth/receipt jsexpr->receipt)
            (only-in web3/eth/transaction-info jsexpr->transaction-info transaction-info->jsexpr)
@@ -104,6 +108,10 @@
     (define json (make-list (random 4 prng) withdrawal-json))
     (list json (lambda (v) (equal? (map withdrawal->jsexpr v) json))))
 
+  (define (storage-proofs-sample prng)
+    (define json (make-list (random 4 prng) storage-proof-json))
+    (list json (lambda (v) (equal? (map storage-proof->jsexpr v) json))))
+
   (define (block-transactions-sample prng)
     (define size (random 4 prng))
     (if (zero? (random 2 prng))
@@ -145,7 +153,9 @@
           '(list quantity +inf.0) (list-sample 3 (natural-sample 256))
           '(list ratio +inf.0) (list-sample 2 ratio-sample)
           '(list (list quantity +inf.0) +inf.0) (list-sample 2 (list-sample #f (natural-sample 256)))
-          '(list (record log?) +inf.0) logs-sample))
+          '(list (record log?) +inf.0) logs-sample
+          '(list data +inf.0) (list-sample #f (data-sample #f))
+          '(list (record storage-proof?) +inf.0) storage-proofs-sample))
 
   (define hostiles
     (hash 'uint64 `(42 "0xzz" (1) "0x" #t ,(quantity (expt 16 64)) ,(quantity (expt 2 64)))
@@ -174,7 +184,10 @@
                                                    (,(hash-set withdrawal-json 'amount "zz")))
           '(list quantity +inf.0) '(42 "0xzz" (1) "0x" #t ("0x1" "0xzz" "0x1"))
           '(list ratio +inf.0) '(42 "0xzz" (#t 0.0) "0x" #t (1.5 0.0) (-0.1 0.0) ("0x1" 0.0))
-          '(list (list quantity +inf.0) +inf.0) '(42 "0xzz" (1) "0x" #t (("0xzz")) (42))))
+          '(list (list quantity +inf.0) +inf.0) '(42 "0xzz" (1) "0x" #t (("0xzz")) (42))
+          '(list data +inf.0) '(42 "0xzz" (1) "0x" #t ("0x" "0x1") ("0x" 42))
+          '(list (record storage-proof?) +inf.0) `(42 "0xzz" (1) "0x" #t (,storage-proof-json 42)
+                                                      (,(hash-set storage-proof-json 'value "zz")))))
 
   (define (kind-entry table kind)
     (hash-ref table (field-kind-name kind)
@@ -191,7 +204,11 @@
                         ,transaction-info-json/1]
       [block ,block-noun ,jsexpr->block ,block-fields ,block-json]
       [withdrawal ,withdrawal-noun ,jsexpr->withdrawal ,withdrawal-fields ,withdrawal-json]
-      [fee-history ,fee-history-noun ,jsexpr->fee-history ,fee-history-fields ,fee-history-json]))
+      [fee-history ,fee-history-noun ,jsexpr->fee-history ,fee-history-fields ,fee-history-json]
+      [account-proof ,account-proof-noun ,jsexpr->account-proof ,account-proof-fields
+                     ,account-proof-json]
+      [storage-proof ,storage-proof-noun ,jsexpr->storage-proof ,storage-proof-fields
+                     ,storage-proof-json]))
 
   (define (table-rows table)
     (match-define (list _ _ _ rows _) table)

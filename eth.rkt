@@ -6,6 +6,8 @@
          "eth/block.rkt"
          (only-in (submod "eth/block.rkt" internal) jsexpr->block-of jsexpr->fee-history-of)
          "eth/log.rkt"
+         "eth/proof.rkt"
+         (only-in (submod "eth/proof.rkt" internal) jsexpr->account-proof-of)
          "eth/receipt.rkt"
          "eth/transaction-info.rkt"
          (only-in (submod "eth/receipt.rkt" internal) jsexpr->receipt-of jsexpr->receipt/who)
@@ -43,7 +45,11 @@
          "private/who.rkt"
          "rpc.rkt")
 
-(provide (all-from-out "eth/block.rkt" "eth/log.rkt" "eth/receipt.rkt" "eth/transaction-info.rkt")
+(provide (all-from-out "eth/block.rkt"
+                       "eth/log.rkt"
+                       "eth/proof.rkt"
+                       "eth/receipt.rkt"
+                       "eth/transaction-info.rkt")
          block-param/c
          block-param->string
          reward-percentiles/c
@@ -184,7 +190,8 @@
   #:result-transform quantity->number)
 (define-jsonrpc-endpoint eth_getProof
   (-> address/c [(listof storage-slot/c) storage-slots->jsexpr] [block-param/c block-param->string]
-      hash?))
+      account-proof?)
+  #:result-reader jsexpr->account-proof-of)
 (define-jsonrpc-endpoint eth_getBlockTransactionCountByHash
   (-> hash-argument/c exact-nonnegative-integer?)
   #:result-transform count-or-null->number)

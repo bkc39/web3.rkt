@@ -26,7 +26,7 @@ support for local [anvil](https://book.getfoundry.sh/anvil/) nodes.
 | module | contents |
 |---|---|
 | `web3/rpc` | `gen:provider` (`provider-request`, `provider-close`), `url->http-provider`, `mock-provider` (`mock-provider-calls`) for tests without a node, `current-provider`, `with-provider`, `rpc-call`, `define-jsonrpc-endpoint`, `exn:fail:web3`, `exn:fail:web3:rpc` (with `code`, `rpc-message`, `data`), `raise-rpc-error`, hex helpers, `bytes->natural` |
-| `web3/eth` | `web3_*`, `net_*` and `eth_*` endpoints (`eth-call`, `eth-send-transaction`, `eth-get-transaction-receipt`, `eth-get-logs`, ...), `eth-max-priority-fee-per-gas`, `wait-for-receipt`; everything in `web3/eth/receipt`, `web3/eth/block` and `web3/eth/transaction-info` |
+| `web3/eth` | `web3_*`, `net_*` and `eth_*` endpoints (`eth-call`, `eth-send-transaction`, `eth-get-transaction-receipt`, `eth-get-logs`, ...), `eth-max-priority-fee-per-gas`, `wait-for-receipt`; everything in `web3/eth/receipt`, `web3/eth/block`, `web3/eth/transaction-info` and `web3/eth/proof` |
 | `web3/abi` | `abi-encode`, `abi-encode-packed`, `encode-call`, `function-selector`, `word->bytes`, `bytes->words`; `abi-decode`, `decode-result`, `decode-call`; `decode-revert`, `abi-revert->string`, `rpc-exn->revert` (Error(string), Panic(uint256), custom errors); everything in `web3/abi/type`, `web3/abi/event-type` and `web3/abi/description` |
 | `web3/abi/type` | ABI types as structs (`abi-uint`, `abi-array`, `abi-tuple`, ...), canonical strings or s-expressions; `abi-value?`, `abi-signature`, `exn:fail:web3:abi` and its subtypes. No runtime dependencies, so macros can use it at phase 1 |
 | `web3/abi/event-type` | events as structs (`abi-event`, `abi-event-parameter`), strings or s-expressions; `abi-event->signature`. Usable at phase 1 |
@@ -36,6 +36,7 @@ support for local [anvil](https://book.getfoundry.sh/anvil/) nodes.
 | `web3/eth/receipt` | receipts as structs: `jsexpr->receipt`, `receipt->jsexpr`, `receipt-status`, `receipt-gas-used`, `receipt-contract-address`, `receipt-succeeded?`, ... |
 | `web3/eth/transaction-info` | transactions as a node describes them: `jsexpr->transaction-info`, `transaction-info-hash`, `transaction-info-from`, ..., `transaction-info->signed-transaction` |
 | `web3/eth/block` | blocks, withdrawals and fee histories as structs: `jsexpr->block`, `block-number`, `block-transactions`, `block-transaction-hashes`, `fee-history-base-fee-per-gas`, ... |
+| `web3/eth/proof` | account proofs, the answer to `eth-get-proof`, as structs: `jsexpr->account-proof`, `account-proof-nodes`, `account-proof-storage-proofs`, `storage-proof-slot`, `storage-proof-value`, ... |
 | `web3/event` | `log-filter`, `get-logs` (chunked, halving ranges a node refuses), `receipt-logs`; everything in `web3/abi/event` and `web3/eth/log` |
 | `web3/abi/vectors` | `abi-encode-vectors`, `abi-decode-vectors`, `abi-reject-vectors`, conformance cases checked against Foundry's `cast` (not part of `(require web3)`) |
 | `web3/halt` | `exn->halt`, `message->halt`, `halts`, `halt/c`: exceptional halts (out of gas, invalid opcode, ...) as symbols |

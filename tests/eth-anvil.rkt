@@ -101,14 +101,25 @@
        (with-anvil ()
          (check-equal? (eth-blob-base-fee) 1)))
 
-     (test-case "A7: a proof carries the slot's value"
+     (test-case "A7: a proof hangs from the state root and carries the slot's value"
        (with-anvil ()
          (anvil-set-storage-at contract 3 (bytes->hex-string (word 99)))
+         (anvil-set-balance contract 7)
+         (rpc-call "anvil_setNonce" (list contract "0x2"))
+         (anvil-mine)
          (define proof (eth-get-proof contract '(3) "latest"))
-         (match-define (list (hash-table ('key key) ('value value) _ ...))
-           (hash-ref proof 'storageProof))
-         (check-equal? (list (hex-string->number key) (hex-string->number value)) '(3 99))
-         (check-pred pair? (hash-ref proof 'accountProof))))
+         (define (digest bs)
+           (bytes->hex-string (keccak256 bs)))
+         (match-define (list account-node _ ...) (account-proof-nodes proof))
+         (match-define (list storage-proof) (account-proof-storage-proofs proof))
+         (match-define (list storage-node _ ...) (storage-proof-nodes storage-proof))
+         (check-equal? (digest account-node) (block-state-root (eth-get-block-by-number "latest")))
+         (check-equal? (digest storage-node) (account-proof-storage-hash proof))
+         (check-equal? (digest (eth-get-code contract "latest")) (account-proof-code-hash proof))
+         (check-equal? (list (storage-proof-slot storage-proof) (storage-proof-value storage-proof))
+                       '(3 99))
+         (check-equal? (list (account-proof-balance proof) (account-proof-nonce proof)) '(7 2))
+         (check-equal? (account-proof-address proof) "0x00000000000000000000000000000000000c0De0")))
 
      (test-case "A8: an access list names the slot a call writes"
        (with-anvil ()

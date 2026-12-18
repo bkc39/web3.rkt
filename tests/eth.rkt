@@ -4,11 +4,12 @@
   (require json
            (only-in racket/contract flat-contract-predicate)
            (only-in racket/list list-set)
-           (only-in racket/match match match-define match-lambda)
+           (only-in racket/match match match-define match-lambda match-lambda**)
            (only-in racket/string string-prefix? string-split)
            rackunit
            web3
            (only-in "helpers/results.rkt"
+                    account-proof-json/keys
                     block-json
                     full-block-json
                     receipt-json
@@ -31,10 +32,10 @@
                           'gasUsedRatio '(0.5) 'reward '(("0x1" "0x2" "0x3"))))
   (define a-history (jsexpr->fee-history history))
   (define unrewarded (hash-remove history 'reward))
-  (define a-proof (hasheq 'address addr 'accountProof '("0xf8") 'storageProof '()))
   (define an-access-list (hasheq 'accessList '() 'gasUsed "0x5208"))
   (define zero-word (filled-hash #\0))
   (define word-255 (string-append "0x" (make-string 62 #\0) "ff"))
+  (define two-slot-proof (account-proof-json/keys (list zero-word word-255)))
   (define a-hash (filled-hash #\a))
 
   (define (upcase-hex s)
@@ -48,7 +49,8 @@
       [,eth-fee-history (1 "latest" ()) "eth_feeHistory" ("0x1" "latest" ()) ,unrewarded
                         ,(jsexpr->fee-history unrewarded)]
       [,eth-get-proof (,addr (0 255) "latest")
-                      "eth_getProof" (,addr (,zero-word ,word-255) "latest") ,a-proof ,a-proof]
+                      "eth_getProof" (,addr (,zero-word ,word-255) "latest") ,two-slot-proof
+                      ,(jsexpr->account-proof two-slot-proof)]
       [,eth-get-block-by-hash (,mined-hash #:full-transactions? #t) "eth_getBlockByHash"
                               (,mined-hash #t) ,full-block-json ,a-block]
       [,eth-get-block-by-number (1) "eth_getBlockByNumber" ("0x1" #f) ,block-json
@@ -208,7 +210,7 @@
        (16 0) "eth_getTransactionByBlockNumberAndIndex" ()
        "eth_getTransactionByBlockNumberAndIndex: unexpected result '()"]
       [,eth-get-proof (,addr () "latest") "eth_getProof" null
-                      "eth_getProof: unexpected result 'null"]
+                      "eth_getProof: malformed account proof from the node: 'null"]
       [,eth-create-access-list (,a-tx "latest") "eth_createAccessList" ()
                                "eth_createAccessList: unexpected result '()"]
       [,eth-new-filter (,a-query) "eth_newFilter" 1 "eth_newFilter: unexpected result 1"]
@@ -293,8 +295,10 @@
     (check-true (jsexpr? percentiles)))
 
   (define (sent-slots slots)
-    (match-define (list _ (list (list _ _ sent _)))
-      (call-mocked eth-get-proof (list addr slots "latest") "eth_getProof" a-proof))
+    (define node
+      (mock-provider (match-lambda** [(_ (list _ keys _)) (account-proof-json/keys keys)])))
+    (eth-get-proof addr slots "latest" #:provider node)
+    (match-define (list (list _ _ sent _)) (mock-provider-calls node))
     sent)
 
   (test-case "E8: storage slots are 32-byte words"
