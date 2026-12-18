@@ -36,8 +36,7 @@ A program reads its own key from the environment and never from its source:
 @racketblock[
 (define key (hex-string->secret-key (getenv "ALICE_KEY")))]
 
-@racket[generate-secret-key] makes a new key at random, and @secref["account-keys"] in the
-Reference has the rest.
+@racket[generate-secret-key] makes a new key at random.
 
 @section[#:tag "guide-sending"]{Sending from a Signer}
 
