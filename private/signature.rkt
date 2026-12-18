@@ -1,6 +1,7 @@
 #lang racket/base
 
 (require (only-in racket/match match-define)
+         (only-in "equality.rkt" equal+hash-by)
          (only-in "hex.rkt" bytes->hex natural->bytes))
 
 (provide (struct-out signature)
@@ -8,7 +9,7 @@
          signature-v)
 
 (struct signature (r s y-parity)
-  #:transparent
+  #:property prop:equal+hash (equal+hash-by (lambda (sig) (signature->bytes sig)))
   #:property prop:custom-write
   (lambda (sig port mode)
     (write-string (format "#<signature ~a>" (bytes->hex (signature->bytes sig))) port)))

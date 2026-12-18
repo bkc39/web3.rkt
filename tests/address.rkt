@@ -163,4 +163,5 @@
   (test-case "web3/address adds only the argument contracts and what they name, not libsecp256k1"
     (check-equal? (web3-modules 'web3/address)
                   '("web3/address" "web3/private/address" "web3/private/argument"
-                    "web3/private/hex" "web3/private/signature" "web3/private/signer"))))
+                    "web3/private/equality" "web3/private/hex" "web3/private/signature"
+                    "web3/private/signer"))))

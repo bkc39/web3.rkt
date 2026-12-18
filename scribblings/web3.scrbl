@@ -2115,10 +2115,11 @@ Keccak-256 hash of the key's 64-byte uncompressed point.
 
 @defstruct*[signature ([r (integer-in 1 (sub1 secp256k1-order))]
                        [s (integer-in 1 (sub1 secp256k1-order))]
-                       [y-parity (or/c 0 1)])
-            #:transparent]{
+                       [y-parity (or/c 0 1)])]{
 An ECDSA signature as Ethereum uses it.  @racket[y-parity] is the parity of the @italic{y}
-coordinate of the curve point whose @italic{x} is @racket[r]; it picks out the signer.}
+coordinate of the curve point whose @italic{x} is @racket[r]; it picks out the signer.
+
+The structure is opaque.  Two signatures are @racket[equal?] when their fields are.}
 
 @defproc[(sign-digest [key secret-key?]
                       [digest digest/c])
