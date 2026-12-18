@@ -30,7 +30,7 @@
 (module+ main
   (with-provider (logging node)
     (printf "chain id ~a\n" (eth-chain-id))
-    (printf "balance ~a ether\n" (wei->string (eth-get-balance alice "latest")))
+    (printf "balance ~a ether\n" (wei->string (eth-get-balance alice)))
     (with-handlers ([exn:fail:web3:rpc? (lambda (e) (printf "refused: ~a\n" (exn-message e)))])
-      (eth-call (hasheq 'to token 'data "0x") "latest")))
+      (eth-call (hasheq 'to token 'data "0x"))))
   (printf "the mock answered ~a requests\n" (length (mock-provider-calls node))))

@@ -153,7 +153,10 @@
                            (eth-get-block-by-number "latest" #:full-transactions? #t))))
       (check-blames-here (eth-get-block-by-number "latest" #:full-transactions? 'yes))
       (for ([procedure (in-list (list eth-get-block-by-number eth-get-block-by-hash))])
-        (check-pred exn:fail:contract:arity? (raised (lambda () (procedure "latest" #t))))))
+        (check-equal? (first-lines (lambda () (procedure "latest" #t)))
+                      (list (format "~a: contract violation" (object-name procedure))
+                            "  expected: 1 argument"
+                            "  given: 2 arguments"))))
     (check-equal? (mock-provider-calls node)
                   '(("eth_getBlockByNumber" "latest" #f) ("eth_getBlockByNumber" "latest" #t))))
 

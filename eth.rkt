@@ -179,18 +179,18 @@
   #:result-transform quantity->number)
 ;; wei
 (define-jsonrpc-endpoint eth_getBalance
-  (-> address/c [block-param/c block-param->string] exact-nonnegative-integer?)
+  (-> address/c [block-param/c block-param->string #:default "latest"] exact-nonnegative-integer?)
   #:result-transform quantity->number)
 (define-jsonrpc-endpoint eth_getStorageAt
-  (-> address/c [storage-slot/c number->hex-string] [block-param/c block-param->string]
-      bytes32/c)
+  (-> address/c [storage-slot/c number->hex-string]
+      [block-param/c block-param->string #:default "latest"] bytes32/c)
   #:result-reader (field-reader word-field "storage word"))
 (define-jsonrpc-endpoint eth_getTransactionCount
-  (-> address/c [block-param/c block-param->string] exact-nonnegative-integer?)
+  (-> address/c [block-param/c block-param->string #:default "latest"] exact-nonnegative-integer?)
   #:result-transform quantity->number)
 (define-jsonrpc-endpoint eth_getProof
-  (-> address/c [(listof storage-slot/c) storage-slots->jsexpr] [block-param/c block-param->string]
-      account-proof?)
+  (-> address/c [(listof storage-slot/c) storage-slots->jsexpr]
+      [block-param/c block-param->string #:default "latest"] account-proof?)
   #:result-reader jsexpr->account-proof-of)
 (define-jsonrpc-endpoint eth_getBlockTransactionCountByHash
   (-> hash-argument/c exact-nonnegative-integer?)
@@ -199,7 +199,7 @@
   (-> [block-param/c block-param->string] exact-nonnegative-integer?)
   #:result-transform count-or-null->number)
 (define-jsonrpc-endpoint eth_getCode
-  (-> address/c [block-param/c block-param->string] bytes?)
+  (-> address/c [block-param/c block-param->string #:default "latest"] bytes?)
   #:result-reader (field-reader data-field "code"))
 (define-jsonrpc-endpoint eth_getBlockByNumber
   (-> [block-param/c block-param->string] #:full-transactions? [boolean? #:default #f]
@@ -220,13 +220,15 @@
   #:result-reader (nullable jsexpr->transaction-info-in hash?))
 
 (define-jsonrpc-endpoint eth_call
-  (-> [transaction-object/c transaction-object->jsexpr] [block-param/c block-param->string] bytes?)
+  (-> [transaction-object/c transaction-object->jsexpr]
+      [block-param/c block-param->string #:default "latest"] bytes?)
   #:result-reader (field-reader data-field "return data"))
 (define-jsonrpc-endpoint eth_estimateGas
   (-> [transaction-object/c transaction-object->jsexpr] exact-nonnegative-integer?)
   #:result-transform quantity->number)
 (define-jsonrpc-endpoint eth_createAccessList
-  (-> [transaction-object/c transaction-object->jsexpr] [block-param/c block-param->string] hash?))
+  (-> [transaction-object/c transaction-object->jsexpr]
+      [block-param/c block-param->string #:default "latest"] hash?))
 (define-jsonrpc-endpoint eth_sendTransaction
   (-> [transaction-object/c transaction-object->jsexpr] hash-string/c)
   #:result-reader read-transaction-hash)

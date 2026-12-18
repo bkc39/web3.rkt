@@ -23,4 +23,4 @@
     (define raw (eth-get-raw-transaction-by-hash (receipt-transaction-hash receipt)))
     (printf "  sender ~a\n"
             (signed-transaction-sender (bytes->signed-transaction raw)))
-    (printf "  balance ~a ether\n" (wei->string (eth-get-balance recipient "latest")))))
+    (printf "  balance ~a ether\n" (wei->string (eth-get-balance recipient)))))

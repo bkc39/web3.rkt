@@ -31,7 +31,7 @@
          "private/provider.rkt"
          "private/retry.rkt"
          (for-syntax casemate
-                     (only-in racket/list check-duplicates)
+                     (only-in racket/list check-duplicates drop index-where)
                      racket/base
                      racket/syntax))
 
@@ -280,23 +280,36 @@
 ;;;; endpoints
 
 (begin-for-syntax
-  (define-syntax-class arg-spec
-    (pattern [contract:expr ->param:expr])
-    (pattern contract:expr #:with ->param #'values))
+  (define-syntax-class contract-expr
+    (pattern :expr
+             #:fail-when (syntax-parse this-syntax [(_ ... #:default . _) this-syntax] [_ #f])
+             "expected a contract; [contract #:default value] must precede the result contract"))
 
   (define-splicing-syntax-class param-spec
-    #:attributes (positional keyword contract ->param default)
-    (pattern (~seq keyword:keyword [contract:expr #:default default:expr])
+    #:commit
+    #:attributes (keyword contract required optional ->param default)
+    (pattern (~seq keyword:keyword [contract:contract-expr #:default default:expr])
              #:fail-when (and (eq? (syntax-e #'keyword) '#:provider) #'keyword)
              "every endpoint takes #:provider"
              #:with ->param #'values
-             #:attr positional #f)
-    (pattern spec:arg-spec
-             #:with contract #'spec.contract
-             #:with ->param #'spec.->param
-             #:with positional #'spec.contract
+             #:attr required #f
+             #:attr optional #f)
+    (pattern [contract:contract-expr
+              (~optional ->param:expr #:defaults ([->param #'values]))
+              #:default default:expr]
+             #:with optional #'contract
+             #:attr keyword #f
+             #:attr required #f)
+    (pattern (~or* [contract:contract-expr ->param:expr]
+                   (~and contract:contract-expr (~bind [->param #'values])))
+             #:with required #'contract
+             #:attr optional #f
              #:attr keyword #f
              #:attr default #f))
+
+  (define (required-after-optional required optional)
+    (define first-optional (index-where optional values))
+    (and first-optional (findf values (drop required first-optional))))
 
   (define (expand-endpoint-use endpoint stx)
     (define checked
@@ -320,19 +333,23 @@
 
 (define-syntax-parse-rule
   (define-jsonrpc-endpoint rpc-name:id
-    ((~datum ->) p:param-spec ... result-contract:expr)
+    ((~datum ->) spec ... result)
     (~optional (~or* (~seq #:result-transform transform:expr)
                      (~seq #:result-reader reader:expr))
                #:defaults ([transform #'values])))
+  #:with (p:param-spec ...) #'(spec ...)
+  #:with result-contract:contract-expr #'result
   #:fail-when (check-duplicates (filter values (attribute p.keyword)) #:key syntax-e)
   "duplicate keyword spec"
+  #:fail-when (required-after-optional (attribute p.required) (attribute p.optional))
+  "a required argument cannot follow an optional one"
   #:with fn-name (format-id #'rpc-name "~a" (->kebab-case (syntax-e #'rpc-name)))
   #:with method (datum->syntax #'rpc-name (symbol->string (syntax-e #'rpc-name)))
   #:with (arg ...) (generate-temporaries #'(p ...))
   #:with (result? transformer unchecked signature checked-for)
   (generate-temporaries '(result? transformer unchecked signature checked-for))
   #:with procedure
-  (syntax-property #'(lambda ((~? (~@ p.keyword [arg p.default]) arg) ...
+  (syntax-property #'(lambda ((~? (~@ p.keyword [arg p.default]) (~? [arg p.default] arg)) ...
                               #:provider [provider (current-provider)])
                        (call-endpoint method (list (p.->param arg) ...) provider
                                       (lambda (raw) (transformer method raw arg ...))
@@ -344,9 +361,10 @@
     (define result? (flat-contract-predicate (coerce-flat-contract 'fn-name result-contract)))
     (define unchecked procedure)
     (define signature
-      (->* ((~? p.positional) ...)
-           ((~? (~@ p.keyword p.contract)) ... #:provider (or/c #f provider?))
-           any))
+      (closed-call/c
+       (->* ((~? p.required) ...)
+            ((~? p.optional) ... (~? (~@ p.keyword p.contract)) ... #:provider (or/c #f provider?))
+            any)))
     (define checked-for
       (endpoint-checker signature unchecked (quote-module-name) 'fn-name (quote-srcloc rpc-name)))
     (define-syntax fn-name (endpoint-transformer (quote-syntax checked-for)))))

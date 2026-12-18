@@ -5,8 +5,8 @@
 
 (define (print-accounts alice bob)
   (printf "alice nonce ~a, bob ~a ether\n"
-          (eth-get-transaction-count alice "latest")
-          (wei->string (eth-get-balance bob "latest"))))
+          (eth-get-transaction-count alice)
+          (wei->string (eth-get-balance bob))))
 
 (module+ main
   (with-anvil ()

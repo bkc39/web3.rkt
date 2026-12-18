@@ -6,6 +6,7 @@
          (only-in racket/contract exn:fail:contract:blame?)
          racket/list
          racket/match
+         (only-in racket/string string-split)
          rackunit
          syntax/parse/define
          web3/abi
@@ -27,6 +28,7 @@
          decoded-size
          encode-hex
          filled-hash
+         first-lines
          insufficient-balance
          max-word
          pick
@@ -133,6 +135,11 @@
   (with-handlers ([exn:fail? values])
     (thunk)
     #f))
+
+(define (first-lines thunk)
+  (define e (raised thunk))
+  (check-pred exn:fail:contract:blame? e)
+  (take (string-split (exn-message e) "\n") 3))
 
 (define (raised-or-value thunk)
   (with-handlers ([exn:fail? values])

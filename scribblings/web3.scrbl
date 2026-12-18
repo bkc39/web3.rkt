@@ -208,12 +208,10 @@ support for running local
 (code:comment "a throwaway local chain, as the current provider")
 (with-anvil ()
   (define me (car (eth-accounts)))
-  (eth-get-balance me "latest")
+  (eth-get-balance me)
   (anvil-set-code "0x00000000000000000000000000000000000c0de0"
                   "0x602a60005260206000f3")
-  (eth-call (hasheq 'to "0x00000000000000000000000000000000000c0de0"
-                    'data "0x")
-            "latest"))
+  (eth-call (hasheq 'to "0x00000000000000000000000000000000000c0de0" 'data "0x")))
 
 (code:comment "any node")
 (with-provider (url->http-provider "https://eth.llamarpc.com")
@@ -225,7 +223,8 @@ support for running local
 Each endpoint is named after its JSON-RPC method in kebab-case, so
 @tt{eth_getBalance} becomes @racket[eth-get-balance].  Every endpoint
 takes an optional @racket[#:provider] argument that defaults to
-@racket[(current-provider)].
+@racket[(current-provider)].  The reads of state take their block last, @racket["latest"] when
+it is left out.
 
 Results come back decoded where the encoding is unambiguous:
 
@@ -261,7 +260,7 @@ one was read from, is described by its kind as far as the modules loaded so far 
 loaded:
 
 @examples[#:eval contract-eval #:label #f
-(eval:error (eth-get-balance "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD" "latest"))]
+(eval:error (eth-get-balance "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD"))]
 
 Addresses a node returns are respelled in their EIP-55 checksum, not checked against it.
 Transaction, call and filter objects are passed to @tt{eth_*} endpoints as the node expects them,
@@ -335,8 +334,8 @@ once.  The node gives each transaction a sender sends its next nonce.
 @racketblock[
 (define (print-accounts alice bob)
   (printf "alice nonce ~a, bob ~a ether\n"
-          (eth-get-transaction-count alice "latest")
-          (wei->string (eth-get-balance bob "latest"))))]
+          (eth-get-transaction-count alice)
+          (wei->string (eth-get-balance bob))))]
 
 Here alice sends bob one ether: bob's balance goes from 10000 to 10001 ether, and alice's nonce
 from 0 to 1.
@@ -373,7 +372,7 @@ Here the code @racket[store-calldata-code] stores its call data in slot 0.
 (define store-calldata-code "0x5f355f5500")
 
 (define (stored-value)
-  (bytes->natural (eth-get-storage-at contract 0 "latest")))]
+  (bytes->natural (eth-get-storage-at contract 0)))]
 
 The stranger, funded and impersonated, sends 7 to the contract, which stores it; reverting to the
 snapshot taken before undoes the send, and slot 0 holds 0 again.
@@ -433,10 +432,10 @@ Every request through the wrapper is logged, then answered by the mock, which re
 @examples[#:eval provider-guide-eval
           (with-provider (logging node)
             (printf "chain id ~a\n" (eth-chain-id))
-            (printf "balance ~a ether\n" (wei->string (eth-get-balance alice "latest")))
+            (printf "balance ~a ether\n" (wei->string (eth-get-balance alice)))
             (with-handlers ([exn:fail:web3:rpc?
                              (lambda (e) (printf "refused: ~a\n" (exn-message e)))])
-              (eth-call (hasheq 'to token 'data "0x") "latest")))
+              (eth-call (hasheq 'to token 'data "0x"))))
           (printf "the mock answered ~a requests\n" (length (mock-provider-calls node)))]
 
 See @filepath{examples/03-custom-providers.rkt}.
@@ -1097,6 +1096,8 @@ response's @tt{result}.  Raises @racket[exn:fail:web3] when
            maybe-transform)
          #:grammar ([arg-spec contract-expr
                               [contract-expr ->param-expr]
+                              [contract-expr #:default default-expr]
+                              [contract-expr ->param-expr #:default default-expr]
                               (code:line keyword [contract-expr #:default default-expr])]
                     [maybe-transform (code:line)
                                      (code:line #:result-transform transform-expr)
@@ -1111,9 +1112,17 @@ per @racket[arg-spec] without a @racket[keyword], an optional keyword argument p
 its spec's position.  The name is bound as syntax that
 stands for the function wherever it appears, so it cannot be @racket[set!].
 
+A spec with @racket[#:default] and no keyword is an optional positional argument; it must follow
+the required ones.  @racket[default-expr], evaluated when the call leaves the argument out, is
+converted and sent as a given argument is, and is not checked against @racket[contract-expr].  A
+call with the wrong number of arguments or an unknown keyword raises
+@racket[exn:fail:contract:blame] naming the counts and keywords, never an argument.
+
 Each argument is checked against its @racket[contract-expr], which blames the
 module of the call, and, when the spec gives a @racket[->param-expr], converted by it into
-the JSON parameter.  The response's @tt{result} goes through
+the JSON parameter.  Two expressions in brackets or parentheses are always a contract and its
+conversion, so a contract of two parts, such as @racket[(listof string?)], is written
+@racket[[(listof string?) values]].  The response's @tt{result} goes through
 @racket[transform-expr] (default @racket[values]) and is checked against
 @racket[result-contract-expr], a flat contract.  A result that
 @racket[transform-expr] raises on or that fails the contract raises
@@ -1125,7 +1134,7 @@ the function's arguments before their conversion, in their specs' order.
 
 @racketblock[
 (define-jsonrpc-endpoint eth_getBalance
-  (-> string? [block-param/c block-param->string] exact-nonnegative-integer?)
+  (-> string? [block-param/c block-param->string #:default "latest"] exact-nonnegative-integer?)
   #:result-transform hex-string->number)
 (define-jsonrpc-endpoint eth_getBlockByNumber
   (-> [block-param/c block-param->string] #:full-transactions? [boolean? #:default #f]
@@ -1406,7 +1415,7 @@ put a reverting call's return data in @racket[data] as a hex string.
 @racketblock[
 (with-handlers ([exn:fail:web3:rpc?
                  (lambda (e) (abi-revert->string (or (rpc-exn->revert e) (raise e))))])
-  (eth-call (hasheq 'to contract 'data "0x") "latest"))
+  (eth-call (hasheq 'to contract 'data "0x")))
 ]}
 
 @defstruct*[(exn:fail:web3:transport exn:fail:web3)
@@ -1594,36 +1603,36 @@ Keccak-256 of @racket[data], computed by the node.  To hash locally, use
 @subsection{State}
 
 @defproc[(eth-get-balance [address address?]
-                          [block block-param/c]
+                          [block block-param/c "latest"]
                           [#:provider provider (or/c #f provider?) (current-provider)])
          exact-nonnegative-integer?]{
-The balance of @racket[address] in wei.}
+The balance of @racket[address] in wei at @racket[block].}
 
 @defproc[(eth-get-transaction-count [address address?]
-                                    [block block-param/c]
+                                    [block block-param/c "latest"]
                                     [#:provider provider (or/c #f provider?) (current-provider)])
          exact-nonnegative-integer?]{
-The number of transactions sent from @racket[address]: its next nonce.}
+The number of transactions sent from @racket[address] at @racket[block]: its next nonce.}
 
 @defproc[(eth-get-storage-at [address address?]
                              [slot storage-slot/c]
-                             [block block-param/c]
+                             [block block-param/c "latest"]
                              [#:provider provider (or/c #f provider?) (current-provider)])
          (and/c bytes? (property/c bytes-length (=/c 32)))]{
-The 32-byte word at storage @racket[slot] of @racket[address]; @racket[bytes->natural] reads it as a
-number.  A word the node sends without its leading zeros gets them back; more than 64 hex digits
-raises @racket[exn:fail:web3].
+The 32-byte word at storage @racket[slot] of @racket[address] at @racket[block];
+@racket[bytes->natural] reads it as a number.  A word the node sends without its leading zeros
+gets them back; more than 64 hex digits raises @racket[exn:fail:web3].
 
 @examples[#:eval eth-eval
           (define node (mock-provider (hash "eth_getStorageAt" "0x2a")))
-          (define word (eth-get-storage-at "0x00000000000000000000000000000000000c0de0" 0 "latest"
+          (define word (eth-get-storage-at "0x00000000000000000000000000000000000c0de0" 0
                                            #:provider node))
           (bytes-length word)
           (bytes->natural word)]}
 
 @defproc[(eth-get-proof [address address?]
                         [slots (listof storage-slot/c)]
-                        [block block-param/c]
+                        [block block-param/c "latest"]
                         [#:provider provider (or/c #f provider?) (current-provider)])
          account-proof?]{
 The Merkle proof of @racket[address] and of its storage @racket[slots] at @racket[block].  The
@@ -1633,16 +1642,17 @@ slot in order, raises @racket[exn:fail:web3]; the proof itself is not verified.
 @examples[#:eval results-eval
           (define node (mock-provider (hash "eth_getProof" proof-json)))
           (define account (hash-ref proof-json 'address))
-          (define proof (eth-get-proof account '(3) "latest" #:provider node))
+          (define proof (eth-get-proof account '(3) #:provider node))
           proof
           (map storage-proof-value (account-proof-storage-proofs proof))
-          (eval:error (eth-get-proof account '(4) "latest" #:provider node))]}
+          (eval:error (eth-get-proof account '(4) #:provider node))]}
 
 @defproc[(eth-get-code [address address?]
-                       [block block-param/c]
+                       [block block-param/c "latest"]
                        [#:provider provider (or/c #f provider?) (current-provider)])
          bytes?]{
-The code deployed at @racket[address], or @racket[#""] for an account without code.}
+The code deployed at @racket[address] at @racket[block], or @racket[#""] for an account without
+code.}
 
 @subsection{Blocks}
 
@@ -1694,7 +1704,7 @@ The number of transactions in a block; @racket[0] for an unknown block.}
 @subsection{Calls and Transactions}
 
 @defproc[(eth-call [tx hash?]
-                   [block block-param/c]
+                   [block block-param/c "latest"]
                    [#:provider provider (or/c #f provider?) (current-provider)])
          bytes?]{
 Executes the call @racket[tx] against the state at @racket[block] without creating a transaction,
@@ -1706,7 +1716,7 @@ in its @racket[data] field.
           (bytes->natural
            (eth-call (hasheq 'to "0x00000000000000000000000000000000000c0de0"
                              'data (function-selector "answer()"))
-                     "latest" #:provider node))
+                     #:provider node))
           (mock-provider-calls node)]}
 
 @defproc[(eth-estimate-gas [tx hash?]
@@ -1715,7 +1725,7 @@ in its @racket[data] field.
 An estimate of the gas @racket[tx] would use.}
 
 @defproc[(eth-create-access-list [tx hash?]
-                                 [block block-param/c]
+                                 [block block-param/c "latest"]
                                  [#:provider provider (or/c #f provider?) (current-provider)])
          hash?]{
 The access list and gas used of @racket[tx] at @racket[block], as the node's JSON; a reverting
