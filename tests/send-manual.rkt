@@ -16,14 +16,15 @@
        (void)
        (void)
        (void)
+       (void)
        (prints "#<eip1559-transaction chain-id 31337 nonce 0>")
-       (value 3000000000))
-      ((value ,sent-hash))
-      ((raises "fill-transaction: wrong chain: #:chain-id is 1, but the node's chain is 31337")
+       (value 3000000000)
+       (raises "fill-transaction: wrong chain: #:chain-id is 1, but the node's chain is 31337")
        (raises "fill-transaction: #:type 0 takes no #:access-list")
        (void)
        (raises ,(string-append "fill-transaction: no base fee: the latest block has no base fee, "
                                "so a type 2 transaction needs #:max-fee-per-gas")))
+      ((value ,sent-hash))
       ((void)
        (value ,sent-hash)
        (value (("eth_estimateGas"

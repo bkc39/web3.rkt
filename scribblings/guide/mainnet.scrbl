@@ -5,78 +5,113 @@
 
 @title[#:tag "guide-mainnet"]{Real Nodes}
 
-This program reads Ethereum mainnet from a public node, with no key and no account: what a
-Uniswap pool of USDC and ether holds, what one ether buys there, and the pool's latest swaps.
+This chapter connects a program to a hosted node, and shows its limits, its retries and its
+errors.  The examples need no node: they use a port where nothing listens and mock providers.
+
+@section[#:tag "guide-node-url"]{A Node's URL}
+
+A hosted node is reached by a URL that usually carries a key to the service, so a program reads it
+from the environment and keeps it out of its source.
 
 @racketblock[
-(define-contract token
-  "function balanceOf(address owner) view returns (uint256)")
+(current-provider (url->http-provider (getenv "ETH_RPC_URL")))]
 
-(define-contract router
-  "function getAmountsOut(uint256 amountIn, address[] path) view returns (uint256[] amounts)")
-
-(define-contract pair
-  "event Swap(address indexed sender, uint256 amount0In, uint256 amount1In, uint256 amount0Out, uint256 amount1Out, address indexed to)")
-
-(define weth "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2")
-(define usdc "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48")
-(define uniswap-router "0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D")
-(define usdc/weth "0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc")]
-
-A swap pays one token in and takes the other out.  The pool's first token is USDC, which has 6
-decimals.
-
-@racketblock[
-(define (pool-gain swap in out)
-  (- (event-log-ref swap in) (event-log-ref swap out)))
-
-(define (print-swap swap)
-  (printf "  ~a USDC, ~a ether\n"
-          (wei->string (pool-gain swap 'amount0In 'amount0Out) 6)
-          (wei->string (pool-gain swap 'amount1In 'amount1Out))))]
-
-A hosted node's URL usually carries a key, so keep it out of the source, for example in
-@tt{ETH_RPC_URL}.  Every read here names the same block, so they all see the same state.
-
-@racketblock[
-(define node
-  (url->http-provider (or (getenv "ETH_RPC_URL") "https://ethereum-rpc.publicnode.com")))
-(with-provider node
-  (define head (eth-block-number))
-  (printf "chain ~a, block ~a\n" (eth-chain-id) head)
-  (printf "in the pool: ~a USDC and ~a ether\n"
-          (wei->string (token-balance-of usdc usdc/weth #:block head) 6)
-          (wei->string (token-balance-of weth usdc/weth #:block head)))
-  (match-define (list _ bought)
-    (router-get-amounts-out uniswap-router (ether->wei 1) (list weth usdc) #:block head))
-  (printf "1 ether buys ~a USDC\n" (wei->string bought 6))
-  (define start (- head 99))
-  (printf "what the pool gained in each swap since block ~a\n" start)
-  (for ([swap (in-list (contract-logs usdc/weth pair-swap-event
-                                      #:from-block start #:to-block head))])
-    (print-swap swap)))]
-
-Many public nodes serve only recent blocks without a key, and most limit the blocks in one
-request for logs.  @racket[#:chunk] splits a long range into requests of that many blocks.
-
-A hosted node can be out of reach, slow, busy or unwilling, and each raises an exception of its
-own.  A timeout is also a transport failure, and a refusal with an HTTP status also a refusal, so
-the narrower kind is tested first.
+A provider prints without its URL, and errors name the node's host and port, never the URL.  Here
+the node is port 1 of this machine, where nothing listens.
 
 @examples[#:eval mainnet-guide-eval
+          #:label #f
+          (define nowhere (url->http-provider "http://127.0.0.1:1/my-key"))
+          nowhere
+          (define (where e)
+            (list (exn:fail:web3:transport-host e)
+                  (exn:fail:web3:transport-port e)))
+          (with-handlers ([exn:fail:web3:transport? where])
+            (eth-block-number #:provider nowhere))]
+
+An @tt{http} URL sends everything unencrypted, the key in it too.  web3 does not refuse one for
+another machine: use @tt{https} for any node that is not on this machine or your own network.
+
+@section[#:tag "guide-node-retries"]{Time Limits and Retries}
+
+Each attempt at a request has 30 seconds, from its start to the last byte of the answer.
+@racket[#:timeout] changes that, and @racket[#f] waits as long as it takes.
+
+@racketblock[
+(url->http-provider (getenv "ETH_RPC_URL") #:timeout 10)]
+
+A read is tried up to five times when its failure may pass, such as a busy node or a connection
+that broke during the request.  A refused connection and a timeout are not tried again.  The waits
+between attempts grow, and a node can ask for a longer one.  @secref["retries"] has the statuses
+and the waits.
+
+A send is tried once, whatever the policy: the first attempt may have reached the node, and
+@secref["guide-lost-sends"] says what to do then.
+
+@racket[#:retry] takes a @racket[retry-policy] of other attempts and waits, or @racket[#f] to try
+every request once.
+
+@racketblock[
+(url->http-provider (getenv "ETH_RPC_URL")
+                    #:retry (retry-policy #:attempts 3 #:max-delay 5))
+(url->http-provider (getenv "ETH_RPC_URL") #:retry #f)]
+
+@section[#:tag "guide-node-errors"]{Which Error Is Which}
+
+@secref["guide-errors"] lists the exceptions a node's failures raise.  A timeout is a kind of
+transport failure, and an HTTP error whose body is a JSON-RPC error is a kind of refusal, so a
+handler tests the narrower kind first.
+
+@examples[#:eval mainnet-guide-eval
+          #:label #f
           (define (trouble e)
             (cond
               [(exn:fail:web3:timeout? e) "too slow"]
               [(exn:fail:web3:transport? e) "unreachable"]
-              [(exn:fail:web3:http? e) (format "HTTP ~a" (exn:fail:web3:http-status e))]
-              [(exn:fail:web3:rpc:http? e) (format "HTTP ~a" (exn:fail:web3:rpc:http-status e))]
-              [(exn:fail:web3:rpc? e) (format "refused: ~a" (exn:fail:web3:rpc-rpc-message e))]
+              [(exn:fail:web3:http? e)
+               (format "HTTP ~a" (exn:fail:web3:http-status e))]
+              [(exn:fail:web3:rpc:http? e)
+               (format "HTTP ~a" (exn:fail:web3:rpc:http-status e))]
+              [(exn:fail:web3:rpc? e)
+               (format "refused: ~a" (exn:fail:web3:rpc-rpc-message e))]
               [else (raise e)]))
-          (with-handlers ([exn:fail:web3? trouble])
-            (eth-block-number #:provider (url->http-provider "http://127.0.0.1:1")))
-          (with-handlers ([exn:fail:web3? trouble])
-            (eth-block-number #:provider (mock-provider (hash))))]
+          (define (block-number provider)
+            (with-handlers ([exn:fail:web3? trouble])
+              (eth-block-number #:provider provider)))
+          (block-number nowhere)
+          (block-number (mock-provider (hash)))]
 
-Reads are tried again by themselves when the node is busy: see @secref["retries"].
+@section[#:tag "guide-node-blocks"]{Reading Many Blocks}
 
-See @filepath{examples/17-mainnet.rkt}.
+A chain grows while a program reads it, by a block every 12 seconds on mainnet.  Reads that must
+agree name the same block, as in @secref["guide-block-arguments"]: read its number once and pass
+it to each.
+
+@racketblock[
+(define alice "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
+(define bob "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
+(define head (eth-block-number))
+(define alice-balance (eth-get-balance alice head))
+(define bob-balance (eth-get-balance bob head))]
+
+Many public nodes keep balances, code and storage for recent blocks only, and refuse such a read
+at an older block.  A node that keeps them for every block is called an archive node.
+
+Most nodes limit the blocks one request for logs may cover.  @racket[get-logs] halves a request
+the node refuses as too large, and @racket[#:chunk] splits a long range into requests of that many
+blocks.  Here are the transfers to bob of USDC, a token, in the last 50000 blocks.
+
+@racketblock[
+(define usdc "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48")
+(define transfer
+  (string->abi-event
+   "Transfer(address indexed from, address indexed to, uint256 value)"))
+(get-logs (log-filter #:address usdc #:event transfer
+                      #:where (hasheq 'to bob)
+                      #:from-block (- head 50000) #:to-block head)
+          #:chunk 1000)]
+
+Name an indexed argument when you can: every transfer of a busy token in that range can be
+millions of logs.
+
+@(close-eval mainnet-guide-eval)
