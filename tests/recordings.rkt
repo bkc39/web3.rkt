@@ -97,7 +97,8 @@
                   (match entry
                     [(list expr (cons 'values texts) out err)
                      (wide-lines-of log expr (list* out err texts))]
-                    [(list expr _ out err) (wide-lines-of log expr (list out err))]
+                    [(list expr (list 'raise message) out err)
+                     (wide-lines-of log expr (list out err message))]
                     [_ '()]))
                 (file->list log)))
 
@@ -142,7 +143,7 @@
       (check-false (and address (string-contains? all-text (string-downcase address)))
                    (format "~a is the secret key of ~a, which the logs use" hex address))))
 
-  (test-case "no recorded value or printed output is wider than 80 characters"
+  (test-case "no recorded value, printed output or error message is wider than 80 characters"
     (for* ([name (in-list committed)]
            [problem (in-list (wide-lines (chapter-log name logs-dir)))])
       (fail problem)))
@@ -154,14 +155,14 @@
                   '(recorded-with "anvil/v0.0.0")
                   '((+ 1 2) (values "3\n") "" "")
                   `((make-string 81 #\x) (values ,(format "~s\n" (make-string 81 #\x))) "" "")
-                  `((display "short") (values "") ,(make-string 81 #\y) ""))
+                  `((display "short") (values "") ,(make-string 81 #\y) "")
+                  `((car 1) (raise ,(string-append "car: short\n" (make-string 82 #\z))) "" ""))
+      (define (shows width expr)
+        (format "~a shows a line of ~a characters for ~s" log width expr))
       (check-equal? (wide-lines log)
-                    (list (format "~a shows a line of 83 characters for ~s"
-                                  log
-                                  '(make-string 81 #\x))
-                          (format "~a shows a line of 81 characters for ~s"
-                                  log
-                                  '(display "short"))))))
+                    (list (shows 83 '(make-string 81 #\x))
+                          (shows 81 '(display "short"))
+                          (shows 82 '(car 1))))))
 
   (test-case "a log recorded with another anvil fails a strict comparison"
     (with-temporary-directory (dir)
