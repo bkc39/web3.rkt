@@ -6,6 +6,7 @@
                     racket/base
                     racket/contract
                     racket/generic
+                    racket/list
                     racket/match
                     racket/runtime-path
                     (except-in web3 keccak256)
@@ -34,18 +35,32 @@
                     web3/trace
                     web3/transaction
                     web3/units)
-         (for-syntax racket/base)
+         (for-syntax racket/base
+                     (only-in compiler/cm-accomplice register-external-file)
+                     (only-in "logged-eval.rkt" chapter-log docs-mode record-command))
+         (only-in racket/sandbox
+                  sandbox-eval-limits
+                  sandbox-memory-limit
+                  sandbox-path-permissions
+                  sandbox-security-guard)
          scribble/example
          scribble/manual
-         syntax/parse/define)
+         syntax/parse/define
+         (only-in "logged-eval.rkt"
+                  chapter-log
+                  close-logged-eval
+                  docs-mode
+                  make-logged-eval))
 
-(provide (all-from-out scribble/example)
+(provide (except-out (all-from-out scribble/example) close-eval)
+         (rename-out [close-logged-eval close-eval]) ;; noqa
          (for-label (all-from-out json
                                   libsecp256k1
                                   openssl
                                   racket/base
                                   racket/contract
                                   racket/generic
+                                  racket/list
                                   racket/match
                                   racket/runtime-path
                                   web3
@@ -82,6 +97,7 @@
          event-eval
          hash-argument-contract
          hash-string-contract
+         make-anvil-eval
          results-eval
          rlp-eval
          send-eval
@@ -182,6 +198,35 @@
                             'value "0x63"
                             'proof
                             '("0xe3a120c2575a0e9e593c00f959f8c92f12db2869c3395a3b0502d05e2516446f71f85b63")))))))
+
+;; A fixed start time and one second between blocks make every recording the same.
+(define (live-anvil-eval)
+  (define ev
+    (parameterize ([sandbox-memory-limit #f]
+                   [sandbox-eval-limits #f]
+                   [sandbox-security-guard current-security-guard]
+                   [sandbox-path-permissions '((exists "/"))])
+      (make-base-eval '(require racket/list racket/match web3))))
+  (ev '(current-provider (anvil-provider (start-anvil #:args '("--timestamp" "1767225600")))))
+  (ev '(rpc-call "anvil_setBlockTimestampInterval" '(1)))
+  ev)
+
+(define (anvil-version ev)
+  (ev '(rpc-call "web3_clientVersion" '())))
+
+(define-syntax-parse-rule (make-anvil-eval chapter:str)
+  #:do [(define log (chapter-log (syntax-e #'chapter)))
+        (when (file-exists? log)
+          (register-external-file log))]
+  #:fail-when (and (eq? (docs-mode) 'replay) (not (file-exists? log)))
+              (format "~a does not exist; record it with `~a ~a`"
+                      log
+                      record-command
+                      (syntax-e #'chapter))
+  (make-logged-eval (docs-mode)
+                    (chapter-log chapter)
+                    live-anvil-eval
+                    #:recorded-with anvil-version))
 
 (define hash-string-contract (racket (and/c string? #px"^0x[0-9a-f]{64}$")))
 (define hash-argument-contract (racket (and/c string? #px"^0x[0-9a-fA-F]{64}$")))

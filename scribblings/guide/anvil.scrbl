@@ -2,37 +2,58 @@
 @(require "../utils.rkt")
 
 @title[#:tag "guide-anvil"]{Testing with anvil}
+@(define ev (make-anvil-eval "guide-anvil"))
 
-@racket[with-anvil] runs its body against a fresh anvil and stops it afterwards; its accounts
-start with 10000 ether each.  anvil's own methods set up state directly: the code and balance of
-any address, its storage, sends from an address whose key nobody holds, and snapshots of the
-whole chain to go back to.
+This chapter sets up state on a test node: a contract's code, an account's balance, a send from an
+address nobody holds a key for, and a snapshot to go back to.
 
-Here the code @racket[store-calldata-code] stores its call data in slot 0.
+@racket[with-anvil] runs its body against a fresh anvil and stops it afterwards.
 
-@racketblock[
-(define contract "0x00000000000000000000000000000000000c0de0")
-(define stranger "0x000000000000000000000000000000000000beef")
-(define store-calldata-code "0x5f355f5500")
+@examples[#:eval ev
+          #:label #f
+          (with-anvil ()
+            (wei->string (eth-get-balance (first (eth-accounts)))))]
 
-(define (stored-value)
-  (bytes->natural (eth-get-storage-at contract 0)))]
+The other examples in this chapter run against one anvil.  Here the code
+@racket[store-calldata-code] stores its call data in slot 0.
 
-The stranger, funded and impersonated, sends 7 to the contract, which stores it; reverting to the
-snapshot taken before undoes the send, and slot 0 holds 0 again.
+@examples[#:eval ev
+          #:label #f
+          (define store "0x00000000000000000000000000000000000c0de0")
+          (define stranger "0x000000000000000000000000000000000000beef")
+          (define store-calldata-code "0x5f355f5500")
+          (define (stored-value)
+            (bytes->natural (eth-get-storage-at store 0)))]
 
-@racketblock[
-(with-anvil ()
-  (anvil-set-code contract store-calldata-code)
-  (anvil-set-balance stranger (ether->wei 1))
-  (define snapshot (evm-snapshot))
-  (anvil-impersonate-account stranger)
-  (define receipt (send-transaction/receipt stranger contract #:data (word->bytes 7)))
-  (anvil-stop-impersonating-account stranger)
-  (printf "sent from ~a, stored ~a\n" (receipt-from receipt) (stored-value))
-  (evm-revert snapshot)
-  (printf "reverted, stored ~a\n" (stored-value)))]
+@racket[anvil-set-code] and @racket[anvil-set-balance] set an address's code and balance;
+@racket[evm-snapshot] saves the chain's state.
+
+@examples[#:eval ev
+          #:label #f
+          (anvil-set-code store store-calldata-code)
+          (stored-value)
+          (anvil-set-balance stranger (ether->wei 1))
+          (define snapshot (evm-snapshot))]
+
+Impersonated, the stranger sends 7 to @racket[store].
+
+@examples[#:eval ev
+          #:label #f
+          (anvil-impersonate-account stranger)
+          (receipt-succeeded?
+           (send-transaction/receipt stranger store #:data (word->bytes 7)))
+          (anvil-stop-impersonating-account stranger)
+          (stored-value)]
+
+Reverting to the snapshot undoes the send.
+
+@examples[#:eval ev
+          #:label #f
+          (evm-revert snapshot)
+          (stored-value)]
 
 @secref["anvil"] has the rest of anvil's methods.
 
 See @filepath{examples/02-anvil.rkt}.
+
+@(close-eval ev)

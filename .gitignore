@@ -15,3 +15,6 @@ result-*
 .direnv/
 
 .DS_Store
+
+# Recordings in progress
+*.recording
