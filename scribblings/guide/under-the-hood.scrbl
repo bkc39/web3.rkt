@@ -29,9 +29,8 @@ See @filepath{examples/00-provider.rkt}.
 @section[#:tag "guide-custom-providers"]{Writing a Provider}
 
 Anything implementing @racket[gen:provider] is a provider, so one can wrap another to log, cache
-or retry its requests.  @racket[mock-provider] answers from a table instead of a node, which tests
-code that calls a node without one.  An entry is a result, or a procedure of the request's params;
-@racket[raise-rpc-error] answers with an error, as a node does.
+or retry its requests.  This one logs them.  @racket[define/generic], from
+@racketmodname[racket/generic], names the methods of the provider it wraps.
 
 @examples[#:eval provider-guide-eval
           #:label #f
@@ -45,7 +44,10 @@ code that calls a node without one.  An entry is a result, or a procedure of the
              (define (provider-close provider)
                (inner-close (logging-inner provider)))])]
 
-The mock holds alice's balance and refuses @tt{eth_call}.
+@racket[mock-provider] answers from a table instead of a node, which tests code that calls a node
+without one.  An entry is a result, or a procedure of the request's params;
+@racket[raise-rpc-error] answers with an error, as a node does.  This mock holds alice's balance and
+refuses @tt{eth_call}.
 
 @examples[#:eval provider-guide-eval
           #:label #f
@@ -75,7 +77,7 @@ The mock holds alice's balance and refuses @tt{eth_call}.
               (eth-call (hasheq 'to token 'data "0x"))))
           (length (mock-provider-calls node))]
 
-@secref["provider-writing"] in the Reference has the rest.  See
+@secref["provider-writing"] in the Reference says how a provider reports a failure.  See
 @filepath{examples/03-custom-providers.rkt}.
 
 @section[#:tag "guide-abi"]{Encoding and Decoding}
@@ -144,7 +146,7 @@ stops after the first argument.
           #:label #f
           (eval:error (decode-call transfer (subbytes call-data 0 36)))]
 
-@secref["abi"] in the Reference has every type and the rest.  See
+@secref["abi"] in the Reference lists every type and the Racket value of each.  See
 @filepath{examples/05-abi-decode.rkt}.
 
 @section[#:tag "guide-rlp"]{Recursive Length Prefix}
@@ -180,13 +182,13 @@ last 20 bytes of the Keccak-256 hash of the RLP of its creator's address and non
            (bytes->hex-string (subbytes (keccak256 preimage) 12)))
           (create-address alice 1)]
 
-@secref["rlp"] in the Reference has the rest.  See @filepath{examples/10-rlp.rkt}.
+See @filepath{examples/10-rlp.rkt}.
 
 @section[#:tag "guide-transactions"]{Transactions by Hand}
 
 A transaction can be built and signed on a machine with no node, and its bytes sent from another.
 @racket[eip1559-transaction] builds one from all its fields, amounts in @tech{wei}.  Here alice pays
-bob one ether on anvil's chain, 31337, with nonce 0, her first.  The key is alice's, which anvil
+bob one ether on anvil's chain, 31337, with nonce 0, alice's first.  The key is alice's, which anvil
 publishes, as in @secref["guide-keys"].
 
 @examples[#:eval transaction-guide-eval
@@ -233,7 +235,8 @@ signed it.
           (define digest (keccak256 #"hello"))
           (recover-address (sign-digest key digest) digest)]
 
-@secref["transactions"] in the Reference has the other types and the rest.
+@secref["transactions"] in the Reference builds the other two types as well.
+
 @filepath{examples/09-accounts.rkt} signs a digest with a key made by @racket[generate-secret-key],
 and @filepath{examples/12-transactions.rkt} builds, signs and reads back a transaction of each
 type.

@@ -76,6 +76,7 @@ An event written as Solidity declares it needs no binding: @racket[string->abi-e
 @racket[get-logs] halves a request the node refuses as too large.  With @racket[#:chunk], it splits
 a long range into requests of that many blocks.
 
-@secref["events"] in the Reference has the rest.  See @filepath{examples/07-events.rkt}.
+@secref["events"] in the Reference lists every field of a log, and @racket[any-of] matches any of
+several values.  See @filepath{examples/07-events.rkt}.
 
 @(close-eval ev)

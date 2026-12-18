@@ -165,8 +165,7 @@ expected, a string or s-expression such as the ones below works too.
  [maybe-anonymous code:blank #:anonymous]]
 
 @examples[#:eval event-type-eval
-          (string->abi-event
-           "Transfer(address indexed from, address indexed to, uint256 value)")
+          (string->abi-event "event Deposit(address indexed from, uint256 value)")
           (abi-event->string '(event Deposit ([from address #:indexed]
                                               [value uint256]
                                               [memo string])))]}

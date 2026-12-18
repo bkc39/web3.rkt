@@ -1,41 +1,25 @@
 #lang racket/base
 
 (module+ test
-  (require (only-in racket/list make-list)
-           racket/match
-           racket/runtime-path
-           rackunit
-           (only-in web3 http-provider-url)
-           (only-in "../../scribblings/recording.rkt" recorded-answers)
-           (only-in "../canned-node.rkt" call-with-canned-node error-body result-body)
-           (only-in "../helpers/examples.rkt" example-lines example-tests))
-
-  (define-runtime-path recorded "17-mainnet.rktd")
-
-  (define answers (recorded-answers recorded))
-
-  (define (recorded-answer request)
-    (match-define (hash-table ('id id) ('method method) ('params params)) request)
-    (match (hash-ref answers (list method params) #f)
-      [#f (error-body id -32601 (format "not recorded: ~a ~s" method params))]
-      [result (result-body id result)]))
+  (require rackunit
+           (only-in "../helpers/examples.rkt" example-lines example-tests)
+           (only-in "../helpers/recorded-node.rkt" call-with-recorded-node))
 
   (define expected
     '("chain 1, block 26641957"
-      "in the pool: 7550569.230692 USDC and 5569.007340708001398292 ether"
-      "1 ether buys 1351.510171 USDC"
-      "what the pool gained in each swap since block 26641858"
-      "  -169626.141957 USDC, 128.260098967183244273 ether"
-      "  18434.816194 USDC, -14.139748113375273028 ether"
-      "  137684.355018 USDC, -103.424741140601410414 ether"
-      "  856.996032 USDC, -0.63192506228807811 ether"))
+      "in the pair: 7550569.230692 USDC and 5569.007340708001398292 WETH"
+      "1 WETH buys 1351.510171 USDC"
+      "what the pair gained in each swap since block 26641858"
+      "  -169626.141957 USDC, 128.260098967183244273 WETH"
+      "  18434.816194 USDC, -14.139748113375273028 WETH"
+      "  137684.355018 USDC, -103.424741140601410414 WETH"
+      "  856.996032 USDC, -0.63192506228807811 WETH"))
 
   (example-tests "17-mainnet"
-    (test-case "X1: the chain, the pool, a quote and its swaps, from answers recorded on mainnet"
-      (call-with-canned-node
-       (make-list (hash-count answers) recorded-answer)
-       (lambda (node _seen)
+    (test-case "X1: the chain, the pair, a quote and its swaps, from answers recorded on mainnet"
+      (call-with-recorded-node
+       (lambda (url)
          (parameterize ([current-environment-variables
                          (environment-variables-copy (current-environment-variables))])
-           (putenv "ETH_RPC_URL" (http-provider-url node))
+           (putenv "ETH_RPC_URL" url)
            (check-equal? (example-lines "17-mainnet") expected)))))))

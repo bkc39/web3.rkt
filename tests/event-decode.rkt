@@ -209,11 +209,10 @@
   (test-case "the manual's examples give what it shows"
     (check-manual-examples
      'event-type-eval
-     `(((prints ,(string-append
-                   "#(struct:abi-event Transfer"
-                   " (#(struct:abi-event-parameter from #(struct:abi-address) #t)"
-                   " #(struct:abi-event-parameter to #(struct:abi-address) #t)"
-                   " #(struct:abi-event-parameter value #(struct:abi-uint 256) #f)) #f)"))
+     `(((value ,(abi-event "Deposit"
+                            (list (abi-event-parameter "from" (abi-address) #t)
+                                  (abi-event-parameter "value" (abi-uint 256) #f))
+                            #f))
         (value "event Deposit(address indexed from, uint256 value, string memo)"))
        ((value "Deposit(address,uint256,string)"))))
     (check-manual-examples

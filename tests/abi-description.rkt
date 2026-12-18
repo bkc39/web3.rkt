@@ -545,15 +545,15 @@
 
   (test-case "the manual's examples give what it shows"
     (define balance-of
-      (string-append "(abi-function \"balanceOf\" (list (abi-parameter \"owner\" (abi-address)))"
-                     " (list (abi-parameter #f (abi-uint 256))) 'view)"))
+      (abi-function "balanceOf" (list (abi-parameter "owner" (abi-address)))
+                    (list (abi-parameter #f (abi-uint 256))) 'view))
     (check-manual-examples
      'description-eval
      `(((void)
-        (prints ,balance-of)
+        (value ,balance-of)
         (value "balanceOf(address)(uint256)")
         (value "0x70a08231"))
-       ((prints ,balance-of)
+       ((value ,balance-of)
         (raises ,(string-append "string->abi-item: unknown modifier veiw; expected external,"
                                 " public, view, pure, payable or returns: \"function"
                                 " balanceOf(address owner) veiw returns (uint256)\"\n"
@@ -577,5 +577,4 @@
                                 " safeTransferFrom(address,address,uint256,bytes)")))
        ((value (#hasheq((type . "function") (name . "count") (inputs . ())
                         (outputs . (#hasheq((name . "") (type . "uint256"))))
-                        (stateMutability . "view"))))))))
-)
+                        (stateMutability . "view")))))))))

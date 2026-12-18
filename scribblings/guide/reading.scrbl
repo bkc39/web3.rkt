@@ -10,8 +10,8 @@ and transactions it lands in, and the fees they paid.  The examples run against 
 
 @section[#:tag "guide-chain-state"]{Chain State}
 
-alice and bob are anvil's first two accounts.  An account's nonce counts the transactions it has
-sent.
+The first two of anvil's accounts are alice and bob.  @racket[eth-get-transaction-count] reads an
+account's nonce.
 
 @examples[#:eval ev
           #:label #f
@@ -44,8 +44,8 @@ See @filepath{examples/01-chain-state.rkt}.
 A block read with @racket[#:full-transactions? #t] holds its transactions as
 @racket[transaction-info?] values; without, it holds their hashes.
 
-A transaction has one of three types, named after the proposals that added them.  Here alice sends
-a legacy, an EIP-2930 and an EIP-1559 transfer.
+Here alice sends a transfer of each type web3 builds: legacy, EIP-2930 and EIP-1559, named after
+the proposals that added them.
 
 @examples[#:eval ev
           #:label #f
@@ -78,8 +78,8 @@ its sender.
           (signed-transaction-sender
            (transaction-info->signed-transaction legacy-tx))]
 
-Gas measures the work a transaction asks of the chain, and each unit of it pays two fees.  The base
-fee is set by the chain for each block, from how full the blocks before it were.  The priority fee
+Each unit of gas a transaction uses pays two fees.  The base fee is set by the chain for each block:
+it rises when the block before was more than half full and falls when it was less.  The priority fee
 goes to whoever makes the block.  @racket[eth-fee-history] gives, for each block, the priority fee
 paid at the 25th and 75th percentiles of gas.  Its base fees have one entry more than its blocks:
 the last is the next block's.

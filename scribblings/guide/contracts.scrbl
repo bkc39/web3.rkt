@@ -131,7 +131,8 @@ when the program runs from another one; @racket[#:file] is relative to the progr
             (contract-instance (file->contract-abi "Token.json") gold))
           (contract-call gold-instance 'balanceOf bob)]
 
-@secref["contract-instances"] in the Reference has the rest.
+@secref["contract-instances"] in the Reference also estimates gas, reads logs and deploys through an
+instance.
 
 @section[#:tag "guide-raw-contract"]{Contracts Without an ABI}
 
@@ -177,6 +178,7 @@ A receipt does not hold a transaction's output; its call trace does, as @racket[
 
 @filepath{examples/16-raw-contract.rkt} also deploys from a signer, makes a contract halt, and
 compares the gas a send used with its estimate, @racket[intrinsic-gas] and @racket[floor-gas].
-@secref["halts"] and @secref["trace-calls"] in the Reference have the rest.
+@secref["halts"] in the Reference lists every halt, and @secref["trace-calls"] every field of a call
+trace.
 
 @(close-eval ev)

@@ -65,8 +65,8 @@ A real node holds no keys of yours: @secref["guide-sending"] signs in Racket.
  @item{EIP-712 typed data.}
  @item{Subscriptions over WebSocket.}
  @item{ENS names.}
- @item{A nonce manager: two sends signed in Racket from one account at the same moment can take
-       the same nonce, the number that orders an account's transactions.}]
+ @item{A nonce manager.  An account's nonce counts the transactions it has sent, and two sends
+       signed in Racket from one account at the same moment can take the same one.}]
 
 Sending has been tested on anvil only, not on a public network.
 

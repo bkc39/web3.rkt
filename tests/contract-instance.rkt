@@ -288,6 +288,5 @@
         (void)
         (value 1000)
         (raises "eth_estimateGas: reverted with InsufficientBalance(0, 5)")
-        (raises ,(string-append "eval:14:0: erc20-balance-of: balanceOf takes 1 argument after the"
-                                " address; given 0\n  at: (erc20-balance-of token)\n"
-                                "  in: (erc20-balance-of token)")))))))
+        (raises
+         #rx"erc20-balance-of: balanceOf takes 1 argument after the address; given 0"))))))

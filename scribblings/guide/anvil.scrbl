@@ -52,7 +52,8 @@ Reverting to the snapshot undoes the send.
           (evm-revert snapshot)
           (stored-value)]
 
-@secref["anvil"] in the Reference has the rest of anvil's methods.
+@secref["anvil"] in the Reference also passes anvil arguments of your own and mines a block on
+demand.
 
 See @filepath{examples/02-anvil.rkt}.
 

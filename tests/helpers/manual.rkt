@@ -4,17 +4,29 @@
          (only-in racket/file file->string)
          racket/match
          (only-in racket/path find-relative-path path-has-extension? path-only)
+         (only-in racket/sandbox sandbox-namespace-specs)
          rackunit
          (only-in scribble/example make-base-eval))
 
 (provide check-manual-blocks
          check-manual-examples
          manual-evaluator-files
+         manual-page-examples
          manual-text
          wide-example-lines)
 
+(define-namespace-anchor anchor)
+
+;; The evaluator shares this namespace's instance of web3, so a value it gives is equal? to the
+;; one a test builds.
+(define (manual-evaluator)
+  (parameterize ([current-namespace (namespace-anchor->empty-namespace anchor)])
+    (dynamic-require 'web3 #f)
+    (parameterize ([sandbox-namespace-specs (append (sandbox-namespace-specs) '(web3))])
+      (make-base-eval '(require web3)))))
+
 (define (check-manual-blocks blocks)
-  (define ev (make-base-eval '(require web3 (only-in keccak keccak256))))
+  (define ev (manual-evaluator))
   (for* ([block (in-list blocks)]
          [entry (in-list block)])
     (match-define (list form expectation) entry)
@@ -83,10 +95,14 @@
      (check-equal? (and (list? result) (map (lambda (v) (format "~a" v)) result)) (list text) name)]
     [`(value ,v) (check-equal? result (list v) name)]
     [`(values ,vs ...) (check-equal? result vs name)]
-    [`(raises ,message)
+    [`(raises ,(? string? message))
      (check-pred exn:fail? result name)
      (when (exn:fail? result)
        (check-equal? (exn-message result) message name))]
+    [`(raises ,(? regexp? pattern))
+     (check-pred exn:fail? result name)
+     (when (exn:fail? result)
+       (check-regexp-match pattern (exn-message result) name))]
     [`(blames ,who)
      (check-pred exn:fail:contract:blame? result name)
      (when (exn:fail? result)
@@ -130,6 +146,12 @@
     [`(eval:alts ,_shown ,evaluated) evaluated]
     [`(eval:check ,inner ,_expected) inner]
     [_ form]))
+
+(define (manual-page-examples path)
+  (for*/list ([block (in-list (code-blocks path (file->string path)))]
+              #:when (equal? (code-block-kind block) "examples")
+              [stx (in-list (code-block-forms block))])
+    (syntax->datum (shown-form stx))))
 
 (define (shown-form stx)
   (match (syntax->list stx)

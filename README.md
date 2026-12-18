@@ -42,8 +42,7 @@ bob 10001 ether
 ## Documentation
 
 `raco docs web3` opens the manual: a Guide that works through the library by example, and a
-Reference.  Once the package is on the catalog, the manual is also at
-https://docs.racket-lang.org/web3/.
+Reference.  It is also at https://docs.racket-lang.org/web3/.
 
 ## Examples
 
