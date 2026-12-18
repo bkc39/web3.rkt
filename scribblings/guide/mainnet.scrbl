@@ -31,6 +31,7 @@ the node is port 1 of this machine, where nothing listens.
 
 An @tt{http} URL sends everything unencrypted, the key in it too.  web3 does not refuse one for
 another machine: use @tt{https} for any node that is not on this machine or your own network.
+@secref["provider-http"] in the Reference has the other options, such as headers.
 
 @section[#:tag "guide-node-retries"]{Time Limits and Retries}
 
@@ -42,8 +43,8 @@ Each attempt at a request has 30 seconds, from its start to the last byte of the
 
 A read is tried up to five times when its failure may pass, such as a busy node or a connection
 that broke during the request.  A refused connection and a timeout are not tried again.  The waits
-between attempts grow, and a node can ask for a longer one.  @secref["retries"] has the statuses
-and the waits.
+between attempts grow, and a node can ask for a longer one.  @secref["retries"] in the Reference
+has the statuses and the waits.
 
 A send is tried once, whatever the policy: the first attempt may have reached the node, and
 @secref["guide-lost-sends"] says what to do then.

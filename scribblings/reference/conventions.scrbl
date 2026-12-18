@@ -1,7 +1,11 @@
 #lang scribble/manual
 @(require "../utils.rkt")
 
+@(define conventions-eval (make-base-eval '(require web3)))
+
 @title[#:tag "conventions"]{Conventions}
+
+@guide-introduction["concepts"]
 
 The rules every endpoint and procedure in this library follows, unless its entry says otherwise.
 
@@ -60,7 +64,7 @@ The value is shown only when it is a string of @racket["0x"] and at most 40 hex 
 value is described by its kind, such as @tt{a string of 65 characters}, or @tt{a secret key} once
 @racketmodname[web3/account] is loaded.
 
-@examples[#:eval contract-eval
+@examples[#:eval conventions-eval
           (eval:error (eth-get-balance "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD"))]
 
 @section[#:tag "conventions-errors"]{Errors}

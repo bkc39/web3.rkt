@@ -5,6 +5,8 @@
 
 @defmodule[web3/anvil]
 
+@guide-introduction["guide-anvil"]
+
 @section[#:tag "anvil-running"]{Running anvil}
 
 @defparam[current-anvil-path path (or/c #f path-string?)]{

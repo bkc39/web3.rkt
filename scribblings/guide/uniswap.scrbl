@@ -2,58 +2,154 @@
 @(require "../utils.rkt")
 
 @title[#:tag "guide-uniswap"]{Reading Uniswap}
+@(define ev (make-mainnet-eval))
 
-This chapter reads a Uniswap pool on Ethereum mainnet.
+This chapter reads a Uniswap pair on mainnet with contracts bound by hand, then tries a swap on a
+local copy.
 
-This program reads Ethereum mainnet from a public node, with no key and no account: what a
-Uniswap pool of USDC and ether holds, what one ether buys there, and the pool's latest swaps.
+@section[#:tag "guide-uniswap-contracts"]{The Contracts}
 
-@racketblock[
-(define-contract token
-  "function balanceOf(address owner) view returns (uint256)")
+Uniswap is an exchange made of contracts on mainnet.  In its version 2, which this chapter uses, a
+pair is a contract that holds two tokens and trades one for the other, at a price set by how much
+of each it holds.  The router is the contract a program asks for a price or a swap.
 
-(define-contract router
-  "function getAmountsOut(uint256 amountIn, address[] path) view returns (uint256[] amounts)")
+A program needs only the functions it uses, written as Solidity declares them.  A token's
+@tt{balanceOf} reads an address's balance.
 
-(define-contract pair
-  "event Swap(address indexed sender, uint256 amount0In, uint256 amount1In, uint256 amount0Out, uint256 amount1Out, address indexed to)")
+@examples[#:eval ev
+          #:label #f
+          (define-contract token
+            "function balanceOf(address owner) view returns (uint256)")]
 
-(define weth "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2")
-(define usdc "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48")
-(define uniswap-router "0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D")
-(define usdc/weth "0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc")]
+A declaration in a string is one line, and its parameter names are optional.  A longer one is
+written as an s-expression, whose grammar @secref["abi-descriptions"] in the Reference gives: a
+parameter is its name and its type, and @tt{address[]} is @racket[(array address)].  The router
+quotes a trade with @tt{getAmountsOut} and makes one with @tt{swapExactETHForTokens}, which the
+last section uses.
 
-A swap pays one token in and takes the other out.  The pool's first token is USDC, which has 6
-decimals.
+@examples[#:eval ev
+          #:label #f
+          (define-contract router
+            "function getAmountsOut(uint256, address[]) view returns (uint256[])"
+            (function swapExactETHForTokens
+                      ([amountOutMin uint256] [path (array address)]
+                       [to address] [deadline uint256])
+                      #:payable))]
 
-@racketblock[
-(define (pool-gain swap in out)
-  (- (event-log-ref swap in) (event-log-ref swap out)))
+A pair logs a @tt{Swap} event for each trade, with the amount of each token that went in and came
+out.
 
-(define (print-swap swap)
-  (printf "  ~a USDC, ~a ether\n"
-          (wei->string (pool-gain swap 'amount0In 'amount0Out) 6)
-          (wei->string (pool-gain swap 'amount1In 'amount1Out))))]
+@examples[#:eval ev
+          #:label #f
+          (define-contract pair
+            (event Swap ([sender address #:indexed]
+                         [amount0In uint256]
+                         [amount1In uint256]
+                         [amount0Out uint256]
+                         [amount1Out uint256]
+                         [to address #:indexed])))]
 
-A hosted node's URL usually carries a key, so keep it out of the source, for example in
-@tt{ETH_RPC_URL}.  Every read here names the same block, so they all see the same state.
+A pair trades tokens, and ether is not one.  WETH, wrapped ether, is a token worth one ether each,
+and USDC a token worth about one US dollar each.  These are the addresses of both tokens, the
+router and their pair.
 
-@racketblock[
-(define node
-  (url->http-provider (or (getenv "ETH_RPC_URL") "https://ethereum-rpc.publicnode.com")))
-(with-provider node
-  (define head (eth-block-number))
-  (printf "chain ~a, block ~a\n" (eth-chain-id) head)
-  (printf "in the pool: ~a USDC and ~a ether\n"
+@examples[#:eval ev
+          #:label #f
+          (define weth "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2")
+          (define usdc "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48")
+          (define uniswap-router "0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D")
+          (define usdc/weth "0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc")]
+
+@section[#:tag "guide-uniswap-pool"]{What the Pair Holds}
+
+A program reads mainnet through a node, here a public one made the current provider.
+
+@examples[#:eval ev
+          #:label #f
+          (define mainnet "https://ethereum-rpc.publicnode.com")
+          (eval:alts (current-provider (url->http-provider mainnet)) (void))]
+
+The answers here were recorded from mainnet at block 26641957, on 16 December 2026.  Your run gives
+other numbers.  The reads name one block, read once, as in @secref["guide-node-blocks"].
+
+@examples[#:eval ev
+          #:label #f
+          (define head (eth-block-number))
+          head]
+
+A balance is an integer of the token's smallest unit.  USDC has 6 decimals, so
+@racket[wei->string] with 6 writes it in whole USDC.  WETH has 18, as ether does.
+
+@examples[#:eval ev
+          #:label #f
           (wei->string (token-balance-of usdc usdc/weth #:block head) 6)
-          (wei->string (token-balance-of weth usdc/weth #:block head)))
-  (match-define (list _ bought)
-    (router-get-amounts-out uniswap-router (ether->wei 1) (list weth usdc) #:block head))
-  (printf "1 ether buys ~a USDC\n" (wei->string bought 6))
-  (define start (- head 99))
-  (printf "what the pool gained in each swap since block ~a\n" start)
-  (for ([swap (in-list (contract-logs usdc/weth pair-swap-event
-                                      #:from-block start #:to-block head))])
-    (print-swap swap)))]
+          (wei->string (token-balance-of weth usdc/weth #:block head))]
 
-See @filepath{examples/17-mainnet.rkt}.
+@tt{getAmountsOut} quotes a trade along a path of tokens: the amount of each, from the amount paid
+in to the amount bought, after each pair's fee.  Here one WETH buys USDC.
+
+@examples[#:eval ev
+          #:label #f
+          (define amounts
+            (router-get-amounts-out uniswap-router (ether->wei 1) (list weth usdc)
+                                    #:block head))
+          (wei->string (second amounts) 6)]
+
+@section[#:tag "guide-uniswap-swaps"]{The Latest Swaps}
+
+@racket[contract-logs] reads the pair's swaps in the last hundred blocks.  The recording holds four
+of the 26.
+
+@examples[#:eval ev
+          #:label #f
+          (define swaps
+            (contract-logs usdc/weth pair-swap-event
+                           #:from-block (- head 99) #:to-block head))]
+
+@tt{amount0In} is the USDC a swap paid in, since USDC is the pair's first token and WETH its
+second.  @racket[pair-gain] is what the pair gained of one token: what came in less what went out.
+
+@examples[#:eval ev
+          #:label #f
+          (define (pair-gain swap in out)
+            (- (event-log-ref swap in) (event-log-ref swap out)))
+          (for ([swap (in-list swaps)])
+            (printf "~a USDC, ~a WETH\n"
+                    (wei->string (pair-gain swap 'amount0In 'amount0Out) 6)
+                    (wei->string (pair-gain swap 'amount1In 'amount1Out))))]
+
+@filepath{examples/17-mainnet.rkt} is the whole program.  It reads from the node
+@envvar{ETH_RPC_URL} names, or from this public one when that is not set.
+
+@section[#:tag "guide-uniswap-swap"]{Trying a Swap}
+
+A send on mainnet costs real ether.  anvil started with @DFlag{fork-url} and a node's URL is a
+local copy of mainnet instead: it fetches mainnet's state from the node as it needs it, and keeps
+its own changes to itself.  Its accounts hold test ether, so a send costs nothing.
+
+Give it @DFlag{chain-id} @tt{31337} as well: a fork keeps mainnet's chain id, 1, and a transaction
+signed for chain 1 is valid on mainnet too.
+
+@tt{swapExactETHForTokens} pays the ether sent with it into the path's first pair, as WETH, and
+sends what it buys to an address.  The swap reverts if it would buy less than its minimum, as when
+the price has moved before it is mined; here the minimum is 1% under the quote.  It also reverts
+after its deadline, a time in seconds since 1970 as a block's timestamp is; here ten minutes after
+the latest block.
+
+@racketblock[
+(with-anvil (#:args (list "--fork-url" mainnet "--chain-id" "31337"))
+  (define alice (first (eth-accounts)))
+  (define path (list weth usdc))
+  (define quoted
+    (second (router-get-amounts-out uniswap-router (ether->wei 1) path)))
+  (define minimum (quotient (* quoted 99) 100))
+  (define deadline
+    (+ (block-timestamp (eth-get-block-by-number "latest")) 600))
+  (router-swap-exact-eth-for-tokens uniswap-router
+                                    minimum path alice deadline
+                                    #:from alice #:value (ether->wei 1))
+  (wei->string (token-balance-of usdc alice) 6))]
+
+@exec{anvil --help} lists its other options.
+
+@(close-eval ev)

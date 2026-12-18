@@ -10,7 +10,8 @@ and transactions it lands in, and the fees they paid.  The examples run against 
 
 @section[#:tag "guide-chain-state"]{Chain State}
 
-A node such as anvil holds keys for the accounts @racket[eth-accounts] lists and signs for them.
+The first two of anvil's accounts are alice and bob.  @racket[eth-get-transaction-count] reads an
+account's nonce.
 
 @examples[#:eval ev
           #:label #f
@@ -33,7 +34,8 @@ sends bob one ether.
           (eth-get-transaction-count alice)
           (wei->string (eth-get-balance bob))]
 
-@secref["endpoints"] lists the endpoints; @secref["guide-sending"] signs in Racket, not on the node.
+@secref["endpoints"] in the Reference lists the endpoints; @secref["guide-sending"] signs in
+Racket, not on the node.
 
 See @filepath{examples/01-chain-state.rkt}.
 
@@ -42,7 +44,8 @@ See @filepath{examples/01-chain-state.rkt}.
 A block read with @racket[#:full-transactions? #t] holds its transactions as
 @racket[transaction-info?] values; without, it holds their hashes.
 
-Here alice sends a legacy, an EIP-2930 and an EIP-1559 transfer.
+Here alice sends a transfer of each type web3 builds: legacy, EIP-2930 and EIP-1559, named after
+the proposals that added them.
 
 @examples[#:eval ev
           #:label #f
@@ -75,9 +78,11 @@ its sender.
           (signed-transaction-sender
            (transaction-info->signed-transaction legacy-tx))]
 
-@racket[eth-fee-history] gives, for each block, the priority fee paid at the 25th and 75th
-percentiles of gas.  Its base fees have one entry more than its blocks: the last is the next
-block's.
+Each unit of gas a transaction uses pays two fees.  The base fee is set by the chain for each block:
+it rises when the block before was more than half full and falls when it was less.  The priority fee
+goes to whoever makes the block.  @racket[eth-fee-history] gives, for each block, the priority fee
+paid at the 25th and 75th percentiles of gas.  Its base fees have one entry more than its blocks:
+the last is the next block's.
 
 @examples[#:eval ev
           #:label #f
@@ -85,7 +90,7 @@ block's.
           (fee-history-reward history)
           (fee-history-base-fee-per-gas history)]
 
-@secref["eth-transaction-info"] and @secref["eth-block"] list every field of a transaction, a
-block and a fee history.
+@secref["eth-transaction-info"] and @secref["eth-block"] in the Reference list every field of a
+transaction, a block and a fee history.
 
 @(close-eval ev)

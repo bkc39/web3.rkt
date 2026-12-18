@@ -7,6 +7,8 @@
 
 @defmodule[web3/eth]
 
+@guide-introduction["reading"]
+
 @defthing[block-param/c flat-contract?
           #:value (or/c exact-nonnegative-integer?
                         "latest" "earliest" "pending" "safe" "finalized")]{
@@ -68,9 +70,10 @@ reward row without one fee per percentile raises @racket[exn:fail:web3].
 
 @examples[#:eval eth-eval
           (define node
-            (mock-provider (hash "eth_feeHistory"
-                                 (hasheq 'oldestBlock "0x10" 'baseFeePerGas '("0x7" "0x7")
-                                         'gasUsedRatio '(0.5) 'reward '(("0x1" "0x2"))))))
+            (mock-provider
+             (hash "eth_feeHistory"
+                   (hasheq 'oldestBlock "0x10" 'baseFeePerGas '("0x7" "0x7")
+                           'gasUsedRatio '(0.5) 'reward '(("0x1" "0x2"))))))
           (define history (eth-fee-history 1 16 '(1/2 25) #:provider node))
           history
           (fee-history-reward history)
@@ -120,8 +123,9 @@ gets them back; more than 64 hex digits raises @racket[exn:fail:web3].
 
 @examples[#:eval eth-eval
           (define node (mock-provider (hash "eth_getStorageAt" "0x2a")))
-          (define word (eth-get-storage-at "0x00000000000000000000000000000000000c0de0" 0
-                                           #:provider node))
+          (define word
+            (eth-get-storage-at "0x00000000000000000000000000000000000c0de0" 0
+                                #:provider node))
           (bytes-length word)
           (bytes->natural word)]}
 
@@ -207,7 +211,8 @@ and returns its return data.  A revert raises @racket[exn:fail:web3:rpc] with th
 in its @racket[data] field.
 
 @examples[#:eval eth-eval
-          (define node (mock-provider (hash "eth_call" (bytes->hex-string (word->bytes 42)))))
+          (define node
+            (mock-provider (hash "eth_call" (bytes->hex-string (word->bytes 42)))))
           (bytes->natural
            (eth-call (hasheq 'to "0x00000000000000000000000000000000000c0de0"
                              'data (function-selector "answer()"))
@@ -270,7 +275,8 @@ another transaction than @racket[tx-hash].
 @examples[#:eval results-eval
           (eth-get-transaction-receipt
            (hash-ref receipt-json 'transactionHash)
-           #:provider (mock-provider (hash "eth_getTransactionReceipt" receipt-json)))
+           #:provider
+           (mock-provider (hash "eth_getTransactionReceipt" receipt-json)))
           (eval:error
            (eth-get-transaction-receipt
             (hash-ref receipt-json 'transactionHash)
@@ -317,7 +323,8 @@ the node wrote it.  @racket[filter] is as for @racket[eth-get-logs], such as
 @examples[#:eval eth-eval
           (define node (mock-provider (hash "eth_newFilter" "0x1f")))
           (eth-new-filter
-           (log-filter->jsexpr (log-filter #:address "0x5FbDB2315678afecb367f032d93F642f64180aa3"))
+           (log-filter->jsexpr
+            (log-filter #:address "0x5FbDB2315678afecb367f032d93F642f64180aa3"))
            #:provider node)
           (mock-provider-calls node)]}
 
@@ -457,7 +464,8 @@ that recovers no address raises @racket[exn:fail:web3:signature].
 
 @examples[#:eval results-eval
           (define stx
-            (transaction-info->signed-transaction (jsexpr->transaction-info transaction-info-json)))
+            (transaction-info->signed-transaction
+             (jsexpr->transaction-info transaction-info-json)))
           stx
           (signed-transaction-sender stx)
           (eval:error

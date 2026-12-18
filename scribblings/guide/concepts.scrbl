@@ -3,6 +3,7 @@
 
 @title[#:tag "concepts"]{Concepts}
 @(define ev (make-anvil-eval "guide-concepts"))
+@(define units-guide-eval (make-base-eval '(require web3)))
 
 This chapter covers what the later ones assume: providers, units, blocks, addresses, records and
 errors.
@@ -12,12 +13,14 @@ errors.
        a URL, and @racket[with-anvil] starts a local node and makes one for it.}
  @item{An @deftech{endpoint} is a procedure that sends one JSON-RPC method to a provider and
        decodes its answer.}
- @item{@deftech{Wei} is the unit of every amount: an ether is 10@superscript{18} wei, and an
-       amount is an exact integer of them.}
- @item{A @deftech{word} is 32 bytes, the unit of contract storage and of the ABI.}]
+ @item{@deftech{Wei} is the smallest unit of ether: an ether is 10@superscript{18} wei.}
+ @item{A @deftech{word} is 32 bytes, the unit in which a contract stores data and takes
+       arguments.}]
 
-@secref["conventions"] lists the rules every procedure follows.  The examples here run against
-one anvil, with its first two accounts as alice and bob.
+@secref["conventions"] in the Reference lists the rules every procedure follows.  The examples
+here run against one anvil, with its first two accounts as alice and bob.  From here on, the
+Guide's examples require @racketmodname[racket/list], @racketmodname[racket/match] and
+@racketmodname[web3].
 
 @examples[#:eval ev
           #:label #f
@@ -53,11 +56,11 @@ See @filepath{examples/00-provider.rkt}.
 
 @section[#:tag "guide-units"]{Numbers and Units}
 
-Amounts of ether are exact integers of wei: a gwei is 10@superscript{9} wei and an ether
-10@superscript{18}.  @racket[ether->wei] and @racket[gwei->wei] read an amount written as a decimal
-string or given as an exact number, and @racket[wei->string] writes one back.
+Amounts of ether are exact integers of @tech{wei}, and a gwei is 10@superscript{9} wei.
+@racket[ether->wei] and @racket[gwei->wei] read an amount written as a decimal string or given as
+an exact number, and @racket[wei->string] writes one back.
 
-@examples[#:eval units-eval
+@examples[#:eval units-guide-eval
           #:label #f
           (ether->wei "1.5")
           (gwei->wei 30)
@@ -66,19 +69,22 @@ string or given as an exact number, and @racket[wei->string] writes one back.
 Nothing is rounded.  An amount finer than one wei is refused, and so is a flonum, which cannot
 hold most decimal amounts exactly.
 
-@examples[#:eval units-eval
+@examples[#:eval units-guide-eval
           #:label #f
           (ether->wei 3/2)
           (eval:error (ether->wei "0.0000000000000000001"))
           (eval:error (ether->wei 1.5))]
 
-See @filepath{examples/11-units.rkt}.
+@secref["units"] in the Reference covers units of any number of decimals.  See
+@filepath{examples/11-units.rkt}.
 
-@section[#:tag "guide-block-arguments"]{Blocks}
+@section[#:tag "guide-block-arguments"]{Reading at a Block}
 
-A read of state takes its block last, @racket["latest"] when it is left out.  A block is a number
-or a tag such as @racket["earliest"] or @racket["pending"].  After alice sends bob one ether, bob's
-balance is read at the block before the transfer, at the latest block and at the first.
+A chain is a list of blocks, numbered from 0.  Each block holds transactions, and each transaction
+changes the chain's state, such as a balance.  A read of state takes its block last,
+@racket["latest"] when it is left out.  A block is a number or a tag such as @racket["earliest"] or
+@racket["pending"].  After alice sends bob one ether, bob's balance is read at the block before the
+transfer, at the latest block and at the first.
 
 @examples[#:eval ev
           #:label #f
@@ -121,10 +127,13 @@ Data is bytes, and a storage @tech{word} is read as a number with @racket[bytes-
           (eth-get-storage-at vault 0)
           (bytes->natural (eth-get-storage-at vault 0))]
 
+@secref["addresses"] in the Reference covers converting addresses to bytes and numbers.
+
 @section[#:tag "guide-records"]{Records and JSON}
 
 The receipt of that transfer is a record, read through accessors, as are blocks and transactions
-on chain.
+on chain.  Gas measures the work a transaction asks of the chain, and a transfer of ether uses
+21000.
 
 @examples[#:eval ev
           #:label #f
@@ -139,6 +148,8 @@ on chain.
           #:label #f
           (hash-ref (receipt->jsexpr receipt) 'gasUsed)
           (eth-get-transaction-receipt (string-append "0x" (make-string 64 #\0)))]
+
+@secref["eth-receipt"] in the Reference lists every field of a receipt.
 
 @section[#:tag "guide-errors"]{Errors}
 
@@ -172,4 +183,5 @@ A node refuses a method it lacks with code @racket[-32601].
 
 @secref["guide-reverts"] decodes a revert.
 
+@(close-eval units-guide-eval)
 @(close-eval ev)

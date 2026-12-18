@@ -27,6 +27,8 @@
 
 @defmodule[web3/trace]
 
+@guide-introduction["guide-raw-contract"]
+
 What a call or a mined transaction did, frame by frame: go-ethereum's call tracer, read into
 records, and the tracing methods of go-ethereum and of parity-style nodes, whose results are the
 node's JSON.  They need a node that implements them, such as one started with

@@ -5,6 +5,8 @@
 
 @defmodule[web3/units]
 
+@guide-introduction["guide-units"]
+
 Amounts as exact integers of wei, or of a token's smallest unit, read from and written as
 decimal strings.  Nothing is rounded.  A unit is @racket['wei], @racket['gwei]
 (10@superscript{9} wei), @racket['ether] (10@superscript{18} wei), or a number of decimals, such

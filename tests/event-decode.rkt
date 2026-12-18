@@ -10,6 +10,7 @@
            (only-in web3/private/hex bytes->hex)
            "abi-gen.rkt"
            "helpers/event-fixtures.rkt"
+           (only-in "helpers/manual.rkt" check-manual-examples)
            "util.rkt")
 
   (struct dispatch (log expected) #:prefab)
@@ -201,47 +202,35 @@
     (check-pred exn:fail:web3:abi? e)
     (check-pred exn:fail:web3? e))
 
-  (define transfer-json
-    (hasheq 'address "0x5fbdb2315678afecb367f032d93f642f64180aa3"
-            'topics (list transfer-topic
-                          "0x000000000000000000000000f39fd6e51aad88f6f4ce6ab8827279cfffb92266"
-                          "0x00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c8")
-            'data "0x00000000000000000000000000000000000000000000000000000000000000fa"
-            'blockNumber "0x2" 'logIndex "0x0" 'transactionIndex "0x0" 'removed #f
-            'blockHash (filled-hash #\a)
-            'transactionHash (filled-hash #\b)))
+  (define sent-text
+    (string-append "#<event-log Transfer(from: " anvil-alice ", to: " anvil-bob
+                   ", value: 250) block 2 index 0>"))
 
-  (test-case "the manual's examples"
-    (check-equal? (string->abi-event "event Transfer(address indexed from, address indexed to, uint256 value)")
-                  (abi-event "Transfer" (list (abi-event-parameter "from" (abi-address) #t)
-                                              (abi-event-parameter "to" (abi-address) #t)
-                                              (abi-event-parameter "value" (abi-uint 256) #f))
-                             #f))
-    (check-equal? (abi-event->string '(event Deposit ([from address #:indexed] [value uint256] [memo string])))
-                  "event Deposit(address indexed from, uint256 value, string memo)")
-    (check-equal? (abi-signature->string (abi-event->signature deposit)) "Deposit(address,uint256,string)")
-    (check-equal? (event-topic transfer) transfer-topic)
-    (check-equal? (abi-value->topic 'string "hello")
-                  "0x1c8aff950685c2ed4bc3174f3472287b56d9517b9c948127319a09a7a36deac8")
-    (check-equal? (event-topics transfer (hasheq 'to anvil-bob))
-                  (list transfer-topic #f "0x00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c8"))
-    (check-equal? (format "~v" (jsexpr->log transfer-json))
-                  (string-append "#<log 0x5FbDB2315678afecb367f032d93F642f64180aa3 block 2 index 0 topics "
-                                 "[0xddf252ad… 0x00000000… 0x00000000…] data 32 bytes>"))
-    (define sent (decode-log transfer (jsexpr->log transfer-json)))
-    (check-equal? (format "~v" sent)
-                  (string-append "#<event-log Transfer(from: " anvil-alice ", to: " anvil-bob
-                                 ", value: 250) block 2 index 0>"))
-    (check-equal? (event-log-ref sent 'value) 250)
-    (check-equal? (log-filter->jsexpr
-                   (log-filter #:address "0x5FbDB2315678afecb367f032d93F642f64180aa3" #:from-block 10
-                               #:event transfer #:where (hasheq 'from (any-of anvil-alice anvil-bob))))
-                  (hasheq 'address "0x5FbDB2315678afecb367f032d93F642f64180aa3"
-                          'fromBlock "0xa"
-                          'toBlock "latest"
-                          'topics (list transfer-topic (list alice-word bob-word))))
-    (define node (mock-provider (hash "eth_getLogs" (list transfer-json))))
-    (check-equal? (get-logs (log-filter #:event transfer) #:provider node) (list sent))
-    (check-equal? (mock-provider-calls node)
-                  (list (list "eth_getLogs" (hasheq 'fromBlock "latest" 'toBlock "latest"
-                                                    'topics (list transfer-topic)))))))
+  (test-case "the manual's examples give what it shows"
+    (check-manual-examples
+     'event-type-eval
+     `(((value ,(abi-event "Deposit"
+                            (list (abi-event-parameter "from" (abi-address) #t)
+                                  (abi-event-parameter "value" (abi-uint 256) #f))
+                            #f))
+        (value "event Deposit(address indexed from, uint256 value, string memo)"))
+       ((value "Deposit(address,uint256,string)"))))
+    (check-manual-examples
+     'event-eval
+     `(((void)
+        (prints ,(string-append "#<log 0x5FbDB2315678afecb367f032d93F642f64180aa3 block 2 index 0"
+                                " topics [0xddf252ad… 0x00000000… 0x00000000…] data 32 bytes>")))
+       ((value ,transfer-topic))
+       ((value "0x1c8aff950685c2ed4bc3174f3472287b56d9517b9c948127319a09a7a36deac8"))
+       ((value (,transfer-topic #f ,bob-word)))
+       ((void)
+        (prints ,sent-text)
+        (value 250))
+       ((value ,(hasheq 'address "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+                        'fromBlock "0xa"
+                        'toBlock "latest"
+                        'topics (list transfer-topic (list alice-word bob-word)))))
+       ((void)
+        (prints ,(format "(~a)" sent-text))
+        (value (("eth_getLogs" ,(hasheq 'fromBlock "latest" 'toBlock "latest"
+                                        'topics (list transfer-topic))))))))))
