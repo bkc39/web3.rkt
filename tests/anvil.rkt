@@ -5,7 +5,11 @@
 
 (module+ test
   (require rackunit
-           web3)
+           web3
+           (only-in "abi-gen.rkt" random-bytes)
+           (only-in "helpers/accounts.rkt" random-natural)
+           (only-in "helpers/programs.rkt" returns-calldata)
+           (only-in "util.rkt" seeded))
 
   ;; PUSH1 42, PUSH1 0, MSTORE, PUSH1 32, PUSH1 0, RETURN
   (define return-42 "0x602a60005260206000f3")
@@ -52,9 +56,8 @@
 
        (test-case "install code and call it"
          (anvil-set-code contract return-42)
-         (check-equal? (eth-get-code contract "latest") return-42)
-         (check-equal? (bytes->words (hex-string->bytes
-                                      (eth-call (hasheq 'to contract 'data "0x") "latest")))
+         (check-equal? (eth-get-code contract "latest") (hex-string->bytes return-42))
+         (check-equal? (bytes->words (eth-call (hasheq 'to contract 'data "0x") "latest"))
                        '(42)))
 
        (test-case "reverts carry their data"
@@ -72,9 +75,9 @@
          (define receipt
            (send-transaction/receipt me contract #:data (word->bytes 7)))
          (check-true (receipt-succeeded? receipt))
-         (check-equal? (hex-string->number (eth-get-storage-at contract 0 "latest")) 7)
+         (check-equal? (bytes->natural (eth-get-storage-at contract 0 "latest")) 7)
          (check-true (evm-revert snap))
-         (check-equal? (hex-string->number (eth-get-storage-at contract 0 "latest")) 0))
+         (check-equal? (bytes->natural (eth-get-storage-at contract 0 "latest")) 0))
 
        (test-case "tracing"
          (anvil-set-code contract return-42)
@@ -95,29 +98,39 @@
                          (list (transaction-info-hash full) (transaction-info-value full)))
                        (list (list tx-hash 1))))
 
-       (test-case "an address without code has code 0x"
-         (check-equal? (eth-get-code stranger "latest") "0x"))
+       (test-case "an address without code has no code"
+         (check-equal? (eth-get-code stranger "latest") #""))
 
        (test-case "anvil-set-balance sets an address's balance"
          (anvil-set-balance stranger (expt 10 18))
          (check-equal? (eth-get-balance stranger "latest") (expt 10 18)))
 
-       (test-case "anvil-set-storage-at sets a storage slot"
-         (anvil-set-storage-at contract 3 (bytes->hex-string (word->bytes 99)))
-         (check-equal? (hex-string->number (eth-get-storage-at contract 3 "latest")) 99)
-         (anvil-set-storage-at contract 4 (sub1 (expt 2 256)))
-         (check-equal? (eth-get-storage-at contract 4 "latest")
-                       (string-append "0x" (make-string 64 #\f)))
-         (anvil-set-storage-at contract 5 258)
-         (check-equal? (hex-string->bytes (eth-get-storage-at contract 5 "latest"))
-                       (word->bytes 258)))
+       (test-case "a word set as a number, bytes or hex reads back as its 32 bytes"
+         (define prng (seeded 4 2 4 2 4 2))
+         (for ([n (in-list (list 0 1 258 (sub1 (expt 2 256)) (random-natural prng 32)))]
+               [slot (in-naturals 3)])
+           (for ([value (in-list (list n (word->bytes n) (bytes->hex-string (word->bytes n))))])
+             (anvil-set-storage-at contract slot value)
+             (define word (eth-get-storage-at contract slot "latest"))
+             (check-equal? word (word->bytes n) (format "~s" value))
+             (check-equal? (bytes->natural word) n (format "~s" value)))))
 
-       (test-case "anvil-set-code takes the code as bytes"
+       (test-case "code set as bytes reads back as bytes"
          (define coded "0x00000000000000000000000000000000000c0de1")
-         (anvil-set-code coded (hex-string->bytes return-42))
-         (check-equal? (eth-get-code coded "latest") return-42)
-         (anvil-set-code coded #"")
-         (check-equal? (eth-get-code coded "latest") "0x"))
+         (define prng (seeded 7 7 7 1 2 3))
+         (for ([code (in-list (list (hex-string->bytes return-42) #"" (random-bytes prng 1)
+                                    (random-bytes prng 300)))])
+           (anvil-set-code coded code)
+           (check-equal? (eth-get-code coded "latest") code (format "~s" code))))
+
+       (test-case "an echo contract returns its call data"
+         (define echoer "0x00000000000000000000000000000000000ec400")
+         (anvil-set-code echoer returns-calldata)
+         (define prng (seeded 3 6 5 3 6 5))
+         (for ([size (in-list (list 0 1 31 32 33 100 1000))])
+           (define calldata (random-bytes prng size))
+           (check-equal? (eth-call (hasheq 'to echoer 'data calldata) "latest") calldata
+                         (format "~a bytes" size))))
 
        (test-case "an impersonated address sends until impersonation stops"
          (anvil-set-balance stranger (expt 10 18))

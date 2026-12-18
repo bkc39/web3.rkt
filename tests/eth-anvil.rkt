@@ -49,8 +49,8 @@
        (with-anvil ()
          (match-define (list tx-hash _) (mined-transfer))
          (define raw (eth-get-raw-transaction-by-hash tx-hash))
-         (check-equal? (bytes->hex-string (keccak256 (hex-string->bytes raw))) tx-hash)
-         (check-equal? (eth-get-raw-transaction-by-hash (filled-hash #\a)) 'null)))
+         (check-equal? (bytes->hex-string (keccak256 raw)) tx-hash)
+         (check-false (eth-get-raw-transaction-by-hash (filled-hash #\a)))))
 
      (test-case "A2: a block by its hash is the block by its number"
        (with-anvil ()

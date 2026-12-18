@@ -16,17 +16,30 @@
          (only-in "private/eth-params.rkt"
                   block-param/c
                   block-param->string
+                  data/c
+                  data->hex
                   filter-object/c
                   objects/c
                   percentiles->jsexpr
                   reward-percentiles/c
                   storage-slot/c
                   storage-slots->jsexpr
-                  transaction-object/c)
-         (only-in "private/field-contracts.rkt" hash-string/c)
-         (only-in "private/hex.rkt" hex-data-string?)
-         (only-in "private/node.rkt" node-hash->string node-quantity->number node-quantity?)
-         (only-in "private/record.rkt" address-field list-field read-field record-field)
+                  transaction-object/c
+                  transaction-object->jsexpr)
+         (only-in "private/field-contracts.rkt" bytes32/c hash-string/c)
+         (only-in "private/node.rkt"
+                  node-hash->string
+                  node-quantity->number
+                  node-quantity?
+                  raise-node-malformed)
+         (only-in "private/record.rkt"
+                  address-field
+                  data-field
+                  hash-field
+                  list-field
+                  read-field
+                  record-field
+                  word-field)
          "private/who.rkt"
          "rpc.rkt")
 
@@ -91,9 +104,6 @@
   (provide current-receipt-sleep
            wait-for-receipt/who))
 
-(define (empty-data->null v)
-  (if (equal? v "0x") 'null v))
-
 (define (quantity->number v)
   (and (node-quantity? v) (node-quantity->number 'quantity->number "quantity" v)))
 
@@ -111,19 +121,28 @@
 (define (count-or-null->number v)
   (if (eq? v 'null) 0 (quantity->number v)))
 
-(define ((field-reader kind what) method raw)
+(define ((field-reader kind what) method raw . _arguments)
   (read-field kind method what raw))
 
 (define (read-transaction-hash method raw _tx)
   (node-hash->string method "transaction hash" raw))
 
-(define (signed-transaction-result result)
-  (match result
-    [(? string?) result]
-    [(hash-table ('raw (? string? raw)) _ ...) raw]))
+(define read-raw-data (field-reader data-field "raw transaction"))
+
+(define (read-signed-transaction method raw _tx)
+  (match raw
+    [(hash-table ('raw data) _ ...) (read-raw-data method data)]
+    [(? hash?) (raise-node-malformed method "raw transaction" raw)]
+    [_ (read-raw-data method raw)]))
+
+(define (read-raw-transaction method raw _tx-hash)
+  (match raw
+    [(or 'null "0x") #f]
+    [_ (read-raw-data method raw)]))
 
 (define-jsonrpc-endpoint web3_clientVersion (-> string?))
-(define-jsonrpc-endpoint web3_sha3 (-> hex-string? hex-string?))
+(define-jsonrpc-endpoint web3_sha3 (-> [data/c data->hex] hash-string/c)
+  #:result-reader (field-reader hash-field "digest"))
 (define-jsonrpc-endpoint net_version (-> string?))
 (define-jsonrpc-endpoint net_listening (-> boolean?))
 (define-jsonrpc-endpoint net_peerCount (-> exact-nonnegative-integer?)
@@ -158,7 +177,8 @@
   #:result-transform quantity->number)
 (define-jsonrpc-endpoint eth_getStorageAt
   (-> address/c [storage-slot/c number->hex-string] [block-param/c block-param->string]
-      hex-string?))
+      bytes32/c)
+  #:result-reader (field-reader word-field "storage word"))
 (define-jsonrpc-endpoint eth_getTransactionCount
   (-> address/c [block-param/c block-param->string] exact-nonnegative-integer?)
   #:result-transform quantity->number)
@@ -172,7 +192,8 @@
   (-> [block-param/c block-param->string] exact-nonnegative-integer?)
   #:result-transform count-or-null->number)
 (define-jsonrpc-endpoint eth_getCode
-  (-> address/c [block-param/c block-param->string] hex-string?))
+  (-> address/c [block-param/c block-param->string] bytes?)
+  #:result-reader (field-reader data-field "code"))
 (define-jsonrpc-endpoint eth_getBlockByNumber
   (-> [block-param/c block-param->string] #:full-transactions? [boolean? #:default #f]
       (or/c #f block?))
@@ -191,28 +212,30 @@
       (or/c #f transaction-info?))
   #:result-reader (nullable jsexpr->transaction-info-in hash?))
 
-;; Calls and transactions take a transaction object, e.g.
-;;   (hasheq 'from a 'to b 'data "0x...")
 (define-jsonrpc-endpoint eth_call
-  (-> transaction-object/c [block-param/c block-param->string] hex-string?))
+  (-> [transaction-object/c transaction-object->jsexpr] [block-param/c block-param->string] bytes?)
+  #:result-reader (field-reader data-field "return data"))
 (define-jsonrpc-endpoint eth_estimateGas
-  (-> transaction-object/c exact-nonnegative-integer?)
+  (-> [transaction-object/c transaction-object->jsexpr] exact-nonnegative-integer?)
   #:result-transform quantity->number)
 (define-jsonrpc-endpoint eth_createAccessList
-  (-> transaction-object/c [block-param/c block-param->string] hash?))
-(define-jsonrpc-endpoint eth_sendTransaction (-> transaction-object/c hash-string/c)
+  (-> [transaction-object/c transaction-object->jsexpr] [block-param/c block-param->string] hash?))
+(define-jsonrpc-endpoint eth_sendTransaction
+  (-> [transaction-object/c transaction-object->jsexpr] hash-string/c)
   #:result-reader read-transaction-hash)
-(define-jsonrpc-endpoint eth_sendRawTransaction (-> hex-string? hex-string?))
-(define-jsonrpc-endpoint eth_sign (-> address/c hex-string? hex-string?))
-(define-jsonrpc-endpoint eth_signTransaction (-> transaction-object/c hex-string?)
-  #:result-transform signed-transaction-result)
+(define-jsonrpc-endpoint eth_sendRawTransaction (-> [data/c data->hex] hash-string/c)
+  #:result-reader read-transaction-hash)
+(define-jsonrpc-endpoint eth_sign (-> address/c [data/c data->hex] bytes?)
+  #:result-reader (field-reader data-field "signature"))
+(define-jsonrpc-endpoint eth_signTransaction
+  (-> [transaction-object/c transaction-object->jsexpr] bytes?)
+  #:result-reader read-signed-transaction)
 (define-jsonrpc-endpoint eth_getTransactionByHash (-> hash-argument/c (or/c #f transaction-info?))
   #:result-reader (nullable jsexpr->transaction-info-of hash?))
 (define-jsonrpc-endpoint eth_getTransactionReceipt (-> hash-argument/c (or/c #f receipt?))
   #:result-reader (nullable jsexpr->receipt-of hash?))
-(define-jsonrpc-endpoint eth_getRawTransactionByHash
-  (-> hash-argument/c (or/c 'null hex-data-string?))
-  #:result-transform empty-data->null)
+(define-jsonrpc-endpoint eth_getRawTransactionByHash (-> hash-argument/c (or/c #f bytes?))
+  #:result-reader read-raw-transaction)
 (define-jsonrpc-endpoint eth_getLogs (-> filter-object/c objects/c))
 
 (define-jsonrpc-endpoint eth_newFilter (-> filter-object/c hex-string?))

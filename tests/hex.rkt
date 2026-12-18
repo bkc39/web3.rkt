@@ -1,18 +1,21 @@
 #lang racket/base
 
 (module+ test
-  (require (only-in racket/list range)
+  (require (only-in racket/contract exn:fail:contract:blame?)
+           (only-in racket/list range)
            (only-in racket/match match-define)
            rackunit
-           (only-in web3/private/hex bytes->natural natural->bytes)
+           (only-in web3/abi word->bytes)
+           (only-in web3/private/hex hex-data-string? natural->bytes range->natural)
            (only-in web3/rpc
                     bytes->hex-string
+                    bytes->natural
                     hex-string->bytes
                     hex-string->number
                     number->hex-string)
            (only-in "abi-gen.rkt" random-bytes)
            (only-in "helpers/accounts.rkt" random-natural)
-           (only-in "util.rkt" check-blames-here seeded))
+           (only-in "util.rkt" check-blames-here max-word raised seeded))
 
   (define (fold-bytes->natural bs start end)
     (for/fold ([n 0]) ([b (in-bytes bs start end)])
@@ -30,14 +33,12 @@
         (define start (random (add1 (bytes-length bs)) prng))
         (list bs start (+ start (random (add1 (- (bytes-length bs) start)) prng))))))
 
-  (test-case "bytes->natural is the big-endian fold, over the whole and over sub-ranges"
+  (test-case "range->natural is the big-endian fold, over the whole and over sub-ranges"
     (for ([sample (in-list samples)])
       (match-define (list bs start end) sample)
-      (check-equal? (bytes->natural bs) (fold-bytes->natural bs 0 (bytes-length bs))
-                    (format "~s" bs))
-      (check-equal? (bytes->natural bs start) (fold-bytes->natural bs start (bytes-length bs))
-                    (format "~s ~a" bs start))
-      (check-equal? (bytes->natural bs start end) (fold-bytes->natural bs start end)
+      (define size (bytes-length bs))
+      (check-equal? (range->natural bs 0 size) (fold-bytes->natural bs 0 size) (format "~s" bs))
+      (check-equal? (range->natural bs start end) (fold-bytes->natural bs start end)
                     (format "~s ~a ~a" bs start end))))
 
   (test-case "natural->bytes is the big-endian loop, padding or truncating to the width"
@@ -86,4 +87,38 @@
       (check-equal? (bytes->hex-string bs) s s)
       (check-equal? (hex-string->bytes s) bs s)
       (check-equal? (hex-string->bytes (substring s 2)) bs s))
-    (check-equal? (hex-string->bytes "0xDEADbeef") #"\336\255\276\357")))
+    (check-equal? (hex-string->bytes "0xDEADbeef") #"\336\255\276\357"))
+
+  (test-case "hex data is 0x and an even number of hex digits in either case, and nothing after"
+    (for ([v (list "0x" "0xab" "0xAbCd" "0x00ff" (string-append "0x" (make-string 64 #\F)))])
+      (check-true (hex-data-string? v) v))
+    (for ([v (list "" "0" "ab" "0xa" "0xabc" "0xzz" "0xab g" "0XAB" "0X" "0x\n" "0xab\n" "0xa\n"
+                   "0xab\r\n" "\n0xab" " 0xab" 'x #"0xab" 42)])
+      (check-false (hex-data-string? v) (format "~s" v))))
+
+  (test-case "X5: bytes->natural reads big-endian bytes, the inverse of word->bytes"
+    (define prng (seeded 1 0 6 1 0 6))
+    (for ([n (in-list (append (list 0 1 255 256 max-word)
+                              (for/list ([_ (in-range 50)]) (random-natural prng 32))))])
+      (check-equal? (bytes->natural (word->bytes n)) n (number->string n))
+      (check-equal? (bytes->natural (bytes-append (make-bytes 5 0) (word->bytes n))) n
+                    (number->string n)))
+    (check-equal? (bytes->natural #"") 0)
+    (check-equal? (bytes->natural (bytes 1 0)) 256)
+    (for ([size (in-range 201)])
+      (define bs (random-bytes prng size))
+      (check-equal? (bytes->natural bs) (fold-bytes->natural bs 0 size) (format "~s" bs))))
+
+  (test-case "X6: bytes->natural refuses what is not bytes, and a wrong count, showing neither"
+    (define key-text (string-append "0x" (make-string 64 #\7)))
+    (define e (raised (lambda () (bytes->natural key-text))))
+    (check-pred exn:fail:contract:blame? e)
+    (check-regexp-match #rx"^bytes->natural: not bytes: not a byte string\n" (exn-message e))
+    (check-regexp-match #rx"\n  given: a string of 66 characters\n" (exn-message e))
+    (check-false (regexp-match? #rx"7777" (exn-message e)))
+    (check-blames-here (bytes->natural key-text))
+    (for ([thunk (list (lambda () (bytes->natural)) (lambda () (bytes->natural #"" #"")))])
+      (define e (raised thunk))
+      (check-pred exn:fail:contract:blame? e)
+      (check-regexp-match #rx"expected: 1 argument" (exn-message e))
+      (check-false (regexp-match? #rx"#\"" (exn-message e)) (exn-message e)))))

@@ -25,7 +25,7 @@ support for local [anvil](https://book.getfoundry.sh/anvil/) nodes.
 
 | module | contents |
 |---|---|
-| `web3/rpc` | `gen:provider` (`provider-request`, `provider-close`), `url->http-provider`, `mock-provider` (`mock-provider-calls`) for tests without a node, `current-provider`, `with-provider`, `rpc-call`, `define-jsonrpc-endpoint`, `exn:fail:web3`, `exn:fail:web3:rpc` (with `code`, `rpc-message`, `data`), `raise-rpc-error`, hex helpers |
+| `web3/rpc` | `gen:provider` (`provider-request`, `provider-close`), `url->http-provider`, `mock-provider` (`mock-provider-calls`) for tests without a node, `current-provider`, `with-provider`, `rpc-call`, `define-jsonrpc-endpoint`, `exn:fail:web3`, `exn:fail:web3:rpc` (with `code`, `rpc-message`, `data`), `raise-rpc-error`, hex helpers, `bytes->natural` |
 | `web3/eth` | `web3_*`, `net_*` and `eth_*` endpoints (`eth-call`, `eth-send-transaction`, `eth-get-transaction-receipt`, `eth-get-logs`, ...), `eth-max-priority-fee-per-gas`, `wait-for-receipt`; everything in `web3/eth/receipt`, `web3/eth/block` and `web3/eth/transaction-info` |
 | `web3/abi` | `abi-encode`, `abi-encode-packed`, `encode-call`, `function-selector`, `word->bytes`, `bytes->words`; `abi-decode`, `decode-result`, `decode-call`; `decode-revert`, `abi-revert->string`, `rpc-exn->revert` (Error(string), Panic(uint256), custom errors); everything in `web3/abi/type`, `web3/abi/event-type` and `web3/abi/description` |
 | `web3/abi/type` | ABI types as structs (`abi-uint`, `abi-array`, `abi-tuple`, ...), canonical strings or s-expressions; `abi-value?`, `abi-signature`, `exn:fail:web3:abi` and its subtypes. No runtime dependencies, so macros can use it at phase 1 |
@@ -51,7 +51,7 @@ support for local [anvil](https://book.getfoundry.sh/anvil/) nodes.
 
 Endpoints are named after their RPC method in kebab-case
 (`eth_getBalance` → `eth-get-balance`), take an optional `#:provider`,
-return the call's result (quantities as exact integers), and raise
+return the call's result (quantities as exact integers, data as bytes), and raise
 `exn:fail:web3:rpc` on error responses; revert payloads are in
 `exn:fail:web3:rpc-data`.  New endpoints are one line each:
 

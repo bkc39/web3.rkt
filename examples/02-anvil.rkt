@@ -7,7 +7,7 @@
 (define store-calldata-code "0x5f355f5500")
 
 (define (stored-value)
-  (hex-string->number (eth-get-storage-at contract 0 "latest")))
+  (bytes->natural (eth-get-storage-at contract 0 "latest")))
 
 (module+ main
   (with-anvil ()

@@ -35,7 +35,8 @@
     (define before (nonce anvil-alice))
     (define token (deploy-token))
     (check-equal? token (create-address anvil-alice before))
-    (check-equal? (string-downcase (eth-get-code token "latest")) (artifact-deployed-bytecode "Token"))
+    (check-equal? (bytes->hex-string (eth-get-code token "latest"))
+                  (artifact-deployed-bytecode "Token"))
     (define-values (again receipt)
       (deploy-contract/receipt token-code "constructor(string,string,uint256)" "Token" "TOK" 1000000))
     (check-equal? (receipt-contract-address receipt) again)
@@ -173,17 +174,16 @@
            (deploy-at (list-ref accounts 6) (- (expt 2 64) 2)))
 
          (test-case "a CREATE2 deployment lands at create2-address"
-           (check-not-equal? (eth-get-code create2-deployer "latest") "0x")
+           (check-not-equal? (eth-get-code create2-deployer "latest") #"")
            (define salt 42)
-           (define data
-             (bytes->hex-string (bytes-append (word salt) (hex-string->bytes counter-code))))
+           (define data (bytes-append (word salt) (hex-string->bytes counter-code)))
            (define predicted (create2-address create2-deployer salt counter-code))
            (define returned (eth-call (hasheq 'to create2-deployer 'data data) "latest"))
-           (check-equal? (address->checksum-string returned) predicted)
+           (check-equal? (bytes->address returned) predicted)
            (check-true (receipt-succeeded?
-                        (send-transaction/receipt anvil-alice create2-deployer
-                                                  #:data (hex-string->bytes data))))
-           (check-equal? (string-downcase (eth-get-code predicted "latest")) (artifact-deployed-bytecode "Counter"))
+                        (send-transaction/receipt anvil-alice create2-deployer #:data data)))
+           (check-equal? (bytes->hex-string (eth-get-code predicted "latest"))
+                         (artifact-deployed-bytecode "Counter"))
            (contract-send predicted "increment()")
            (check-equal? (contract-call predicted "count()(uint256)") 1))
 

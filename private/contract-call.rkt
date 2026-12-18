@@ -8,7 +8,6 @@
          (only-in "../eth/receipt.rkt" receipt-contract-address)
          "../rpc.rkt"
          "exn.rkt"
-         (only-in "node.rkt" node-data->bytes)
          "send.rkt"
          (only-in "signer.rkt" signer?))
 
@@ -48,7 +47,7 @@
   (apply values
          (cond
            [(null? (abi-signature-outputs sig)) '()]
-           [else (decode-result/who who sig (node-data->bytes who "return data" result))])))
+           [else (decode-result/who who sig result)])))
 
 (define (send-function who address signature args
                        #:from from #:value value #:gas gas #:errors errors #:provider provider)

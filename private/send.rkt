@@ -502,4 +502,4 @@
 
 (define/filling (call-transaction who from to order #:block [block "latest"])
   (define (request tx provider) (eth-call tx block #:provider provider))
-  (node-data->bytes who "return data" (call-order who from to order request)))
+  (call-order who from to order request))

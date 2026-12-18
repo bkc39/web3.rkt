@@ -2,7 +2,7 @@
 
 (require racket/contract/base
          "private/exn.rkt"
-         (only-in "private/hex.rkt" bytes->hex bytes->natural natural->bytes)
+         (only-in "private/hex.rkt" bytes->hex bytes->natural natural->bytes range->natural)
          "private/who.rkt")
 
 (provide (struct-out exn:fail:web3:rlp)
@@ -132,7 +132,7 @@
 
 (define (long-payload who bs start end nested? size-length)
   (define payload-start (+ start 1 size-length))
-  (define size (and (<= payload-start end) (bytes->natural bs (add1 start) payload-start)))
+  (define size (and (<= payload-start end) (range->natural bs (add1 start) payload-start)))
   (cond
     [(not size) (raise-short who start end (add1 size-length))]
     [(zero? (bytes-ref bs (add1 start)))

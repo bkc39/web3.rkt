@@ -55,7 +55,7 @@
           reason)))
 
 (define (word-at data i)
-  (bytes->natural data i (+ i 32)))
+  (range->natural data i (+ i 32)))
 
 (define (head-size ts)
   (for/sum ([t (in-list ts)]) (or (static-size t) 32)))

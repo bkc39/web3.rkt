@@ -12,11 +12,10 @@
 
   (define (precompile-recover digest v r s)
     (define result
-      (eth-call (hasheq 'to ecrecover
-                        'data (bytes->hex-string (bytes-append digest (word v) (word r) (word s))))
+      (eth-call (hasheq 'to ecrecover 'data (bytes-append digest (word v) (word r) (word s)))
                 "latest"))
-    (and (not (equal? result "0x"))
-         (address->checksum-string (string-append "0x" (substring result 26)))))
+    (and (positive? (bytes-length result))
+         (bytes->address (subbytes result 12))))
 
   (cond
     [(not (current-anvil-path))

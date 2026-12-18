@@ -10,17 +10,20 @@
          (only-in json jsexpr?)
          (only-in "../rpc.rkt" number->hex-string)
          (only-in "argument.rkt" address/c argument/c one-or-more/c raise-refusal)
-         (only-in "hex.rkt" bytes->hex natural->bytes))
+         (only-in "hex.rkt" bytes->hex hex-data-string? natural->bytes))
 
 (provide block-param/c
          block-param->string
+         data/c
+         data->hex
          filter-object/c
          objects/c
          percentiles->jsexpr
          reward-percentiles/c
          storage-slot/c
          storage-slots->jsexpr
-         transaction-object/c)
+         transaction-object/c
+         transaction-object->jsexpr)
 
 (define block-param/c
   (flat-named-contract
@@ -47,6 +50,16 @@
   (for/list ([slot (in-list slots)])
     (bytes->hex (natural->bytes slot 32))))
 
+(define data/c
+  (argument/c '(or/c bytes? hex-data-string?) "data"
+              (lambda (v) (or (bytes? v) (hex-data-string? v)))
+              (lambda (v) (if (string? v)
+                              "not 0x and an even number of hex digits"
+                              "neither bytes nor a string"))))
+
+(define (data->hex v)
+  (if (bytes? v) (bytes->hex v) v))
+
 (define absent (string->uninterned-symbol "absent"))
 
 ;; Only a key that could not be a secret key's hex is named.
@@ -57,26 +70,28 @@
        (not (regexp-match? #px"[0-9a-fA-F]{8}" text))
        text))
 
-(define (object-malformation v)
+(define (object-malformation v bytes-keys)
+  (define (field-ok? key field)
+    (or (jsexpr? field) (and (bytes? field) (memq key bytes-keys))))
   (cond
     [(not (hash? v)) "not a hash table"]
     [(jsexpr? v) #f]
     [(for/or ([key (in-hash-keys v)]) (not (symbol? key))) "a key that is not a symbol"]
-    [(for/first ([(key field) (in-hash v)] #:unless (jsexpr? field)) key)
+    [(for/first ([(key field) (in-hash v)] #:unless (field-ok? key field)) key)
      => (lambda (key)
           (define text (key-text key))
           (if text (format "its ~a field is not JSON" text) "a field that is not JSON"))]
-    [else "not JSON"]))
+    [else #f]))
 
 ;; The fields of an object that the library checks; the node judges the rest, and any value that
 ;; is not a hash table or a list where one is looked into.  An object's fields are checked before
 ;; its shape, so a refused address is reported as one.
-(define (fields/c name noun fields #:object? [object? #f])
+(define (fields/c name noun fields #:object? [object? #f] #:bytes-keys [bytes-keys '()])
   (define checks
     (for/hasheq ([(key field/c) (in-hash fields)])
       (values key (contract-first-order field/c))))
   (define (malformation v)
-    (and object? (object-malformation v)))
+    (and object? (object-malformation v bytes-keys)))
   (define (fields-ok? v)
     (or (not (hash? v))
         (for/and ([(key ok?) (in-hash checks)])
@@ -117,14 +132,26 @@
            (each entry neg)))
        v))))
 
+(define data-keys '(data input))
+
 (define transaction-object/c
   (fields/c 'transaction-object/c "a transaction object"
             (hasheq 'from address/c
                     'to (or/c 'null address/c)
+                    'data data/c
+                    'input data/c
                     'accessList
                     (entries/c (fields/c 'access-list-entry "an access list entry"
                                          (hasheq 'address address/c))))
-            #:object? #t))
+            #:object? #t
+            #:bytes-keys data-keys))
+
+(define (data-field? key v)
+  (and (bytes? v) (memq key data-keys)))
+
+(define (transaction-object->jsexpr tx)
+  (for/hasheq ([(key v) (in-hash tx)])
+    (values key (if (data-field? key v) (bytes->hex v) v))))
 
 (define filter-object/c
   (fields/c 'filter-object/c "a filter object"

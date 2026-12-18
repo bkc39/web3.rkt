@@ -147,6 +147,7 @@
 
 @(define hash-string-contract @racket[(and/c string? #px"^0x[0-9a-f]{64}$")])
 @(define hash-argument-contract @racket[(and/c string? #px"^0x[0-9a-fA-F]{64}$")])
+@(define data-argument-contract @racket[(or/c bytes? (and/c string? #px"^0x(?:[0-9a-fA-F]{2})*$"))])
 
 @(define-syntax-parse-rule (defproc/filling (name:id positional ...)
                              (~optional (~seq #:more (more ...)) #:defaults ([(more 1) '()]))
@@ -216,6 +217,8 @@ Results come back decoded where the encoding is unambiguous:
  @item{quantities (balances, gas, block numbers, counts) are exact
        nonnegative integers;}
  @item{the addresses of @racket[eth-accounts] and @racket[eth-coinbase] are checksummed;}
+ @item{data (return data, code, storage words, signatures, raw transactions) is bytes; a storage
+       word is 32 bytes, which @racket[bytes->natural] reads as a number;}
  @item{receipts, blocks, transactions on chain, fee histories and logs are values with
        accessors, @racket[receipt?], @racket[block?], @racket[transaction-info?],
        @racket[fee-history?] and @racket[log?]: their addresses are checksummed, their hashes
@@ -227,8 +230,8 @@ Results come back decoded where the encoding is unambiguous:
  @item{other results, such as proofs, access lists and filter changes, are @racket[jsexpr?]
        hash tables with symbol keys, as read by @racketmodname[json], whose data, hashes and
        addresses are @racket["0x..."] strings;}
- @item{a missing receipt, block or transaction (one that does not exist yet) is @racket[#f], and
-       a missing raw transaction is @racket['null].}]
+ @item{a missing receipt, block, transaction or raw transaction (one that does not exist yet) is
+       @racket[#f].}]
 
 An address argument is an @racket[address?]: @racket["0x"] and 40 hex digits, all lowercase,
 all uppercase or in their EIP-55 checksum, so a mixed-case address with a wrong checksum is a
@@ -249,7 +252,10 @@ Transaction, call and filter objects are passed to @tt{eth_*} endpoints as the n
 as hash tables such as @racket[(hasheq 'from sender 'to contract 'data "0x...")]; their
 @racket['from], @racket['to] and @racket['address] fields and the @racket['address] of each
 @racket['accessList] entry are @racket[address?] values (a filter's @racket['address] may be a list
-of them, and @racket['to] may be @racket['null]).
+of them, and @racket['to] may be @racket['null]).  Their @racket['data] and @racket['input], and
+the data arguments of @racket[eth-sign], @racket[eth-send-raw-transaction], @racket[web3-sha3] and
+@racket[anvil-set-code], are bytes, or strings of @racket["0x"] and an even number of hex digits;
+bytes are sent as lowercase hex.
 @racket[send-transaction] and the other procedures of @secref["sending"] take a transaction's
 fields as keywords, quantities as exact integers and data as bytes.
 
@@ -302,7 +308,8 @@ See @filepath{examples/00-provider.rkt}.
 
 Quantities are exact integers: balances in wei, nonces, gas and block numbers.  Receipts, blocks
 and transactions are values with accessors such as @racket[receipt-block-number], as in
-@secref["Conventions"]; @racket[eth-call] and the other endpoints take the node's JSON.
+@secref["Conventions"]; @racket[eth-call] and the other endpoints take hash tables whose data may
+be bytes.
 
 A node such as anvil holds keys for its accounts and signs for them.
 @racket[send-transaction/receipt] sends a transaction from one of them, its fields given as
@@ -350,7 +357,7 @@ Here the code @racket[store-calldata-code] stores its call data in slot 0.
 (define store-calldata-code "0x5f355f5500")
 
 (define (stored-value)
-  (hex-string->number (eth-get-storage-at contract 0 "latest")))]
+  (bytes->natural (eth-get-storage-at contract 0 "latest")))]
 
 The stranger, funded and impersonated, sends 7 to the contract, which stores it; reverting to the
 snapshot taken before undoes the send, and slot 0 holds 0 again.
@@ -720,10 +727,10 @@ bytes.  @racket[eip1559-transaction] builds the kind most chains expect.  Amount
           (bytes->hex-string (signed-transaction->bytes signed))
           (signed-transaction-hash signed)]
 
-@racket[eth-send-raw-transaction] takes the raw bytes as a hex string and returns that hash.
+@racket[eth-send-raw-transaction] takes the raw bytes and returns that hash.
 
 @racketblock[
-(eth-send-raw-transaction (bytes->hex-string (signed-transaction->bytes signed)))]
+(eth-send-raw-transaction (signed-transaction->bytes signed))]
 
 @racket[bytes->signed-transaction] reads raw bytes back.  It accepts only the one encoding of a
 valid signed transaction, and recovers the sender.
@@ -1468,6 +1475,14 @@ Writes @racket[bs] as @racket["0x"] followed by two digits per byte.}
 Reads data written as hexadecimal, with or without the @racket["0x"]
 prefix.  Raises an error if the number of digits is odd.}
 
+@defproc[(bytes->natural [bs bytes?]) exact-nonnegative-integer?]{
+@racket[bs] read as a big-endian unsigned number; @racket[#""] is @racket[0].  On 32 bytes it is
+the inverse of @racket[word->bytes].
+
+@examples[#:eval contract-eval
+          (bytes->natural (bytes 1 0))
+          (bytes->natural (word->bytes 42))]}
+
 @section{Ethereum Endpoints}
 
 @defmodule[web3/eth]
@@ -1554,9 +1569,9 @@ reward row without one fee per percentile raises @racket[exn:fail:web3].
 Legacy proof-of-work era methods.  Many clients no longer serve them
 since the Merge and answer with an error.}
 
-@defproc[(web3-sha3 [data hex-string?]
+@defproc[(web3-sha3 [data #,data-argument-contract]
                     [#:provider provider (or/c #f provider?) (current-provider)])
-         hex-string?]{
+         #,hash-string-contract]{
 Keccak-256 of @racket[data], computed by the node.  To hash locally, use
 @racketidfont{keccak256}, which @racketmodname[web3] provides.}
 
@@ -1578,8 +1593,17 @@ The number of transactions sent from @racket[address]: its next nonce.}
                              [slot storage-slot/c]
                              [block block-param/c]
                              [#:provider provider (or/c #f provider?) (current-provider)])
-         hex-string?]{
-The 32-byte word at storage @racket[slot] of @racket[address].}
+         (and/c bytes? (property/c bytes-length (=/c 32)))]{
+The 32-byte word at storage @racket[slot] of @racket[address]; @racket[bytes->natural] reads it as a
+number.  A word the node sends without its leading zeros gets them back; more than 64 hex digits
+raises @racket[exn:fail:web3].
+
+@examples[#:eval eth-eval
+          (define node (mock-provider (hash "eth_getStorageAt" "0x2a")))
+          (define word (eth-get-storage-at "0x00000000000000000000000000000000000c0de0" 0 "latest"
+                                           #:provider node))
+          (bytes-length word)
+          (bytes->natural word)]}
 
 @defproc[(eth-get-proof [address address?]
                         [slots (listof storage-slot/c)]
@@ -1592,9 +1616,8 @@ node's JSON.  Slots are sent as 32-byte words.}
 @defproc[(eth-get-code [address address?]
                        [block block-param/c]
                        [#:provider provider (or/c #f provider?) (current-provider)])
-         hex-string?]{
-The code deployed at @racket[address], or @racket["0x"] for an account
-without code.}
+         bytes?]{
+The code deployed at @racket[address], or @racket[#""] for an account without code.}
 
 @subsection{Blocks}
 
@@ -1645,28 +1668,35 @@ The number of transactions in a block; @racket[0] for an unknown block.}
 
 @subsection{Calls and Transactions}
 
-@defproc[(eth-call [tx (and/c hash? jsexpr?)]
+@defproc[(eth-call [tx hash?]
                    [block block-param/c]
                    [#:provider provider (or/c #f provider?) (current-provider)])
-         hex-string?]{
-Executes the call @racket[tx] against the state at @racket[block]
-without creating a transaction, and returns its return data.  A revert
-raises @racket[exn:fail:web3:rpc] with the revert payload in its
-@racket[data] field.}
+         bytes?]{
+Executes the call @racket[tx] against the state at @racket[block] without creating a transaction,
+and returns its return data.  A revert raises @racket[exn:fail:web3:rpc] with the revert payload
+in its @racket[data] field.
 
-@defproc[(eth-estimate-gas [tx (and/c hash? jsexpr?)]
+@examples[#:eval eth-eval
+          (define node (mock-provider (hash "eth_call" (bytes->hex-string (word->bytes 42)))))
+          (bytes->natural
+           (eth-call (hasheq 'to "0x00000000000000000000000000000000000c0de0"
+                             'data (function-selector "answer()"))
+                     "latest" #:provider node))
+          (mock-provider-calls node)]}
+
+@defproc[(eth-estimate-gas [tx hash?]
                            [#:provider provider (or/c #f provider?) (current-provider)])
          exact-nonnegative-integer?]{
 An estimate of the gas @racket[tx] would use.}
 
-@defproc[(eth-create-access-list [tx (and/c hash? jsexpr?)]
+@defproc[(eth-create-access-list [tx hash?]
                                  [block block-param/c]
                                  [#:provider provider (or/c #f provider?) (current-provider)])
          hash?]{
 The access list and gas used of @racket[tx] at @racket[block], as the node's JSON; a reverting
 @racket[tx] gives an @racket['error] field, not an exception.}
 
-@defproc[(eth-send-transaction [tx (and/c hash? jsexpr?)]
+@defproc[(eth-send-transaction [tx hash?]
                                [#:provider provider (or/c #f provider?) (current-provider)])
          #,hash-string-contract]{
 Asks the node to sign and send @racket[tx] from an account it manages,
@@ -1674,21 +1704,21 @@ such as one of anvil's development accounts, and returns the
 transaction hash, in lowercase.  An answer that is not a hash raises @racket[exn:fail:web3].
 @racket[send-transaction] sends from keywords.}
 
-@defproc[(eth-send-raw-transaction [signed-tx hex-string?]
+@defproc[(eth-send-raw-transaction [signed-tx #,data-argument-contract]
                                    [#:provider provider (or/c #f provider?) (current-provider)])
-         hex-string?]{
-Submits an already signed, serialized transaction and returns its hash, such as
-@racket[(bytes->hex-string (signed-transaction->bytes stx))]; see @racket[sign-transaction].}
+         #,hash-string-contract]{
+Submits an already signed, serialized transaction, such as
+@racket[(signed-transaction->bytes stx)], and returns its hash; see @racket[sign-transaction].}
 
-@defproc[(eth-sign [address address?] [data hex-string?]
+@defproc[(eth-sign [address address?] [data #,data-argument-contract]
                    [#:provider provider (or/c #f provider?) (current-provider)])
-         hex-string?]{
-The node's EIP-191 signature of @racket[data] with an account it holds, as 65 bytes; see
-@racket[node-signer].}
+         bytes?]{
+The node's EIP-191 signature of @racket[data] with an account it holds.  @racket[node-signer]
+requires 65 bytes.}
 
-@defproc[(eth-sign-transaction [tx (and/c hash? jsexpr?)]
+@defproc[(eth-sign-transaction [tx hash?]
                                [#:provider provider (or/c #f provider?) (current-provider)])
-         hex-string?]{
+         bytes?]{
 The raw bytes of @racket[tx] signed by the account the node holds for its @racket['from]; a node
 that answers with an object gives its @racket['raw].  See @racket[transaction->jsexpr].}
 
@@ -1721,9 +1751,8 @@ another transaction than @racket[tx-hash].
 @defproc[(eth-get-raw-transaction-by-hash
           [tx-hash #,hash-argument-contract]
           [#:provider provider (or/c #f provider?) (current-provider)])
-         (or/c 'null hex-string?)]{
-The signed, serialized transaction, an even number of hex digits as
-@racket[eth-send-raw-transaction] takes it, or @racket['null] for an unknown one; see
+         (or/c #f bytes?)]{
+The signed, serialized transaction, or @racket[#f] for an unknown one; see
 @racket[bytes->signed-transaction].}
 
 @defproc[(eth-get-logs [filter (and/c hash? jsexpr?)]
@@ -2922,7 +2951,7 @@ instead raises it as @racket[call-transaction] does: a revert as
 @subsection{Tracing Methods}
 
 @deftogether[(
-@defproc[(debug-trace-call [tx (and/c hash? jsexpr?)]
+@defproc[(debug-trace-call [tx hash?]
                            [block block-param/c]
                            [options (and/c hash? jsexpr?)]
                            [#:provider provider (or/c #f provider?) (current-provider)])
@@ -2941,7 +2970,7 @@ configuration: by default struct-log traces, one entry per executed opcode in
 @defproc[(trace-transaction [tx-hash #,hash-argument-contract]
                             [#:provider provider (or/c #f provider?) (current-provider)])
          (listof hash?)]
-@defproc[(trace-call [tx (and/c hash? jsexpr?)]
+@defproc[(trace-call [tx hash?]
                      [types (non-empty-listof (or/c "trace" "vmTrace" "stateDiff"))]
                      [block block-param/c]
                      [#:provider provider (or/c #f provider?) (current-provider)])
@@ -3216,9 +3245,8 @@ The values @racket[data] encodes as @racket[types].
           (eval:error (abi-decode '(uint8) (word->bytes 256)))]}
 
 @defproc[(decode-result [signature abi-signature-spec/c] [data bytes?]) list?]{
-@racket[data] decoded as the outputs of @racket[signature]; for the hex
-string @racket[eth-call] returns, pass @racket[(hex-string->bytes result)].  Raises @racket[exn:fail:web3:abi:type] when
-@racket[signature] has no outputs.
+@racket[data] decoded as the outputs of @racket[signature], such as what @racket[eth-call] returns.
+Raises @racket[exn:fail:web3:abi:type] when @racket[signature] has no outputs.
 
 @examples[#:eval abi-eval
           (decode-result "balanceOf(address)(uint256)" (word->bytes 1000))]}
@@ -4265,10 +4293,10 @@ methods.  They need a node that implements them, such as one started
 with @racket[start-anvil].
 
 @defproc[(anvil-set-code [address address?]
-                         [code (or/c hex-string? bytes?)]
+                         [code #,data-argument-contract]
                          [#:provider provider (or/c #f provider?) (current-provider)])
          void?]{
-Replaces the code at @racket[address] with @racket[code], as hex or as bytes.}
+Replaces the code at @racket[address] with @racket[code].}
 
 @defproc[(anvil-set-balance [address address?]
                             [wei exact-nonnegative-integer?]
@@ -4278,11 +4306,12 @@ Sets the balance of @racket[address].}
 
 @defproc[(anvil-set-storage-at [address address?]
                                [slot storage-slot/c]
-                               [value (or/c hex-string? uint256/c)]
+                               [value (or/c uint256/c (and/c bytes? (property/c bytes-length (=/c 32)))
+                                            hex-string?)]
                                [#:provider provider (or/c #f provider?) (current-provider)])
          void?]{
-Sets storage @racket[slot] of @racket[address] to @racket[value]: 32 bytes of hex, or a number,
-sent as its 32-byte word.}
+Sets storage @racket[slot] of @racket[address] to @racket[value]: 32 bytes, as bytes or hex, or a
+number, sent as its 32-byte word.}
 
 @defproc[(anvil-mine [#:provider provider (or/c #f provider?) (current-provider)])
          void?]{

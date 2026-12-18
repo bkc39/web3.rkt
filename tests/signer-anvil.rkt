@@ -58,7 +58,7 @@
                            #:max-fee-per-gas (gwei->wei 10)
                            #:gas-limit 21000 #:to recipient #:value (ether->wei 1)))
     (define stx (signer-sign-transaction signer tx))
-    (define hash (eth-send-raw-transaction (bytes->hex-string (signed-transaction->bytes stx))))
+    (define hash (eth-send-raw-transaction (signed-transaction->bytes stx)))
     (define receipt (wait-for-receipt hash))
     (list stx hash receipt recipient))
 
@@ -149,8 +149,18 @@
                        'rpc))
 
        (test-case "N7: anvil's eth_sign answers with v 27 or 28, and its answer recovers"
-         (define answer (eth-sign account0 (bytes->hex-string #"hello")))
-         (check-true (and (memv (bytes-ref (hex-string->bytes answer) 64) '(27 28)) #t))
-         (check-equal? (recover-message-address (bytes->signature (hex-string->bytes answer))
-                                                "hello")
-                       account0)))]))
+         (define answer (eth-sign account0 #"hello"))
+         (check-equal? (bytes-length answer) 65)
+         (check-true (and (memv (bytes-ref answer 64) '(27 28)) #t))
+         (check-equal? (recover-message-address (bytes->signature answer) "hello") account0))
+
+       (test-case "N8: the raw bytes of eth-sign-transaction send as they are"
+         (define tx
+           (eip1559-transaction #:chain-id 31337
+                                #:nonce (eth-get-transaction-count account0 "pending")
+                                #:max-priority-fee-per-gas (gwei->wei 1)
+                                #:max-fee-per-gas (gwei->wei 10) #:gas-limit 21000
+                                #:to (fresh-address) #:value 7))
+         (define raw (eth-sign-transaction (transaction->jsexpr tx #:from account0)))
+         (check-equal? (eth-send-raw-transaction raw)
+                       (signed-transaction-hash (bytes->signed-transaction raw)))))]))

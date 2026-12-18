@@ -11,7 +11,7 @@
          (only-in "private/address.rkt" address->checksum-string)
          (only-in "eth.rkt" eth-sign eth-sign-transaction)
          "private/exn.rkt"
-         (only-in "private/hex.rkt" address-hex-string? bytes->hex hex->bytes hex-data-string?)
+         (only-in "private/hex.rkt" address-hex-string?)
          (only-in "private/argument.rkt" address/c)
          (only-in "private/opaque.rkt"
                   describe-kind digest/c message/c opaque-> opaque/c secret-key/c)
@@ -93,21 +93,17 @@
   (or (node-signer-provider signer) (current-provider)))
 
 (define (node-sign-message who signer message)
-  (define answer
-    (eth-sign (node-signer-address signer) (bytes->hex message) #:provider (node-provider signer)))
-  (if (and (hex-data-string? answer) (= (string-length answer) 132))
-      (bytes->signature/who who (hex->bytes answer))
+  (define answer (eth-sign (node-signer-address signer) message #:provider (node-provider signer)))
+  (if (= (bytes-length answer) 65)
+      (bytes->signature/who who answer)
       (raise-signer who 'malformed "the node returned ~a, not a 65-byte signature"
                     (describe-kind answer))))
 
 (define (node-sign-transaction who signer tx)
-  (define answer
-    (eth-sign-transaction (transaction->jsexpr tx #:from (node-signer-address signer))
-                          #:provider (node-provider signer)))
-  (if (hex-data-string? answer)
-      (bytes->signed-transaction/who who (hex->bytes answer))
-      (raise-signer who 'malformed "the node returned ~a, not a raw transaction"
-                    (describe-kind answer))))
+  (bytes->signed-transaction/who
+   who
+   (eth-sign-transaction (transaction->jsexpr tx #:from (node-signer-address signer))
+                         #:provider (node-provider signer))))
 
 (define methods
   `((signer-sign-digest ,generic-signer-sign-digest ,local-signer? ,local-sign-digest)

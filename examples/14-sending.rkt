@@ -22,5 +22,5 @@
     (define receipt (send-signed-transaction/receipt signer recipient #:value (ether->wei "1.5")))
     (define raw (eth-get-raw-transaction-by-hash (receipt-transaction-hash receipt)))
     (printf "  sender ~a\n"
-            (signed-transaction-sender (bytes->signed-transaction (hex-string->bytes raw))))
+            (signed-transaction-sender (bytes->signed-transaction raw)))
     (printf "  balance ~a ether\n" (wei->string (eth-get-balance recipient "latest")))))

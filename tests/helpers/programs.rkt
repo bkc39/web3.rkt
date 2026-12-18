@@ -8,7 +8,8 @@
          creation-prefix
          echo-init
          echo-runtime
-         push-address)
+         push-address
+         returns-calldata)
 
 (define (push-address address)
   (string-append "73" (substring address 2)))
@@ -43,6 +44,8 @@
                                         (fragments-length after-jump))))
                    after-jump
                    (list jumpdest revert-word)))))
+
+(define returns-calldata (program "365f5f37365ff3"))
 
 (define creation-prefix (program return-34-bytes-of-code-after))
 

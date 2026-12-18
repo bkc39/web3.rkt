@@ -9,13 +9,14 @@
          (only-in racket/string string-append*)
          syntax/parse/define
          (only-in "../address.rkt" checksum-address?)
-         (only-in "field-contracts.rkt" access-list/c hash-string/c uint256/c uint64/c)
+         (only-in "field-contracts.rkt" access-list/c bytes32/c hash-string/c uint256/c uint64/c)
          (only-in "node.rkt"
                   node-address->string
                   node-data->bytes
                   node-hash->string
                   node-natural
                   node-quantity->number
+                  node-word->bytes
                   raise-node-malformed
                   raise-node-missing
                   raise-node-too-deep)
@@ -44,7 +45,8 @@
          read-field
          record-field
          string-field
-         uint64-field)
+         uint64-field
+         word-field)
 
 (struct field-kind (name reader contract))
 
@@ -130,6 +132,7 @@
 (define address-field (node-kind 'address node-address->string checksum-address?))
 (define hash-field (node-kind 'hash node-hash->string hash-string/c))
 (define data-field (node-kind 'data node-data->bytes bytes?))
+(define word-field (node-kind 'word node-word->bytes bytes32/c))
 
 (define (fixed-data-field size)
   (node-kind (list 'fixed-data size)

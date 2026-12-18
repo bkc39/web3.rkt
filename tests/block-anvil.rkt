@@ -34,8 +34,7 @@
            (check-equal? (transaction-info-from info) anvil-alice)
            (check-equal? (transaction-info-to info) token)
            (check-equal? (transaction-info->signed-transaction info)
-                         (bytes->signed-transaction
-                          (hex-string->bytes (eth-get-raw-transaction-by-hash tx-hash))))
+                         (bytes->signed-transaction (eth-get-raw-transaction-by-hash tx-hash)))
            (check-equal? (eth-get-block-by-hash (receipt-block-hash sent) #:full-transactions? #t)
                          block)
            (check-equal? (block-transactions (eth-get-block-by-number (block-number block)))
