@@ -5,6 +5,7 @@
 
 (module+ test
   (require compiler/cm
+           compiler/compilation-path
            racket/file
            racket/list
            racket/match
@@ -241,7 +242,7 @@
                     (bytes->hex-string (function-selector "f(address)"))))
     (check-exn exn:fail:contract:arity? (lambda () (apply nft-safe-transfer-from token-address '(1)))))
 
-  (test-case "editing the JSON file recompiles the module that reads it"
+  (define (check-edit-recompiles roots)
     (with-temporary-directory (dir)
       (define json (build-path dir "abi.json"))
       (define m (build-path dir "m.rkt"))
@@ -254,7 +255,8 @@
                     (define-contract c #:file "abi.json"))
                  out)))
       (define (compiled-exports)
-        (parameterize ([current-namespace (make-base-namespace)])
+        (parameterize ([current-namespace (make-base-namespace)]
+                       [current-compiled-file-roots roots])
           (managed-compile-zo m)
           (module-declared? m #t)
           (define-values (variables syntaxes) (module->exports m))
@@ -268,8 +270,15 @@
         (lambda (out) (write-string "[{\"name\":\"f\",\"inputs\":[]},{\"name\":\"g\",\"inputs\":[]}]" out)))
       (file-or-directory-modify-seconds json (+ (current-seconds) 5))
       (check-not-false (memq 'c-g (compiled-exports)))
-      (define dep (file->string (build-path dir "compiled" "m_rkt.dep")))
+      (define dep (file->string (build-path (get-compilation-dir m #:roots roots) "m_rkt.dep")))
       (check-true (string-contains? dep (path->string (simplify-path json))))))
+
+  (test-case "editing the JSON file recompiles the module that reads it"
+    (check-edit-recompiles (cons 'same (current-compiled-file-roots))))
+
+  (test-case "editing the JSON file recompiles the module where compiled files have their own root"
+    (with-temporary-directory (root)
+      (check-edit-recompiles (cons root (current-compiled-file-roots)))))
 
   (struct syntax-row (clauses message needle nth) #:prefab)
 
