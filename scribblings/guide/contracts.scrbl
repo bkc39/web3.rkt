@@ -7,19 +7,22 @@
 This chapter deploys a token, reads and sends to it, and decodes what it refuses, then deploys and
 calls a contract that has no ABI.
 
+Deploying a contract puts its program on the chain at an address of its own.  A token is a
+contract that keeps a balance for each address.
+
 @section[#:tag "guide-bindings"]{Binding a Contract}
 
-A Solidity compiler's build writes an artifact for each contract: a JSON file.  The artifact holds
-the contract's ABI, which lists its functions, events and errors with their types.  It also holds
-the contract's bytecode, which deploys it.  The token here is web3's example
-@filepath{examples/contracts/Token.sol}, and its artifact is
+Most contracts are written in Solidity, whose compiler writes an artifact for each contract: a JSON
+file.  The artifact holds the contract's ABI, which lists its functions, events and errors with
+their types.  It also holds the contract's bytecode, which deploys it.  The token here is web3's
+example @filepath{examples/contracts/Token.sol}, and its artifact is
 @filepath{examples/contracts/out/Token.sol/Token.json}.  The code below expects a copy of that
 artifact beside the program, as @filepath{Token.json}.
 
 @racket[define-contract] reads the ABI when the program is compiled and binds a procedure for each
-function.  Each procedure checks its arguments against the ABI, and @secref["binding-contracts"]
-gives their names.  @racket[current-account] is the account that sends when @racket[#:from] is
-left out, here alice.
+function.  Each procedure checks its arguments against the ABI, and
+@secref["binding-contracts"] in the Reference gives their names.  @racket[current-account] is the
+account that sends when @racket[#:from] is left out, here alice.
 
 @examples[#:eval ev
           #:label #f
@@ -128,6 +131,9 @@ when the program runs from another one; @racket[#:file] is relative to the progr
             (contract-instance (file->contract-abi "Token.json") gold))
           (contract-call gold-instance 'balanceOf bob)]
 
+@secref["contract-instances"] in the Reference covers estimating gas, reading logs and deploying
+through an instance.
+
 @section[#:tag "guide-raw-contract"]{Contracts Without an ABI}
 
 Code with no ABI takes bytes and returns bytes.  The contract here is 8 bytes written by hand, and
@@ -172,6 +178,7 @@ A receipt does not hold a transaction's output; its call trace does, as @racket[
 
 @filepath{examples/16-raw-contract.rkt} also deploys from a signer, makes a contract halt, and
 compares the gas a send used with its estimate, @racket[intrinsic-gas] and @racket[floor-gas].
-@secref["halts"] and @secref["trace-calls"] have the rest.
+@secref["halts"] in the Reference lists every halt, and @secref["trace-calls"] every field of a call
+trace.
 
 @(close-eval ev)

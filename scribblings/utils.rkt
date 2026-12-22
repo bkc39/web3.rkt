@@ -37,6 +37,7 @@
                     web3/units)
          (for-syntax racket/base
                      (only-in compiler/cm-accomplice register-external-file)
+                     (only-in "recording.rkt" mainnet-recording)
                      (only-in "logged-eval.rkt" chapter-log docs-mode record-command))
          ;; whole module: define-runtime-path's expansion uses more than its name
          racket/runtime-path
@@ -55,7 +56,8 @@
                   chapter-log
                   close-logged-eval
                   docs-mode
-                  make-logged-eval))
+                  make-logged-eval)
+         (only-in "recording.rkt" mainnet-recording recorded-answers))
 
 (provide (except-out (all-from-out scribble/example) close-eval)
          (rename-out [close-logged-eval close-eval]) ;; noqa
@@ -100,9 +102,11 @@
          data-argument-contract
          defproc/filling
          event-eval
+         guide-introduction
          hash-argument-contract
          hash-string-contract
          make-anvil-eval
+         make-mainnet-eval
          module-example
          results-eval
          rlp-eval
@@ -206,6 +210,9 @@
                             'proof
                             '("0xe3a120c2575a0e9e593c00f959f8c92f12db2869c3395a3b0502d05e2516446f71f85b63")))))))
 
+(define (guide-introduction tag)
+  (para "For an introduction, see " (secref tag) " in the Guide."))
+
 (define-runtime-path token-directory "../examples/contracts/out/Token.sol")
 
 ;; A fixed start time and one second between blocks make every recording the same.
@@ -240,6 +247,22 @@
                     (chapter-log chapter)
                     (lambda () (live-anvil-eval directory))
                     #:recorded-with anvil-version))
+
+(define (replay-eval recording)
+  (define ev (make-base-eval '(require racket/list racket/match web3)))
+  (ev `(current-provider
+        (let ([answers ,(list 'quote (recorded-answers recording))])
+          (mock-provider
+           (lambda (method params)
+             (hash-ref answers (list method params)
+                       (lambda ()
+                         (raise-rpc-error method -32601
+                                          (format "not recorded: ~s" params)))))))))
+  ev)
+
+(define-syntax-parse-rule (make-mainnet-eval)
+  #:do [(register-external-file (mainnet-recording))]
+  (replay-eval (mainnet-recording)))
 
 (begin-for-syntax
   ;; racketmod lays the #lang line out by its source location: the line above the first form.

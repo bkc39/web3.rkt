@@ -5,6 +5,8 @@
 
 @defmodule[web3/account]
 
+@guide-introduction["guide-keys"]
+
 Secret keys, their addresses, and signatures of 32-byte digests, computed locally with
 @racketmodname[libsecp256k1], which reads keys from bytes and integers.  No procedure here shows
 an argument in an error.
@@ -98,7 +100,8 @@ when @racket[r] or @racket[s] is zero or not less than @racket[secp256k1-order].
 
 @examples[#:eval account-eval
           (define bs (signature->bytes sig))
-          (equal? (bytes->signature (bytes-append (subbytes bs 0 64) (bytes 0))) sig)
+          (equal? (bytes->signature (bytes-append (subbytes bs 0 64) (bytes 0)))
+                  sig)
           (eval:error (bytes->signature (bytes-append (subbytes bs 0 64) (bytes 37))))]}
 
 @section[#:tag "account-messages"]{Messages}
@@ -111,8 +114,10 @@ and @racket[message].  A string is hashed as its UTF-8 bytes and never read as h
 
 @examples[#:eval account-eval
           (bytes->hex-string (hash-message "hello"))
-          (equal? (hash-message "héllo") (hash-message (string->bytes/utf-8 "héllo")))
-          (equal? (hash-message "0xdeadbeef") (hash-message (bytes #xde #xad #xbe #xef)))]}
+          (equal? (hash-message "héllo")
+                  (hash-message (string->bytes/utf-8 "héllo")))
+          (equal? (hash-message "0xdeadbeef")
+                  (hash-message (bytes #xde #xad #xbe #xef)))]}
 
 @defproc[(sign-message [key secret-key?] [message (or/c bytes? string?)]) signature?]{
 @racket[(sign-digest key (hash-message message))]: what wallets sign for @tt{personal_sign}.

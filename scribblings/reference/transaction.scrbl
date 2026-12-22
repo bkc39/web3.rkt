@@ -5,6 +5,8 @@
 
 @defmodule[web3/transaction]
 
+@guide-introduction["guide-transactions"]
+
 Legacy (with and without @hyperlink["https://eips.ethereum.org/EIPS/eip-155"]{EIP-155}),
 @hyperlink["https://eips.ethereum.org/EIPS/eip-2930"]{EIP-2930} and
 @hyperlink["https://eips.ethereum.org/EIPS/eip-1559"]{EIP-1559} transactions: built from their
@@ -230,4 +232,5 @@ strings.  Every field is given: @racket['type],
 contract creation, and @racket['chainId] for a legacy transaction without one.
 
 @examples[#:eval transaction-eval
-          (transaction->jsexpr eip-155 #:from "0x9d8A62f656a8d1615C1294fd71e9CFb3E4855A4F")]}
+          (transaction->jsexpr eip-155
+                               #:from "0x9d8A62f656a8d1615C1294fd71e9CFb3E4855A4F")]}

@@ -5,6 +5,8 @@
 
 @defmodule[web3/event]
 
+@guide-introduction["guide-events"]
+
 Reading the logs contracts emit.  Also provides everything in
 @racketmodname[web3/abi/event] and @racketmodname[web3/eth/log].
 
@@ -40,14 +42,17 @@ else.  Unknown fields are kept in @racket[log->jsexpr].
 
 @examples[#:eval event-eval
           (define transfer-json
-            (hasheq 'address "0x5fbdb2315678afecb367f032d93f642f64180aa3"
-                    'topics (list "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
-                                  "0x000000000000000000000000f39fd6e51aad88f6f4ce6ab8827279cfffb92266"
-                                  "0x00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c8")
-                    'data "0x00000000000000000000000000000000000000000000000000000000000000fa"
-                    'blockNumber "0x2" 'logIndex "0x0" 'transactionIndex "0x0" 'removed #f
-                    'blockHash (string-append "0x" (make-string 64 #\a))
-                    'transactionHash (string-append "0x" (make-string 64 #\b))))
+            (hasheq
+             'address "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+             'topics
+             '("0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+               "0x000000000000000000000000f39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+               "0x00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c8")
+             'data
+             "0x00000000000000000000000000000000000000000000000000000000000000fa"
+             'blockNumber "0x2" 'logIndex "0x0" 'transactionIndex "0x0" 'removed #f
+             'blockHash (string-append "0x" (make-string 64 #\a))
+             'transactionHash (string-append "0x" (make-string 64 #\b))))
           (jsexpr->log transfer-json)]}
 
 @defproc[(log->jsexpr [l log?]) hash?]{
@@ -62,7 +67,8 @@ Topic 0 of @racket[e]'s logs, or @racket[#f] for an anonymous event,
 which has none.
 
 @examples[#:eval event-eval
-          (event-topic "Transfer(address indexed from, address indexed to, uint256 value)")]}
+          (event-topic
+           "Transfer(address indexed from, address indexed to, uint256 value)")]}
 
 @defproc[(abi-value->topic [t abi-type-spec/c] [v any/c]) #,hash-string-contract]{
 The topic of @racket[v] as an indexed parameter of type @racket[t]: its
@@ -84,8 +90,9 @@ and a list matches any of its topics.  A key that is not an indexed
 parameter of @racket[e] is a contract violation.
 
 @examples[#:eval event-eval
-          (event-topics "Transfer(address indexed from, address indexed to, uint256 value)"
-                        (hasheq 'to "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"))]}
+          (event-topics
+           "Transfer(address indexed from, address indexed to, uint256 value)"
+           (hasheq 'to "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"))]}
 
 @defproc[(any-of [v any/c] ...+) any-of?]{
 Any of the @racket[v]s, as a value in @racket[where].}
@@ -106,8 +113,9 @@ data.
 
 @examples[#:eval event-eval
           (define sent
-            (decode-log "Transfer(address indexed from, address indexed to, uint256 value)"
-                        (jsexpr->log transfer-json)))
+            (decode-log
+             "Transfer(address indexed from, address indexed to, uint256 value)"
+             (jsexpr->log transfer-json)))
           sent
           (event-log-ref sent 'value)]}
 
@@ -156,10 +164,15 @@ The default range is the latest block.  For every block since the first, give
 
 @examples[#:eval event-eval
           (log-filter->jsexpr
-           (log-filter #:address "0x5FbDB2315678afecb367f032d93F642f64180aa3" #:from-block 10
-                       #:event "Transfer(address indexed from, address indexed to, uint256 value)"
-                       #:where (hasheq 'from (any-of "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
-                                                     "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"))))]}
+           (log-filter
+            #:address "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+            #:from-block 10
+            #:event
+            "Transfer(address indexed from, address indexed to, uint256 value)"
+            #:where
+            (hasheq 'from
+                    (any-of "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+                            "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"))))]}
 
 @defproc[(log-filter? [v any/c]) boolean?]{
 Recognizes filters.}
@@ -183,8 +196,11 @@ a program can poll for new blocks.  Without it the node answers, and most refuse
 
 @examples[#:eval event-eval
           (define node (mock-provider (hash "eth_getLogs" (list transfer-json))))
-          (get-logs (log-filter #:event "Transfer(address indexed from, address indexed to, uint256 value)")
-                    #:provider node)
+          (get-logs
+           (log-filter
+            #:event
+            "Transfer(address indexed from, address indexed to, uint256 value)")
+           #:provider node)
           (mock-provider-calls node)]}
 
 @defproc[(receipt-logs [receipt receipt?]
@@ -194,5 +210,6 @@ The logs of @racket[receipt], decoded with @racket[decode-logs].
 
 @examples[#:eval results-eval
           (receipt-logs (jsexpr->receipt receipt-json))
-          (receipt-logs (jsexpr->receipt receipt-json)
-                        #:events (list "Transfer(address indexed, address indexed, uint256)"))]}
+          (receipt-logs
+           (jsexpr->receipt receipt-json)
+           #:events (list "Transfer(address indexed, address indexed, uint256)"))]}

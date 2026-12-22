@@ -52,15 +52,13 @@ the receipt.  Here alice sends one ether to bob, anvil's second account.
           (receipt-succeeded? receipt)
           (wei->string (eth-get-balance bob))]
 
-Gas measures the work a transaction asks of the chain: a transfer of ether uses 21000.  Each unit
-of gas pays two fees.  The base fee is set by the chain for each block, from how full the blocks
-before it were.  The priority fee goes to whoever makes the block.  The fee cap is the most the two
-together may be.  When no cap is given, web3 sets it to twice the latest base fee plus the priority
-fee, so the transaction is still accepted if the base fee rises, up to about double.
+The fee cap is the most a unit of gas may pay in base fee and priority fee together.  When no cap is
+given, web3 sets it to twice the latest base fee plus the priority fee, so the transaction is still
+accepted if the base fee rises, up to about double.
 
 @racket[fill-transaction] gives the transaction such a send would sign, and signs and sends
-nothing.  The node supplied its chain id, alice's nonce, which counts the transactions alice has
-sent, an estimate of the gas the transfer uses, and the fees.
+nothing.  The node supplied its chain id, alice's nonce, an estimate of the gas the transfer
+uses, and the fees.
 
 @examples[#:eval ev
           #:label #f
@@ -80,7 +78,8 @@ A field given, such as @racket[#:gas-limit], is kept, and the node is not asked 
 from a signer always asks the node for its chain id, which must match a @racket[#:chain-id] given.
 
 @racket[send-transaction] takes an address or a signer.  From an address, the node signs, as in
-@secref["reading"]; from a signer, the signer signs.
+@secref["reading"]; from a signer, the signer signs.  @secref["sending"] in the Reference says where
+each field the node fills comes from.
 
 @section[#:tag "guide-signer-contracts"]{Contracts from a Signer}
 
@@ -174,7 +173,7 @@ wallets do, and @racket[message-signed-by?] checks a signature against a message
 A fixed prefix, the message's length and the message are joined, and what is signed is a 32-byte
 hash of them.  No transaction's signed bytes start with that prefix, so a signed message cannot be
 sent as a transaction.  Nodes and contracts take a signature as 65 bytes, which
-@racket[signature->bytes] gives: see @secref["account-signatures"].
+@racket[signature->bytes] gives.
 
 @section[#:tag "guide-signers"]{Other Signers}
 
@@ -200,7 +199,6 @@ checked.  This one claims bob's address but signs with alice's key, and is refus
           (with-handlers ([exn:fail:web3:signer? exn:fail:web3:signer-reason])
             (signer-sign-message impostor "hello"))]
 
-@secref["signers"] has the rest, and @filepath{examples/13-signers.rkt} signs with a key and with
-an account the node holds.
+@filepath{examples/13-signers.rkt} signs with a key and with an account the node holds.
 
 @(close-eval ev)

@@ -11,6 +11,7 @@
            "../examples/common.rkt"
            "abi-gen.rkt"
            "helpers/event-fixtures.rkt"
+           (only-in "helpers/manual.rkt" check-manual-examples)
            "helpers/mock.rkt"
            "util.rkt")
 
@@ -272,20 +273,20 @@
     (check-equal? (mock-provider-calls node) '()))
 
   (test-case "the manual's examples give what it shows"
-    (define erc20
-      (contract-abi (list "function balanceOf(address owner) view returns (uint256)"
-                          "function transfer(address to, uint256 amount) returns (bool)"
-                          "error InsufficientBalance(uint256 have, uint256 want)")))
-    (define node (mock-provider (hash "eth_call" (bytes->hex-string (abi-encode '(uint256) '(1000))))))
-    (define gold (contract-instance erc20 "0x5fbdb2315678afecb367f032d93f642f64180aa3" #:provider node))
-    (check-equal? (format "~v" gold)
-                  "#<contract-instance 0x5FbDB2315678afecb367f032d93F642f64180aa3 2 functions, 1 error>")
-    (check-equal? (contract-call gold 'balanceOf anvil-alice) 1000)
-    (check-equal? (mock-provider-calls node)
-                  (list (list "eth_call" (hasheq 'to token 'data balance-data) "latest")))
-    (define refusing
-      (mock-provider (lambda (method _params)
-                       (raise-rpc-error method 3 "execution reverted"
-                                        (bytes->hex-string (encode-call insufficient-balance 0 5))))))
-    (check-exn #rx"^eth_estimateGas: reverted with InsufficientBalance[(]0, 5[)]"
-               (lambda () (contract-send gold 'transfer anvil-bob 5 #:from anvil-alice #:provider refusing)))))
+    (check-manual-examples
+     'instance-eval
+     `(((void)
+        (void)
+        (void)
+        (prints "#<contract-instance 0x5FbDB2315678afecb367f032d93F642f64180aa3 2 functions, 1 error>")
+        (value 1000)
+        (value (("eth_call" ,(hasheq 'to token 'data balance-data) "latest")))
+        (void)
+        (raises "eth_estimateGas: reverted with InsufficientBalance(0, 5)"))
+       ((void)
+        (void)
+        (void)
+        (value 1000)
+        (raises "eth_estimateGas: reverted with InsufficientBalance(0, 5)")
+        (raises
+         #rx"erc20-balance-of: balanceOf takes 1 argument after the address; given 0"))))))

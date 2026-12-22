@@ -5,6 +5,8 @@
 
 @defmodule[web3]
 
+@guide-introduction["gs-first-program"]
+
 @racket[(require web3)] provides everything in @racketmodname[web3/rpc],
 @racketmodname[web3/eth], @racketmodname[web3/abi], @racketmodname[web3/halt],
 @racketmodname[web3/address], @racketmodname[web3/account], @racketmodname[web3/rlp],

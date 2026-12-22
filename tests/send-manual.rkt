@@ -26,6 +26,7 @@
                                "so a type 2 transaction needs #:max-fee-per-gas")))
       ((value ,sent-hash))
       ((void)
+       (void)
        (value ,sent-hash)
        (value (("eth_estimateGas"
                 #hasheq((from . "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
