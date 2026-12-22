@@ -101,6 +101,7 @@
             checkPhase = ''
               runHook preCheck
               export WEB3_ANVIL=${pkgs.foundry}/bin/anvil
+              export WEB3_RECORDINGS=strict
               ${solcEnv pkgs}
               racket -l racket/base -l libsecp256k1 \
                 -e "(unless (eq? (libsecp256k1-origin) 'bundled) (exit 1))"
@@ -139,6 +140,7 @@
             buildInputs = [ pkgs.racket pkgs.foundry ] ++ solcFor pkgs;
             shellHook = ''
               export WEB3_ANVIL=${pkgs.foundry}/bin/anvil
+              export WEB3_RECORDINGS=strict
               export LIBSECP256K1_NATIVE_LIB_PATH=${libsecp256k1-native}
               ${solcEnv pkgs}
               # Outside $PWD: raco pkg install --link rejects overlapping collects dirs.
