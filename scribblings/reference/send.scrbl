@@ -1,0 +1,210 @@
+#lang scribble/manual
+@(require "../utils.rkt")
+
+@title[#:tag "sending"]{Sending Transactions}
+
+@defmodule[web3/send]
+
+Completing transactions from a node, signing them with a signer, sending them, and calling with
+them.  No error here shows a signer or a key.
+
+@defproc/filling[(fill-transaction [from (or/c address? signer?)]
+                                   [to (or/c #f address?)])
+                 transaction?]{
+A transaction from @racket[from], an address or a signer, to @racket[to] (@racket[#f] creates a
+contract).  It has the fields given; each field given as @racket[#f] comes from the node behind
+@racket[provider]:
+@itemlist[
+ @item{the nonce, from @tt{eth_getTransactionCount} of @racket["pending"];}
+ @item{the gas limit, from @tt{eth_estimateGas}, with no margin;}
+ @item{for type 2, the priority fee from @tt{eth_maxPriorityFeePerGas}, and a fee cap of twice
+       the latest block's base fee plus the priority fee;}
+ @item{for types 0 and 1, the gas price from @tt{eth_gasPrice}.}]
+The node is always asked for its chain id.  A @racket[chain-id] other than the node's raises
+@racket[exn:fail:web3:fill].
+
+The type is @racket[type] when given, else the one the fee fields given allow.  When those allow
+type 2 and another, the latest block decides: 2 when it has a base fee, else 0, or 1 with an
+@racket[access-list].  Fields of a type other than @racket[type], or of two types, raise
+@racket[exn:fail:contract] before any request.  An estimate that reverts raises
+@racket[exn:fail:web3:rpc:revert], decoded against @racket[errors].
+
+@examples[#:eval send-eval
+          (eval:error (fill-transaction signer recipient #:chain-id 1 #:provider node))
+          (eval:error
+           (fill-transaction signer recipient #:type 0 #:access-list '() #:provider node))
+          (define legacy-node
+            (mock-provider (hash-set answers "eth_getBlockByNumber" (hasheq 'number "0x1"))))
+          (eval:error (fill-transaction signer recipient #:type 2 #:provider legacy-node))]}
+
+@deftogether[(@defproc/filling[(send-signed-transaction [signer signer?]
+                                                        [to (or/c #f address?)])
+                               #,hash-string-contract]
+              @defproc/filling[(send-signed-transaction/receipt
+                                [signer signer?]
+                                [to (or/c #f address?)])
+                               receipt?])]{
+@racket[(fill-transaction signer to ....)] signed by @racket[signer] and sent with
+@tt{eth_sendRawTransaction}, returning its hash, or with @racket[send-signed-transaction/receipt]
+its receipt once mined.  While @racket[signer] signs, @racket[current-provider] is
+@racket[provider].  When filling or signing fails, or the transaction signed is not from the
+address it was filled for, nothing is sent.  The node's refusals, such as @tt{nonce too low},
+raise @racket[exn:fail:web3:rpc], with a revert decoded against @racket[errors].  A send whose
+outcome is unknown, such as one the node answers with another hash, raises
+@racket[exn:fail:web3:sent].  Waiting and failures are as for @racket[contract-send]: status 0
+raises @racket[exn:fail:web3:transaction].
+
+Each call reads the pending nonce, so sends in a row from one signer get consecutive nonces.
+Sends from one signer in several threads at once may get the same one.}
+
+@deftogether[(@defproc/filling[(send-transaction [from (or/c address? signer?)]
+                                                 [to (or/c #f address?)])
+                               #,hash-string-contract]
+              @defproc/filling[(send-transaction/receipt
+                                [from (or/c address? signer?)]
+                                [to (or/c #f address?)])
+                               receipt?])]{
+From a signer, these are @racket[send-signed-transaction] and
+@racket[send-signed-transaction/receipt] with the same arguments: a @racket[node-signer] too signs
+with @tt{eth_signTransaction}, and the transaction is sent raw.
+
+From an address, an account the node holds, the transaction to @racket[to] (@racket[#f] creates a
+contract) is signed and sent by the node with @tt{eth_sendTransaction}, returning its hash, or with
+@racket[send-transaction/receipt] its receipt once mined.  The fields given are sent, with
+@racket[from] and @racket[to] checksummed; a nonce and fees not given are left to the node.  When
+@racket[type], or the fee fields given, make the transaction type 0 or 1, as for
+@racket[fill-transaction], a gas price not given is @tt{eth_gasPrice}, and type 1 sends an empty
+access list when none is given, so the node sends that type.  A
+@racket[gas-limit] not given is @tt{eth_estimateGas} of the transaction without its type, nonce and
+fees, as for @racket[fill-transaction], and a revert there raises
+@racket[exn:fail:web3:rpc:revert], decoded against @racket[errors].  The node is asked for its
+chain id only when @racket[chain-id] is given, and one other than the node's raises
+@racket[exn:fail:web3:fill].  Fields of a type other than @racket[type], or of two types, raise
+@racket[exn:fail:contract] before any request.  An answer that is not a hash raises
+@racket[exn:fail:web3:sent].  Waiting and failures are as for
+@racket[send-signed-transaction/receipt]; a failed transaction is replayed without its nonce and
+fees.
+
+@examples[#:eval send-eval
+          (define node-account
+            (mock-provider
+             (hash "eth_estimateGas" "0x5208"
+                   "eth_sendTransaction"
+                   "0x353911be23e52e6b62f32b2323be63d06541c4ab17382cde9ff87b3174c3c9f6")))
+          (send-transaction "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266" recipient
+                            #:value (ether->wei "1.5") #:provider node-account)
+          (mock-provider-calls node-account)]}
+
+@defproc/filling[(call-transaction [from (or/c #f address? signer?)]
+                                   [to (or/c #f address?)])
+                 #:more ([#:block block block-param/c "latest"])
+                 bytes?]{
+The return data of @tt{eth_call} of the transaction from @racket[from] to @racket[to]
+(@racket[#f] runs @racket[data] as creation code) at @racket[block].  A signer gives its address
+and signs nothing; @racket[#f] sends no sender.  The call carries only the fields given, less a
+@racket[value] of 0 and empty @racket[data]; nothing is estimated or looked up, but a
+@racket[chain-id] given is checked against the node's.  Fields of a type other than
+@racket[type], or of two types, raise @racket[exn:fail:contract] before any request.  A revert
+raises @racket[exn:fail:web3:rpc:revert] decoded against @racket[errors], as for
+@racket[contract-call]; other errors from the node pass through unchanged, and
+@racket[exn->halt] reads the halt of one that names a halt.
+
+@examples[#:eval send-eval
+          (define echo
+            (mock-provider
+             (hash "eth_call"
+                   "0x000000000000000000000000000000000000000000000000000000000000002a")))
+          (call-transaction #f recipient #:data (word->bytes 42) #:provider echo)
+          (mock-provider-calls echo)
+          (define reverting
+            (mock-provider
+             (lambda (method params)
+               (raise-rpc-error method 3 "execution reverted" "0xdeadbeef"))))
+          (define e
+            (with-handlers ([exn:fail:web3:rpc:revert? values])
+              (call-transaction signer recipient #:provider reverting)))
+          (abi-revert-data (exn->abi-revert e))]}
+
+@defproc/filling[(estimate-transaction [from (or/c #f address? signer?)]
+                                       [to (or/c #f address?)])
+                 #:more ([#:block block block-param/c "latest"])
+                 exact-nonnegative-integer?]{
+The gas the node estimates for the call @racket[call-transaction] makes with the same arguments:
+@tt{eth_estimateGas} of the same transaction object at @racket[block].  Arguments are checked as
+@racket[call-transaction] checks them; a signer gives its address and nothing is signed.  A
+@racket[gas-limit] given is the most the estimate may use.  A revert raises
+@racket[exn:fail:web3:rpc:revert] decoded against @racket[errors]; other errors from the node
+pass through unchanged, and @racket[exn->halt] reads the halt of one that names a halt.  An
+answer of 0, or one that is not a quantity below 2@superscript{64}, raises
+@racket[exn:fail:web3].
+
+@examples[#:eval send-eval
+          (define estimating (mock-provider (hash "eth_estimateGas" "0x5830")))
+          (estimate-transaction signer recipient #:data (word->bytes 42) #:provider estimating)
+          (mock-provider-calls estimating)]}
+
+@defstruct*[(exn:fail:web3:fill exn:fail:web3) ([reason (or/c 'chain-id 'no-base-fee 'fee-cap)])]{
+A transaction the node's answers cannot complete: a @racket[#:chain-id] other than the node's, a
+type 2 transaction on a chain without a base fee, or a @racket[#:max-fee-per-gas] below the
+node's priority fee.  Nothing has been signed or sent.}
+
+@defstruct*[(exn:fail:web3:sent exn:fail:web3)
+            ([tx-hash (or/c #f string?)]
+             [transaction (or/c #f signed-transaction?)]
+             [cause (or/c #f exn?)])]{
+Raised by a send when the transaction may have been sent and its outcome is unknown.  Do not
+call the send again: that makes a new transaction, and both can be mined.  Send the same
+@racket[transaction] again, as below: it can only be mined once.  If the node answers that it
+already knows it, the first one arrived.  If it answers that the nonce is too low, a transaction
+with that nonce has been mined: look for the receipt of @racket[tx-hash].
+
+@racket[transaction] is @racket[#f] when the node signed the transaction, and @racket[tx-hash]
+is too when its answer was lost.  Then compare the account's nonce with what you expect before
+sending anything.
+
+@racket[cause] is the error, or @racket[#f] when the node answered something other than the
+hash.
+
+Failures that mean nothing was sent are raised unchanged: the node's refusals
+(@racket[exn:fail:web3:rpc]) and 4xx answers (@racket[exn:fail:web3:http]), and transport
+failures at stage @racket['pool], @racket['connect] or @racket['tls], timeouts included.  A
+JSON-RPC error with status 502, 503 or 504 comes from a gateway, not the node, and raises this.
+An interrupted send raises @racket[exn:break:web3:sent].  A transaction mined with status 0
+raises @racket[exn:fail:web3:transaction].  @racket[exn->halt] and @racket[exn->abi-revert]
+return @racket[#f] for this.
+
+The sends are @racket[send-signed-transaction], @racket[send-signed-transaction/receipt],
+@racket[send-transaction], @racket[send-transaction/receipt], @racket[contract-send],
+@racket[deploy-contract], @racket[deploy-contract/receipt], @racket[deploy-contract-instance]
+and the functions @racket[define-contract] makes.
+
+@examples[#:eval send-eval
+          (define lost (box #t))
+          (define flaky
+            (mock-provider
+             (lambda (method params)
+               (if (and (equal? method "eth_sendRawTransaction") (box-cas! lost #t #f))
+                   (raise (exn:fail:web3:transport
+                           "eth_sendRawTransaction: the connection to node:8545 ended"
+                           (current-continuation-marks)
+                           method "node" 8545 'response #f))
+                   (hash-ref answers method)))))
+          (define e
+            (with-handlers ([exn:fail:web3:sent? values])
+              (send-signed-transaction signer recipient #:value (ether->wei "1.5")
+                                       #:provider flaky)))
+          (exn-message e)
+          (eth-send-raw-transaction
+           (bytes->hex-string (signed-transaction->bytes (exn:fail:web3:sent-transaction e)))
+           #:provider flaky)]}
+
+@defstruct*[(exn:break:web3:sent exn:break)
+            ([tx-hash (or/c #f string?)]
+             [transaction (or/c #f signed-transaction?)])]{
+Raised by a send when a break, such as Ctrl-C, interrupts it and the transaction may have been
+sent.  The message gives the hash, or the sender when the node signs and has not answered.  The
+fields, and what to do next, are as for @racket[exn:fail:web3:sent].
+
+Handlers for @racket[exn:break?] catch it, and those for @racket[exn:fail?] do not.  A break
+before the transaction is handed to the provider is raised unchanged, and so are
+@racket[exn:break:hang-up] and @racket[exn:break:terminate] at any time.}

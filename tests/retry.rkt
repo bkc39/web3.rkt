@@ -5,8 +5,7 @@
 ;; waits for a backoff: the sleep and the jitter's random source are parameters.
 
 (module+ test
-  (require (only-in racket/file file->string)
-           racket/list
+  (require racket/list
            racket/match
            (only-in racket/string string-contains?)
            rackunit
@@ -16,6 +15,7 @@
                     current-retry-sleep
                     read-methods)
            "canned-node.rkt"
+           (only-in "helpers/manual.rkt" manual-text)
            (only-in "util.rkt" check-blames-here raised))
 
   (define r 0.25)
@@ -302,7 +302,7 @@
       (check-false (string-contains? (exn-message e) "s3cr3t") (exn-message e))))
 
   (test-case "R9: the manual's table of reads and read-method? agree both ways"
-    (define manual (file->string (collection-file-path "scribblings/web3.scrbl" "web3")))
+    (define manual (manual-text))
     (match-define (list _ table)
       (regexp-match #px"@defproc\\[\\(read-method\\?(.*?)@defproc\\[\\(retryable-exn\\?" manual))
     (define shown (regexp-match* #px"@tt\\{([a-z0-9]+_[A-Za-z0-9]+)\\}" table #:match-select cadr))

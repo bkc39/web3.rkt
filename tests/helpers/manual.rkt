@@ -3,11 +3,13 @@
 (require (only-in racket/contract exn:fail:contract:blame?)
          (only-in racket/file file->string)
          racket/match
+         (only-in racket/path path-has-extension? path-only)
          rackunit
          (only-in scribble/example make-base-eval))
 
 (provide check-manual-blocks
-         check-manual-examples)
+         check-manual-examples
+         manual-text)
 
 (define (check-manual-blocks blocks)
   (define ev (make-base-eval '(require web3 (only-in keccak keccak256))))
@@ -24,10 +26,36 @@
                               blocks expectations))))
 
 (define (manual-examples evaluator)
-  (define manual (file->string (collection-file-path "scribblings/web3.scrbl" "web3")))
+  (define manual (manual-text))
   (define start (pregexp (string-append "@examples\\[#:eval " (regexp-quote evaluator) "\\s")))
   (for/list ([position (in-list (regexp-match-positions* start manual))])
     (example-forms (open-input-string (substring manual (cdr position))))))
+
+(define include-section #px"@include-section\\[\"([^\"]+)\"\\]")
+
+(define (manual-text)
+  (define root (collection-file-path "web3.scrbl" "web3" "scribblings"))
+  (define-values (text reached) (inline-includes root))
+  (define unreached (remove* reached (scrbl-files (path-only root))))
+  (unless (null? unreached)
+    (error 'manual-text "not included in the manual: ~a" unreached))
+  text)
+
+;; Document order, which manual-examples relies on: an evaluator's examples run in that order.
+(define (inline-includes path)
+  (define text (file->string path))
+  (match-define (cons before afters) (regexp-split include-section text))
+  (for/fold ([inlined before]
+             [reached (list (simplify-path path))])
+            ([file (in-list (regexp-match* include-section text #:match-select cadr))]
+             [after (in-list afters)])
+    (define-values (inner inner-reached) (inline-includes (build-path (path-only path) file)))
+    (values (string-append inlined inner after) (append reached inner-reached))))
+
+(define (scrbl-files dir)
+  (for/list ([path (in-directory dir)]
+             #:when (path-has-extension? path #".scrbl"))
+    (simplify-path path)))
 
 (define (example-forms in)
   (regexp-match #px"^\\s*" in)

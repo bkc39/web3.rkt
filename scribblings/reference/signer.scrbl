@@ -1,0 +1,80 @@
+#lang scribble/manual
+@(require "../utils.rkt")
+
+@title[#:tag "signers"]{Signers}
+
+@defmodule[web3/signer]
+
+Signing for an address without knowing how.  What every signer returns is checked: a signature
+has a low @racket[s] and recovers the signer's address, and a signed transaction is the one asked
+for.  No procedure here shows an argument in an error.
+
+@defproc[(signer? [v any/c]) boolean?]{
+Whether @racket[v] is an instance of a structure implementing @racket[gen:signer].}
+
+@defproc[(signer-address [signer signer?]) checksum-address?]{
+The address @racket[signer] signs for, respelled in its EIP-55 checksum whatever the case of the
+address its method returns.}
+
+@defproc[(signer-sign-digest [signer signer?] [digest digest/c]) signature?]{
+@racket[digest] signed as given.  Raises @racket[exn:fail:web3:signer] for a signer that signs no
+digests, such as a node signer.}
+
+@defproc[(signer-sign-message [signer signer?] [message (or/c bytes? string?)]) signature?]{
+@racket[message] signed as an EIP-191 personal message; see @racket[hash-message].}
+
+@defproc[(signer-sign-transaction [signer signer?] [tx transaction?]) signed-transaction?]{
+@racket[tx] signed by @racket[signer].}
+
+@section[#:tag "signer-local"]{Local Signers}
+
+@defproc[(local-signer [key secret-key?]) local-signer?]{
+A signer holding @racket[key].  It signs as @racket[sign-digest], @racket[sign-message] and
+@racket[sign-transaction] do, and prints as its address.
+
+@examples[#:eval signer-eval
+          (equal? (signer-sign-message signer "hello") (sign-message key "hello"))]}
+
+@defproc[(local-signer? [v any/c]) boolean?]{
+Whether @racket[v] is a signer made by @racket[local-signer].}
+
+@section[#:tag "signer-node"]{Node Signers}
+
+@defproc[(node-signer [address address?]
+                      [#:provider provider (or/c #f provider?) #f])
+         node-signer?]{
+A signer for an account the node behind @racket[provider], or @racket[(current-provider)] when it
+is @racket[#f], holds: messages through @racket[eth-sign], transactions through
+@racket[eth-sign-transaction].  It sends nothing until it signs, and cannot sign a digest.  The
+node's errors, such as for an account it does not hold, raise @racket[exn:fail:web3:rpc].
+
+@examples[#:eval signer-eval
+          (define node-account (node-signer "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"))
+          node-account
+          (eval:error (signer-sign-digest node-account (hash-message "hello")))]}
+
+@defproc[(node-signer? [v any/c]) boolean?]{
+Whether @racket[v] is a signer made by @racket[node-signer].}
+
+@section[#:tag "signer-writing"]{Writing a Signer}
+
+@defthing[gen:signer any/c]{
+A generic interface.  An implementation defines @racket[signer-address] and at least one of
+@racket[signer-sign-digest], @racket[signer-sign-message] and @racket[signer-sign-transaction];
+messages and transactions are signed through @racket[signer-sign-digest] when their own method is
+not defined.  A method receives a fresh mutable copy of the digest or of the message's bytes;
+changing it changes neither the caller's bytes nor what the result is checked against.
+
+@examples[#:eval signer-eval
+          (struct liar (key)
+            #:methods gen:signer
+            [(define (signer-address l) "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
+             (define (signer-sign-digest l digest) (sign-digest (liar-key l) digest))])
+          (eval:error (signer-sign-message (liar key) "hello"))]}
+
+@section[#:tag "signer-errors"]{Errors}
+
+@defstruct*[(exn:fail:web3:signer exn:fail:web3)
+            ([reason (or/c 'unsupported 'malformed 'wrong-signer 'wrong-transaction 'high-s)])]{
+A signer that cannot do what was asked, or that returned something other than a low-@racket[s]
+signature by its address of what was asked.}

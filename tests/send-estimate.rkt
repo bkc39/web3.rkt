@@ -2,13 +2,13 @@
 
 (module+ test
   (require (only-in racket/contract exn:fail:contract:blame?)
-           (only-in racket/file file->string)
            racket/list
            racket/match
            rackunit
            (only-in libsecp256k1 integer->secret-key)
            web3
            (only-in "helpers/call-objects.rkt" call-object-rows conflict-rows)
+           (only-in "helpers/manual.rkt" manual-text)
            "helpers/mock.rkt"
            (only-in "helpers/secrets.rkt" check-no-leak marker-hex marker-integer)
            (only-in "helpers/signers.rkt" watched watched-calls)
@@ -168,5 +168,5 @@
   (test-case "E9: web3/send and web3 export estimate-transaction, and the manual lists it"
     (check-not-false (memq 'estimate-transaction (exported-names 'web3/send)))
     (check-not-false (memq 'estimate-transaction (exported-names 'web3)))
-    (define manual (file->string (collection-file-path "scribblings/web3.scrbl" "web3")))
+    (define manual (manual-text))
     (check-regexp-match #rx"@defproc/filling\\[\\(estimate-transaction " manual)))
