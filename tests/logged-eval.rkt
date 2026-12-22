@@ -7,7 +7,7 @@
            racket/runtime-path
            rackunit
            (only-in racket/sandbox get-error-output get-output)
-           (only-in scribble/core part style)
+           (only-in scribble/core nested-flow part style)
            (only-in scribble/example examples make-base-eval)
            (only-in scribble/html-render render-mixin)
            (only-in scribble/render render)
@@ -18,6 +18,7 @@
                     log-recorded-with
                     make-logged-eval)
            (only-in "../scribblings/record.rkt" anvil-chapters record-chapters)
+           (only-in "../scribblings/utils.rkt" module-example)
            (only-in "helpers/temporary.rkt" with-temporary-directory))
 
   (define-runtime-path utils-path "../scribblings/utils.rkt")
@@ -80,6 +81,48 @@
        (check-regexp-match #rx"3 words" replayed)
        (check-regexp-match #rx"and a warning" replayed)
        (check-regexp-match #rx"vector-ref: index is out of range" replayed))))
+
+  (define (two-programs ev)
+    (list (module-example #:eval ev
+                          #:file "first.rkt"
+                          (printf "  first  of two\n")
+                          (eprintf "warned\n"))
+          (module-example #:eval ev
+                          #:file "quiet.rkt"
+                          (define quiet #t))))
+
+  (define (rendered-programs mode log dir)
+    (define ev (logged mode log))
+    (define blocks (two-programs ev))
+    (check-equal? (close-logged-eval ev) "")
+    (values blocks (render->string (nested-flow (style #f '()) (apply append blocks)) dir)))
+
+  (test-case "two module examples in a chapter record and replay, each under its file's name"
+    (call-with-log
+     (lambda (log dir)
+       (define-values (_recorded-blocks recorded)
+         (rendered-programs 'record log (build-path dir "r")))
+       (define-values (_replayed-blocks replayed)
+         (rendered-programs 'replay log (build-path dir "p")))
+       (check-equal? replayed recorded)
+       (check-equal? (for/list ([entry (in-list (cdr (file->list log)))]) (car entry))
+                     '((module first racket/base
+                         (printf "  first  of two\n")
+                         (eprintf "warned\n"))
+                       (require 'first)
+                       (module quiet racket/base (define quiet #t))
+                       (require 'quiet))))))
+
+  (test-case "a module example shows its output's spaces and errors, and no box for no output"
+    (call-with-log
+     (lambda (log dir)
+       (define-values (blocks page) (rendered-programs 'live log dir))
+       (check-regexp-match (string-append "\"hspace\">&nbsp;&nbsp;</span>"
+                                          "<span class=\"RktOut\">first</span>"
+                                          "<span class=\"hspace\">&nbsp;&nbsp;</span>")
+                           page)
+       (check-regexp-match #rx"\"RktErr\">warned<" page)
+       (check-equal? (map length blocks) '(2 1)))))
 
   (test-case "a log starts with what recorded it, one entry per form after it"
     (call-with-log

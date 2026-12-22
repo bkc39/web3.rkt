@@ -5,6 +5,7 @@
 @local-table-of-contents[]
 
 @include-section["reference/web3.scrbl"]
+@include-section["reference/conventions.scrbl"]
 @include-section["reference/rpc.scrbl"]
 @include-section["reference/eth.scrbl"]
 @include-section["reference/address.scrbl"]

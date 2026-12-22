@@ -1,150 +1,175 @@
 #lang scribble/manual
 @(require "../utils.rkt")
 
-@(define provider-guide-eval (make-base-eval '(require racket/generic racket/match web3)))
-
 @title[#:tag "concepts"]{Concepts}
+@(define ev (make-anvil-eval "guide-concepts"))
 
-Each endpoint is named after its JSON-RPC method in kebab-case, so
-@tt{eth_getBalance} becomes @racket[eth-get-balance].  Every endpoint
-takes an optional @racket[#:provider] argument that defaults to
-@racket[(current-provider)].  The reads of state take their block last, @racket["latest"] when
-it is left out.
-
-Results come back decoded where the encoding is unambiguous:
+This chapter covers what the later ones assume: providers, units, blocks, addresses, records and
+errors.
 
 @itemlist[
- @item{quantities (balances, gas, block numbers, counts) are exact
-       nonnegative integers;}
- @item{the addresses of @racket[eth-accounts] and @racket[eth-coinbase] are checksummed;}
- @item{data (return data, code, storage words, signatures, raw transactions) is bytes; a storage
-       word is 32 bytes, which @racket[bytes->natural] reads as a number;}
- @item{receipts, blocks, transactions on chain, fee histories, logs and account proofs are
-       values with accessors, @racket[receipt?], @racket[block?], @racket[transaction-info?],
-       @racket[fee-history?], @racket[log?] and @racket[account-proof?]: their addresses are
-       checksummed, their hashes lowercase @racket["0x..."] strings and their data bytes, and the
-       node's object is kept, not copied, in @racket[receipt->jsexpr], @racket[block->jsexpr] and
-       the like, so it must not be mutated;}
- @item{logs from @racket[get-logs] and @racket[receipt-logs] are @racket[log?] values;
-       @racket[eth-get-logs] returns the node's JSON;}
- @item{other results, such as access lists and filter changes, are @racket[jsexpr?]
-       hash tables with symbol keys, as read by @racketmodname[json], whose data, hashes and
-       addresses are @racket["0x..."] strings;}
- @item{a missing receipt, block, transaction or raw transaction (one that does not exist yet) is
-       @racket[#f].}]
+ @item{A @deftech{provider} is a connection to a node.  @racket[url->http-provider] makes one from
+       a URL, and @racket[with-anvil] starts a local node and makes one for it.}
+ @item{An @deftech{endpoint} is a procedure that sends one JSON-RPC method to a provider and
+       decodes its answer.}
+ @item{@deftech{Wei} is the unit of every amount: an ether is 10@superscript{18} wei, and an
+       amount is an exact integer of them.}
+ @item{A @deftech{word} is 32 bytes, the unit of contract storage and of the ABI.}]
 
-An address argument is an @racket[address?]: @racket["0x"] and 40 hex digits, all lowercase,
-all uppercase or in their EIP-55 checksum, so a mixed-case address with a wrong checksum is a
-contract violation.  A hash argument is @racket["0x"] and 64 hex digits in either case.
-A refused address, hash, transaction or filter object, or list of topics raises
-@racket[exn:fail:contract:blame] whose message names the procedure, the argument (and the field
-of an object), the value and why it is refused.  The value is shown only when it is a string of
-@racket["0x"] and at most 40 hex digits; any other value, which could be a secret key or the text
-one was read from, is described by its kind as far as the modules loaded so far know it, such as
-@tt{a string of 65 characters}, or @tt{a secret key} once @racketmodname[web3/account] is
-loaded:
+@secref["conventions"] lists the rules every procedure follows.  The examples here run against
+one anvil, with its first two accounts as alice and bob.
 
-@examples[#:eval contract-eval #:label #f
-(eval:error (eth-get-balance "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD"))]
+@examples[#:eval ev
+          #:label #f
+          (match-define (list alice bob _ ...) (eth-accounts))]
 
-Addresses a node returns are respelled in their EIP-55 checksum, not checked against it.
-Transaction, call and filter objects are passed to @tt{eth_*} endpoints as the node expects them,
-as hash tables such as @racket[(hasheq 'from sender 'to contract 'data "0x...")]; their
-@racket['from], @racket['to] and @racket['address] fields and the @racket['address] of each
-@racket['accessList] entry are @racket[address?] values (a filter's @racket['address] may be a list
-of them, and @racket['to] may be @racket['null]).  Their @racket['data] and @racket['input], and
-the data arguments of @racket[eth-sign], @racket[eth-send-raw-transaction], @racket[web3-sha3] and
-@racket[anvil-set-code], are bytes, or strings of @racket["0x"] and an even number of hex digits;
-bytes are sent as lowercase hex.
-@racket[send-transaction] and the other procedures of @secref["sending"] take a transaction's
-fields as keywords, quantities as exact integers and data as bytes.
+@section[#:tag "guide-providers"]{Providers and Endpoints}
 
-A JSON-RPC error response raises @racket[exn:fail:web3:rpc]; contract
-reverts carry their payload in @racket[exn:fail:web3:rpc-data], which
-@racket[rpc-exn->revert] decodes.  A failed exchange with the node
-raises @racket[exn:fail:web3:transport], and an HTTP answer with a
-status other than 2xx @racket[exn:fail:web3:http] or, with a JSON-RPC
-error, @racket[exn:fail:web3:rpc:http].  A result that does not decode
-as documented raises @racket[exn:fail:web3].
+An endpoint is named after its method: @tt{eth_getBalance} is @racket[eth-get-balance].  It sends
+to @racket[current-provider], here the anvil.
 
-@section[#:tag "guide-providers"]{Providers and Calls}
+@examples[#:eval ev
+          #:label #f
+          (eth-chain-id)]
 
-A provider is a connection to a node: @racket[url->http-provider] makes one from the node's URL,
-and @racket[with-anvil] starts a local node and makes its provider the @racket[current-provider]
-while its body runs.  Every endpoint takes a @racket[#:provider] argument and otherwise uses the
-current one.  An @tt{https} provider checks the node's certificate and host name unless given
-another context.
+Given @racket[#:provider], an endpoint sends there instead, and @racket[with-provider] makes
+another provider current while its body runs.  @racket[mock] is a @racket[mock-provider], which
+answers from a table.
 
-@racket[define-jsonrpc-endpoint] defines an endpoint for a method this library lacks, with
-contracts on its arguments and a conversion of its result.  An error response raises
-@racket[exn:fail:web3:rpc], which holds the node's code, message and data.
+@examples[#:eval ev
+          #:label #f
+          (define mock (mock-provider (hash "eth_chainId" "0x1")))
+          (eth-chain-id #:provider mock)
+          (with-provider mock
+            (eth-chain-id))]
 
-@racketblock[
-(define-jsonrpc-endpoint eth_getUncleCountByBlockNumber
-  (-> [exact-nonnegative-integer? number->hex-string] exact-nonnegative-integer?)
-  #:result-transform hex-string->number)
+@racket[rpc-call] sends any method and gives the node's own JSON.
 
-(define (print-rpc-error e)
-  (printf "refused ~a: ~a\n" (exn:fail:web3:rpc-code e) (exn:fail:web3:rpc-rpc-message e)))]
-
-Endpoints return decoded values, and @racket[rpc-call] sends any method and returns its result as
-the node wrote it, here @racket["0x7a69"].  A method the node lacks is refused with code
-@racket[-32601].
-
-@racketblock[
-(with-anvil ()
-  (printf "chain id ~a\n" (eth-chain-id))
-  (printf "block ~a\n" (eth-block-number))
-  (printf "eth_chainId ~s\n" (rpc-call "eth_chainId" '()))
-  (printf "uncles in block 0: ~a\n" (eth-get-uncle-count-by-block-number 0))
-  (with-handlers ([exn:fail:web3:rpc? print-rpc-error])
-    (rpc-call "eth_noSuchMethod" '())))]
+@examples[#:eval ev
+          #:label #f
+          (rpc-call "eth_chainId" '())]
 
 See @filepath{examples/00-provider.rkt}.
 
-@section[#:tag "guide-custom-providers"]{Writing a Provider}
+@section[#:tag "guide-units"]{Numbers and Units}
 
-Anything implementing @racket[gen:provider] is a provider, so one can wrap another to log, cache
-or retry its requests.  @racket[mock-provider] answers from a table instead of a node, which tests
-code that calls a node without one.  An entry is a result, or a procedure of the request's params;
-@racket[raise-rpc-error] answers with an error, as a node does.
+Amounts of ether are exact integers of wei: a gwei is 10@superscript{9} wei and an ether
+10@superscript{18}.  @racket[ether->wei] and @racket[gwei->wei] read an amount written as a decimal
+string or given as an exact number, and @racket[wei->string] writes one back.
 
-@examples[#:eval provider-guide-eval
-          (struct logging (inner)
-            #:methods gen:provider
-            [(define/generic inner-request provider-request)
-             (define/generic inner-close provider-close)
-             (define (provider-request provider method params)
-               (printf "request ~a\n" method)
-               (inner-request (logging-inner provider) method params))
-             (define (provider-close provider)
-               (inner-close (logging-inner provider)))])]
+@examples[#:eval units-eval
+          #:label #f
+          (ether->wei "1.5")
+          (gwei->wei 30)
+          (wei->string (* 21000 (gwei->wei 30)))]
 
-The mock holds one balance and refuses every call.  A method its table lacks raises
-@racket[exn:fail:web3:rpc] with code @racket[-32601].
+Nothing is rounded.  An amount finer than one wei is refused, and so is a flonum, which cannot
+hold most decimal amounts exactly.
 
-@examples[#:eval provider-guide-eval
-          (define alice "0x00000000000000000000000000000000000a11ce")
-          (define token "0x00000000000000000000000000000000000c0de0")
-          (define balances (hash alice "0xde0b6b3a7640000"))
-          (define node
-            (mock-provider
-             (hash "eth_chainId" "0x7a69"
-                   "eth_getBalance" (match-lambda
-                                      [(list address _block) (hash-ref balances address "0x0")])
-                   "eth_call" (match-lambda
-                                [(list _call _block)
-                                 (raise-rpc-error "eth_call" 3 "execution reverted" "0x")]))))]
+@examples[#:eval units-eval
+          #:label #f
+          (ether->wei 3/2)
+          (eval:error (ether->wei "0.0000000000000000001"))
+          (eval:error (ether->wei 1.5))]
 
-Every request through the wrapper is logged, then answered by the mock, which records it.
+See @filepath{examples/11-units.rkt}.
 
-@examples[#:eval provider-guide-eval
-          (with-provider (logging node)
-            (printf "chain id ~a\n" (eth-chain-id))
-            (printf "balance ~a ether\n" (wei->string (eth-get-balance alice)))
-            (with-handlers ([exn:fail:web3:rpc?
-                             (lambda (e) (printf "refused: ~a\n" (exn-message e)))])
-              (eth-call (hasheq 'to token 'data "0x"))))
-          (printf "the mock answered ~a requests\n" (length (mock-provider-calls node)))]
+@section[#:tag "guide-block-arguments"]{Blocks}
 
-See @filepath{examples/03-custom-providers.rkt}.
+A read of state takes its block last, @racket["latest"] when it is left out.  A block is a number
+or a tag such as @racket["earliest"] or @racket["pending"].  After alice sends bob one ether, bob's
+balance is read at the block before the transfer, at the latest block and at the first.
+
+@examples[#:eval ev
+          #:label #f
+          (define before (eth-block-number))
+          (define receipt
+            (send-transaction/receipt alice bob #:value (ether->wei 1)))
+          (eth-get-balance bob before)
+          (eth-get-balance bob)
+          (eth-get-balance bob "earliest")]
+
+@section[#:tag "guide-addresses"]{Addresses, Hashes and Bytes}
+
+@racket[eth-accounts] and records give addresses in their EIP-55 checksum.  Any valid spelling
+goes in: all lowercase, all uppercase or the checksum.
+
+@examples[#:eval ev
+          #:label #f
+          alice
+          (eth-get-balance (string-downcase alice))]
+
+A mixed-case address whose checksum is wrong is refused, since it is likely a typo.  This one is
+alice's with its first @tt{F} in lowercase.
+
+@examples[#:eval ev
+          #:label #f
+          (eval:error (eth-get-balance "0xf39fd6e51aad88F6F4ce6aB8827279cffFb92266"))]
+
+Hashes are strings, such as the hash of alice's transfer to bob.
+
+@examples[#:eval ev
+          #:label #f
+          (receipt-transaction-hash receipt)]
+
+Data is bytes, and a storage @tech{word} is read as a number with @racket[bytes->natural].
+
+@examples[#:eval ev
+          #:label #f
+          (define vault "0x000000000000000000000000000000000000beef")
+          (anvil-set-storage-at vault 0 42)
+          (eth-get-storage-at vault 0)
+          (bytes->natural (eth-get-storage-at vault 0))]
+
+@section[#:tag "guide-records"]{Records and JSON}
+
+The receipt of that transfer is a record, read through accessors, as are blocks and transactions
+on chain.
+
+@examples[#:eval ev
+          #:label #f
+          (receipt-succeeded? receipt)
+          (receipt-from receipt)
+          (receipt-gas-used receipt)]
+
+@racket[receipt->jsexpr] gives the node's own object.  A receipt that does not exist yet is
+@racket[#f].
+
+@examples[#:eval ev
+          #:label #f
+          (hash-ref (receipt->jsexpr receipt) 'gasUsed)
+          (eth-get-transaction-receipt (string-append "0x" (make-string 64 #\0)))]
+
+@section[#:tag "guide-errors"]{Errors}
+
+A failed request raises an @racket[exn:fail:web3], and its subtypes say what happened.
+
+@tabular[#:style 'boxed
+         #:sep @hspace[2]
+         (list (list @bold{What happened} @bold{Raised})
+               (list "The node refused the request, or a call or gas estimate reverted"
+                     @racket[exn:fail:web3:rpc])
+               (list "A mined transaction failed"
+                     @racket[exn:fail:web3:transaction])
+               (list "The exchange with the node failed"
+                     @racket[exn:fail:web3:transport])
+               (list "The node answered with an HTTP error"
+                     @racket[exn:fail:web3:http])
+               (list "A send was handed over and its outcome is not known"
+                     @racket[exn:fail:web3:sent]))]
+
+An HTTP error whose body is a JSON-RPC error is an @racket[exn:fail:web3:rpc:http], a kind of
+@racket[exn:fail:web3:rpc].  An argument is refused before anything is sent, with
+@racket[exn:fail:contract] (its @racket[exn:fail:contract:blame] subtype from a contract) or the
+module's own exception, such as @racket[exn:fail:web3:units] above.
+
+A node refuses a method it lacks with code @racket[-32601].
+
+@examples[#:eval ev
+          #:label #f
+          (with-handlers ([exn:fail:web3:rpc? exn:fail:web3:rpc-code])
+            (rpc-call "eth_noSuchMethod" '()))]
+
+@secref["guide-contracts"] decodes a revert.
+
+@(close-eval ev)
