@@ -30,9 +30,15 @@ digests, such as a node signer.}
 
 @defproc[(local-signer [key secret-key?]) local-signer?]{
 A signer holding @racket[key].  It signs as @racket[sign-digest], @racket[sign-message] and
-@racket[sign-transaction] do, and prints as its address.
+@racket[sign-transaction] do, and prints as its address.  The key below is the published key of
+anvil's first account, for test chains only.
 
 @examples[#:eval signer-eval
+          (define key
+            (hex-string->secret-key
+             "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"))
+          (define signer (local-signer key))
+          signer
           (equal? (signer-sign-message signer "hello") (sign-message key "hello"))]}
 
 @defproc[(local-signer? [v any/c]) boolean?]{

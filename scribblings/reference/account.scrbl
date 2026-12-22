@@ -18,9 +18,14 @@ Re-exports @racket[secret-key?], @racket[generate-secret-key], @racket[secret-ke
          secret-key?]{
 Reads a secret key written as 64 hexadecimal digits, with or without @racket["0x"].
 Surrounding whitespace is not removed.  Raises @racket[exn:fail:web3:key] when the digits are
-zero or not less than @racket[secp256k1-order].
+zero or not less than @racket[secp256k1-order].  The key below is the published key of anvil's
+first account, for test chains only.
 
 @examples[#:eval account-eval
+          (define key
+            (hex-string->secret-key
+             "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"))
+          (secret-key->address key)
           (secret-key->address
            (hex-string->secret-key
             "0000000000000000000000000000000000000000000000000000000000000001"))
@@ -51,7 +56,12 @@ The structure is opaque.  Two signatures are @racket[equal?] when their fields a
          signature?]{
 Signs @racket[digest] as given, without hashing it.  The nonce is derived from the key and the
 digest (RFC 6979), so the same arguments always give the same signature, and @racket[s] is at
-most half of @racket[secp256k1-order].}
+most half of @racket[secp256k1-order].
+
+@examples[#:eval account-eval
+          (define digest (keccak256 #"hello"))
+          (define sig (sign-digest key digest))
+          (recover-address sig digest)]}
 
 @defproc[(recover-address [sig signature?]
                           [digest digest/c])

@@ -56,7 +56,7 @@ contract holds.  The answers change with every block, so only the code is shown.
   (printf "weth holds ~a ether\n" (wei->string (eth-get-balance weth))))]
 
 A real node holds no keys of yours: @secref["guide-sending"] signs in Racket.
-@secref["guide-mainnet"] reads contracts on mainnet.
+@secref["guide-uniswap"] reads contracts on mainnet.
 
 @section[#:tag "gs-missing"]{What Is Not There Yet}
 

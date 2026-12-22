@@ -3,10 +3,14 @@
 (module+ test
   (require (only-in racket/file display-lines-to-file)
            (only-in racket/list remove-duplicates)
+           ;; whole-module: define-runtime-path needs bindings only-in strips
+           racket/runtime-path
            rackunit
            (only-in "../scribblings/record.rkt" anvil-chapters)
            (only-in "helpers/manual.rkt" wide-example-lines)
            (only-in "helpers/temporary.rkt" with-temporary-directory))
+
+  (define-runtime-path real-nodes "../scribblings/guide/mainnet.scrbl")
 
   (define (xs n)
     (make-string n #\x))
@@ -29,6 +33,10 @@
   (test-case "no line of example code in a recorded chapter is wider than 76 characters"
     (for* ([scrbl (in-list (remove-duplicates (hash-values (anvil-chapters))))]
            [problem (in-list (wide-example-lines scrbl))])
+      (fail problem)))
+
+  (test-case "no line of example code in Real Nodes is wider than 76 characters"
+    (for ([problem (in-list (wide-example-lines real-nodes))])
       (fail problem)))
 
   (test-case "a wide line names the file and the form"

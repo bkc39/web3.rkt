@@ -27,9 +27,31 @@ The type is @racket[type] when given, else the one the fee fields given allow.  
 type 2 and another, the latest block decides: 2 when it has a base fee, else 0, or 1 with an
 @racket[access-list].  Fields of a type other than @racket[type], or of two types, raise
 @racket[exn:fail:contract] before any request.  An estimate that reverts raises
-@racket[exn:fail:web3:rpc:revert], decoded against @racket[errors].
+@racket[exn:fail:web3:rpc:revert], decoded against @racket[errors].  The key below is the published
+key of anvil's first account, for test chains only.
 
 @examples[#:eval send-eval
+          (define key
+            (hex-string->secret-key
+             "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"))
+          (define signer (local-signer key))
+          (define recipient "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
+          (define sent
+            "0x353911be23e52e6b62f32b2323be63d06541c4ab17382cde9ff87b3174c3c9f6")
+          (define answers
+            (hash "eth_chainId" "0x7a69"
+                  "eth_estimateGas" "0x5208"
+                  "eth_getTransactionCount" "0x0"
+                  "eth_getBlockByNumber"
+                  (hasheq 'number "0x1" 'baseFeePerGas "0x3b9aca00")
+                  "eth_maxPriorityFeePerGas" "0x3b9aca00"
+                  "eth_sendRawTransaction" sent))
+          (define node (mock-provider answers))
+          (define tx
+            (fill-transaction signer recipient #:value (ether->wei "1.5")
+                              #:provider node))
+          tx
+          (transaction-max-fee-per-gas tx)
           (eval:error (fill-transaction signer recipient #:chain-id 1 #:provider node))
           (eval:error
            (fill-transaction signer recipient #:type 0 #:access-list '() #:provider node))
@@ -55,7 +77,11 @@ outcome is unknown, such as one the node answers with another hash, raises
 raises @racket[exn:fail:web3:transaction].
 
 Each call reads the pending nonce, so sends in a row from one signer get consecutive nonces.
-Sends from one signer in several threads at once may get the same one.}
+Sends from one signer in several threads at once may get the same one.
+
+@examples[#:eval send-eval
+          (send-signed-transaction signer recipient #:value (ether->wei "1.5")
+                                   #:provider node)]}
 
 @deftogether[(@defproc/filling[(send-transaction [from (or/c address? signer?)]
                                                  [to (or/c #f address?)])
@@ -159,8 +185,11 @@ already knows it, the first one arrived.  If it answers that the nonce is too lo
 with that nonce has been mined: look for the receipt of @racket[tx-hash].
 
 @racket[transaction] is @racket[#f] when the node signed the transaction, and @racket[tx-hash]
-is too when its answer was lost.  Then compare the account's nonce with what you expect before
-sending anything.
+is too when its answer was lost.  A chain mines one transaction for each nonce of an account, so a
+send given a @racket[#:nonce] read before it, with
+@racket[(eth-get-transaction-count address "pending")], can be made again with the same
+@racket[#:nonce]: at most one of the two is mined.  When @racket[tx-hash] is set, look for its
+receipt.
 
 @racket[cause] is the error, or @racket[#f] when the node answered something other than the
 hash.
