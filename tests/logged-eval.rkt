@@ -250,6 +250,18 @@
       (make-file-or-directory-link "someone@host.1234:1" (build-path dir ".#chapter.scrbl"))
       (check-equal? (hash-keys (anvil-chapters dir)) '("guide-x"))))
 
+  (test-case "a chapter whose call gives a directory is found"
+    (with-temporary-directory (dir)
+      (with-output-to-file (build-path dir "chapter.scrbl")
+        (lambda () (write '(define ev (make-anvil-eval "guide-x" #:directory here)))))
+      (check-equal? (hash-keys (anvil-chapters dir)) '("guide-x"))))
+
+  (test-case "a chapter whose call breaks a line after the name is found"
+    (with-temporary-directory (dir)
+      (with-output-to-file (build-path dir "chapter.scrbl")
+        (lambda () (display "(make-anvil-eval\n   \"guide-x\")")))
+      (check-equal? (hash-keys (anvil-chapters dir)) '("guide-x"))))
+
   (test-case "recording without anvil says so"
     (parameterize ([current-anvil-path #f])
       (check-exn #rx"^record: anvil not found; put it on PATH or set WEB3_ANVIL$"

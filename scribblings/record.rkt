@@ -15,7 +15,7 @@
 (define-runtime-path scribblings-dir ".")
 (define-runtime-module-path-index logged-eval "logged-eval.rkt")
 
-(define chapter-use #px"\\(make-anvil-eval \"([^\"]+)\"\\)")
+(define chapter-use #px"\\(make-anvil-eval\\s+\"([^\"]+)\"")
 
 (define (anvil-chapters [dir scribblings-dir])
   (for*/hash ([path (in-directory dir)]
