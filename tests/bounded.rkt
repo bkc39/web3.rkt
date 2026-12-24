@@ -1,8 +1,9 @@
 #lang racket/base
 
-;; Runs code that may hang or allocate without bound.
+;; Runs code that may hang or allocate without bound, and times code.
 
-(provide call-bounded)
+(provide call-bounded
+         cpu-milliseconds)
 
 (define memory-bound? (custodian-memory-accounting-available?))
 
@@ -28,8 +29,21 @@
     [finished 'memory]
     [else 'timeout]))
 
+;; CPU time, so a busy machine does not stretch it.
+(define (cpu-milliseconds thunk)
+  (define start (current-process-milliseconds (current-thread)))
+  (thunk)
+  (- (current-process-milliseconds (current-thread)) start))
+
 (module+ test
   (require rackunit)
+
+  (test-case "cpu-milliseconds counts the time its thread runs, not the time it waits or another runs"
+    (define busy (thread (lambda () (let loop () (loop)))))
+    (define waited (cpu-milliseconds (lambda () (sleep 0.3))))
+    (kill-thread busy)
+    (check-true (< waited 100) (format "~a ms" waited))
+    (check-true (> (cpu-milliseconds (lambda () (for ([_ (in-range 50000000)]) (void)))) 0)))
 
   (test-case "call-bounded reports results, exceptions, timeouts and memory"
     (check-equal? (call-bounded (lambda () 1)) '(ok 1))
