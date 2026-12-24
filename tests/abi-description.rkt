@@ -191,17 +191,31 @@
           (equal? (sexp->abi-item (abi-item->sexp f)) f)
           (string-length (format "~v" f))))
 
-  (define (round-trip-milliseconds depth)
-    (define j (nested-function depth))
-    (for/fold ([best +inf.0]) ([_ (in-range 3)])
-      (collect-garbage)
-      (define start (current-inexact-milliseconds))
-      (nested-round-trip j)
-      (min best (- (current-inexact-milliseconds) start))))
+  (define depth-ratio 8)
+  (define shallow (nested-function 1000))
+  (define deep (nested-function (* depth-ratio 1000)))
+
+  (define (round-trips j n)
+    (for ([_ (in-range n)])
+      (nested-round-trip j)))
+
+  ;; The least of three timings of each thunk, taken in turn, so a change in
+  ;; the machine's load falls on all of them.
+  (define (best-milliseconds . thunks)
+    (for/fold ([best (map (lambda (_) +inf.0) thunks)]) ([_ (in-range 3)])
+      (for/list ([least (in-list best)]
+                 [thunk (in-list thunks)])
+        (collect-garbage)
+        (min least (cpu-milliseconds thunk)))))
+
+  ;; Linear work takes as long once on `deep` as `depth-ratio` times on
+  ;; `shallow`, and quadratic work `depth-ratio` times as long.
+  (define (linear? shallow-trips one-deep)
+    (< (* 1/2 shallow-trips) one-deep (* 2 shallow-trips)))
 
   (test-case "deeply nested JSON tuples are read, printed and written back"
     (match (call-bounded (lambda () (nested-round-trip (nested-function 2000)))
-                         #:seconds 2
+                         #:seconds 10
                          #:megabytes 256)
       [(list 'ok (list length round-trip? sexp-round-trip? printed))
        (check-equal? length (+ (string-length "function f(uint256)") (* 2000 (string-length "()[2][]"))))
@@ -210,14 +224,36 @@
        (check-true (> printed 2000))]
       [other (fail (format "~s" other))]))
 
-  (test-case "doubling a JSON tuple's nesting takes under 3.5 times as long to read, print and write"
+  (test-case "a JSON tuple nested 8 times as deep takes 4 to 16 times as long to read, print and write"
     (match (call-bounded (lambda ()
-                           (round-trip-milliseconds 1000)
-                           (list (round-trip-milliseconds 4000) (round-trip-milliseconds 8000)))
-                         #:seconds 10
+                           (round-trips shallow 1)
+                           (best-milliseconds (lambda () (round-trips shallow depth-ratio))
+                                              (lambda () (round-trips deep 1))))
+                         #:seconds 30
                          #:megabytes 512)
-      [(list 'ok (list single double))
-       (check-true (< double (* 3.5 single)) (format "~a ms at depth 4000, ~a ms at 8000" single double))]
+      [(list 'ok (list shallow-trips one-deep))
+       (check-true (linear? shallow-trips one-deep)
+                   (format "~a ms for 8 at depth 1000, ~a ms for 1 at depth 8000"
+                           shallow-trips
+                           one-deep))]
+      [other (fail (format "~s" other))]))
+
+  ;; A quadratic part half as large as the linear part makes a shallow trip
+  ;; cost 1.5 trips.  `depth-ratio` times as deep, that half is `depth-ratio`
+  ;; squared times as large.
+  (test-case "the comparison refuses work with a quadratic part half as large as its linear part"
+    (match (call-bounded (lambda ()
+                           (list (cpu-milliseconds
+                                  (lambda () (round-trips shallow (* 3/2 depth-ratio))))
+                                 (cpu-milliseconds
+                                  (lambda ()
+                                    (round-trips deep 1)
+                                    (round-trips shallow (* 1/2 depth-ratio depth-ratio))))))
+                         #:seconds 30
+                         #:megabytes 512)
+      [(list 'ok (list shallow-trips one-deep))
+       (check-false (linear? shallow-trips one-deep)
+                    (format "~a ms against ~a ms" shallow-trips one-deep))]
       [other (fail (format "~s" other))]))
 
   (test-case "an s-expression that is not an item raises, naming the subform"
