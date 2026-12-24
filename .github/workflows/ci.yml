@@ -7,7 +7,6 @@ on:
 
 jobs:
   racket:
-    # What the package catalog's build server does, plus the anvil tests.
     name: Racket ${{ matrix.racket-version }}
     runs-on: ubuntu-latest
     continue-on-error: ${{ matrix.experimental }}
@@ -40,6 +39,55 @@ jobs:
         run: raco setup --check-pkg-deps --unused-pkg-deps --pkgs web3
       - name: Test (unit and anvil integration)
         run: raco test -x --timeout 120 -p web3
+
+  pkg-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Find the server's Racket version
+        id: server-version
+        run: |
+          built=https://pkg-build.racket-lang.org/server/built
+          log=$RUNNER_TEMP/server-log.txt
+          touch "$log"
+          curl --fail --location --silent --retry 3 --output "$log" "$built/install/web3.txt" ||
+            curl --fail --location --silent --retry 3 --output "$log" "$built/fail/web3.txt" ||
+            true
+          version=$(sed -n 's/^raco setup: version: //p' "$log" | sort -V | tail -n 1)
+          if [ -z "$version" ]; then
+            echo "::warning::The server's log for web3 names no Racket version.  Using the stable release, which may not be the server's."
+            version=$(curl --fail --location --silent --show-error --retry 3 https://download.racket-lang.org/version.txt |
+                        sed -n 's/.*(stable "\([^"]*\)").*/\1/p') || true
+          fi
+          if [ -z "$version" ]; then
+            echo "::error::Found neither the server's Racket version nor the stable release."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Download the server's Racket ${{ steps.server-version.outputs.version }}
+        env:
+          VERSION: ${{ steps.server-version.outputs.version }}
+        run: >
+          curl --fail --location --silent --show-error --retry 3
+          --output "$RUNNER_TEMP/racket.sh"
+          "https://download.racket-lang.org/installers/$VERSION/racket-$VERSION-x86_64-linux-natipkg-pkg-build-cs.sh"
+      - name: Export the sources
+        run: mkdir "$RUNNER_TEMP/web3" && git archive HEAD | tar -x -C "$RUNNER_TEMP/web3"
+      - name: Install as the server does
+        run: >
+          docker run --rm --entrypoint /bin/sh
+          --volume "$RUNNER_TEMP/racket.sh:/racket.sh:ro"
+          --volume "$RUNNER_TEMP/web3:/web3:ro"
+          --volume pkg-build-root:/home/root
+          racket/pkg-build:deps-x86_64 /web3/.github/pkg-build.sh install
+      - name: Test as the server does
+        timeout-minutes: 10
+        run: >
+          docker run --rm --network none --entrypoint /bin/sh
+          --volume "$RUNNER_TEMP/web3:/web3:ro"
+          --volume pkg-build-root:/home/root
+          racket/pkg-build:deps-x86_64 /web3/.github/pkg-build.sh test
 
   nix:
     name: nix build
