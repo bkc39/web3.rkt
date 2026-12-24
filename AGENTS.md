@@ -126,6 +126,8 @@ the `racket-deps` hash in `flake.nix` (the build prints the new one).
   `(type-name ...)`, not `(make-type-name ...)`.
 - `master` must always build: the package catalog follows it.  Bump
   `version` in `info.rkt` on API changes.
+- The `pkg-build` CI job installs and tests the package as the catalog's build
+  server does (`.github/pkg-build.sh`).  Tests must pass in it.
 - Each review finding that is fixed gets a test that fails without the fix.
 - Names that `define-contract` generates follow the table in the manual's
   Binding Contracts section.  Changing `solidity-name->racket-name` is a
