@@ -9,21 +9,15 @@
                   abi-address abi-bool abi-bytes abi-fixed-bytes abi-int abi-string abi-uint)
          (only-in (submod "abi/type.rkt" private)
                   elementary-value-failure keys-failure list-length-reason)
-         (only-in "private/address.rkt" address->checksum-string address->integer address?)
+         (only-in "private/abi-word.rkt" atomic->word)
+         (only-in "private/address.rkt" address->checksum-string address?)
          (only-in "private/argument.rkt" argument/c closed-call/c)
          (only-in "private/equality.rkt" equal+hash-by)
          "private/exn.rkt"
          (only-in "private/field-contracts.rkt" bytes32/c)
-         (only-in "private/hex.rkt" bytes->hex hex->bytes hex-data-string? natural->bytes)
+         (only-in "private/hex.rkt" bytes->hex hex->bytes hex-data-string?)
          "private/struct-types.rkt"
          "private/who.rkt")
-
-(define typed-data/c
-  (argument/c 'typed-data?
-              "typed data"
-              (lambda (v) (typed-data-value? v))
-              (lambda (v)
-                (if (hash? v) "a hash, which jsexpr->typed-data reads" "not a typed-data value"))))
 
 (define struct-types/c
   (argument/c 'list? "a list of struct types" list? (lambda (_) "not a list")))
@@ -42,7 +36,7 @@
           [typed-data
            (closed-call/c
             (-> struct-types/c type-name/c struct-value/c struct-value/c typed-data?))]
-          [rename typed-data-value? typed-data? (closed-call/c (-> any/c boolean?))]
+          [typed-data? (closed-call/c (-> any/c boolean?))]
           [typed-data-types (closed-call/c (-> typed-data/c list?))]
           [typed-data-primary-type (closed-call/c (-> typed-data/c symbol?))]
           [typed-data-domain (closed-call/c (-> typed-data/c hash?))]
@@ -59,21 +53,26 @@
   (provide jsexpr->typed-data/who
            typed-data/c))
 
-(struct typed-data-value (struct-types primary-type domain message)
+;; type-hashes holds those of the domain, the primary type and every struct it reaches.
+(struct typed-data (struct-types type-hashes primary-type domain message)
+  #:name typed-data-struct
+  #:constructor-name sealed-typed-data
   #:property prop:equal+hash
   (equal+hash-by (lambda (data)
-                   (list (struct-types-table (typed-data-value-struct-types data))
-                         (typed-data-value-primary-type data)
-                         (typed-data-value-domain data)
-                         (typed-data-value-message data))))
+                   (list (typed-data-struct-types data)
+                         (typed-data-primary-type data)
+                         (typed-data-domain data)
+                         (typed-data-message data))))
   #:property prop:custom-write
   (lambda (data port mode)
-    (fprintf port "#<typed-data ~a>" (typed-data-value-primary-type data))))
+    (fprintf port "#<typed-data ~a>" (typed-data-primary-type data))))
 
-(define typed-data? typed-data-value?)
-(define typed-data-primary-type typed-data-value-primary-type)
-(define typed-data-domain typed-data-value-domain)
-(define typed-data-message typed-data-value-message)
+(define typed-data/c
+  (argument/c 'typed-data?
+              "typed data"
+              typed-data?
+              (lambda (v)
+                (if (hash? v) "a hash, which jsexpr->typed-data reads" "not a typed-data value"))))
 
 ;;;; reading values
 
@@ -117,7 +116,7 @@
     [(or (struct* abi-fixed-bytes ()) (struct* abi-bytes ())) (bytes->immutable-bytes v)]
     [_ v]))
 
-;; v, a struct name given at start, in its canonical form.
+;; v, a struct called name, in canonical form; start is the first step of its path.
 (define (read-struct who types name v start #:json? json?)
   (define absent (if json? 'null #f))
   ;; above holds the structs v is in.
@@ -186,11 +185,13 @@
   (when (eq? primary-type domain-name)
     (refuse who "EIP712Domain is the domain's type only" rpath))
   (check-declared who types primary-type given-type rpath)
+  (define hashes (type-hashes who types primary-type))
   (define all (with-domain-type who types domain #:json? json?))
-  (typed-data-value all
-                    primary-type
-                    (read-struct who all domain-name domain 'domain #:json? json?)
-                    (read-struct who all primary-type message 'message #:json? json?)))
+  (sealed-typed-data all
+                     (hash-set hashes domain-name (struct-type-hash all domain-name))
+                     primary-type
+                     (read-struct who all domain-name domain 'domain #:json? json?)
+                     (read-struct who all primary-type message 'message #:json? json?)))
 
 (define (typed-data types primary-type domain message)
   (define declared (sexp->struct-types 'typed-data types))
@@ -215,13 +216,13 @@
 ;;;; writing values
 
 (define (typed-data-types data)
-  (struct-types->sexp (typed-data-value-struct-types data)))
+  (struct-types->sexp (typed-data-struct-types data)))
 
 ;; JavaScript's numbers, which most readers of JSON use, hold integers only below this.
 (define integers-end (expt 2 53))
 
 (define (typed-data->jsexpr data)
-  (define types (typed-data-value-struct-types data))
+  (define types (typed-data-struct-types data))
   (define (struct->jsexpr name v)
     (for/hasheq ([f (in-list (struct-fields types name))])
       (define key (field-name f))
@@ -243,31 +244,32 @@
 ;;;; hashing
 
 ;; The EIP's encodeData of one value: 32 bytes.
-(define (encode-value types t v)
+(define (encode-value types hashes t v)
   (match t
-    [(? symbol? name) (if v (struct-hash types name v) (make-bytes 32 0))]
+    [(? symbol? name) (if v (struct-hash types hashes name v) (make-bytes 32 0))]
     [(array-type element _)
-     (keccak256 (apply bytes-append (map (lambda (x) (encode-value types element x)) v)))]
-    [(or (struct* abi-uint ()) (struct* abi-int ())) (natural->bytes (modulo v (expt 2 256)) 32)]
-    [(struct* abi-address ()) (natural->bytes (address->integer v) 32)]
-    [(struct* abi-bool ()) (natural->bytes (if v 1 0) 32)]
-    [(struct* abi-fixed-bytes ([size n])) (bytes-append v (make-bytes (- 32 n) 0))]
+     (keccak256 (apply bytes-append (map (lambda (x) (encode-value types hashes element x)) v)))]
     [(struct* abi-bytes ()) (keccak256 v)]
-    [(struct* abi-string ()) (keccak256 (string->bytes/utf-8 v))]))
+    [(struct* abi-string ()) (keccak256 (string->bytes/utf-8 v))]
+    [_ (atomic->word t v)]))
 
-;; v is canonical.
-(define (struct-hash types name v)
+;; v is canonical; hashes holds the type hashes of name and of every struct it reaches.
+(define (struct-hash types hashes name v)
   (define encoded
     (for/list ([f (in-list (struct-fields types name))])
-      (encode-value types (field-type f) (hash-ref v (field-name f)))))
-  (keccak256 (apply bytes-append (struct-type-hash types name) encoded)))
+      (encode-value types hashes (field-type f) (hash-ref v (field-name f)))))
+  (keccak256 (apply bytes-append (hash-ref hashes name) encoded)))
 
 (define (typed-data-domain-separator data)
-  (struct-hash (typed-data-value-struct-types data) domain-name (typed-data-domain data)))
+  (struct-hash (typed-data-struct-types data)
+               (typed-data-type-hashes data)
+               domain-name
+               (typed-data-domain data)))
 
 (define (hash-typed-data data)
   (define message-hash
-    (struct-hash (typed-data-value-struct-types data)
+    (struct-hash (typed-data-struct-types data)
+                 (typed-data-type-hashes data)
                  (typed-data-primary-type data)
                  (typed-data-message data)))
   (keccak256 (bytes-append #"\x19\x01" (typed-data-domain-separator data) message-hash)))
@@ -282,6 +284,8 @@
 
 (define (hash-struct types name value)
   (define declared (declared-struct-types 'hash-struct types name))
+  (define hashes (type-hashes 'hash-struct declared name))
   (struct-hash declared
+               hashes
                name
                (read-struct 'hash-struct declared name value 'value #:json? #f)))

@@ -29,7 +29,12 @@ which says which contract on which chain the message is for, and the message.
 @racket[encode-type] writes it: @racket["Person[2][]"] is @racket[(array (array Person 2))].
 Structs may refer to each other and to themselves.  A field's name is letters, digits,
 @litchar{_} and @litchar{$}, and does not start with a digit; a struct's may also have
-@litchar{:} after its first character, and is not that of an elementary type.
+@litchar{:} after its first character, and is not one that Solidity's types have or that looks like
+one, such as @racketresult[uint7] or @racketresult[function].
+
+The @racket[encode-type] strings of a message's primary type and of every struct it refers to,
+directly or not, have at most 1048576 characters in all; @racket[hash-struct] counts from the type
+it is given.
 
 The @tech{domain}'s type is @racketresult[EIP712Domain].  Its fields are among
 
@@ -41,10 +46,11 @@ The @tech{domain}'s type is @racketresult[EIP712Domain].  Its fields are among
                (list @racketresult[salt] @racketresult[bytes32]))]
 
 and it has at least one.  When it is not declared, it has the fields its value has, in this order.
-When it is, the order declared is the one hashed.  No other struct may refer to it.
+When it is, the order declared is the one hashed.  No other struct may refer to it.  The value of a
+domain whose type is not declared is a hash, not a list.
 
 A struct's value is a hash whose keys are exactly its fields' names, or a list in the order they
-are declared.  An array's is a list, and the others' are those of @racket[encode-call].  A struct
+are declared.  An array's is a list.  Other values are as for @racket[encode-call].  A struct
 inside another may be absent, @racket[#f], which hashes as 32 zero bytes.
 
 @defproc[(typed-data [types list?]
@@ -94,7 +100,7 @@ immutable hashes by field name, and addresses are in their EIP-55 form.
           (hash-ref (typed-data-message permit) 'value)]}
 
 @defproc[(hash-typed-data [data typed-data?]) digest/c]{
-The digest that is signed: the keccak-256 hash of the bytes 19 and 01 in hexadecimal,
+The digest that is signed: the keccak-256 hash of @racket[#"\x19\x01"],
 @racket[(typed-data-domain-separator data)] and the message's @racket[hash-struct].
 
 @examples[#:eval typed-data-eval
@@ -131,10 +137,10 @@ Reads the JSON object that wallets and @tt{eth_signTypedData_v4} take, as @racke
 gives it: an object with @tt{types}, @tt{primaryType}, @tt{domain} and @tt{message}.  Raises
 @racket[exn:fail:web3:typed-data] for anything else.
 
-An integer is a number without a fraction, or a string of its decimal digits or of @tt{0x} and hex
-digits.  Bytes are @tt{0x} and two hex digits a byte, exactly as many as the type has.  A struct is
-an object with every field declared and no other, or @tt{null} below the message.  Other members
-of the outer object, and of a field's declaration, are ignored.
+An integer is an exact integer, or a string of its decimal digits or of @tt{0x} and hex digits.
+Bytes are @tt{0x} and two hex digits a byte, exactly as many as the type has.  A struct is an
+object with every field declared and no other, or @tt{null} below the message.  Other members of
+the outer object, and of a field's declaration, are ignored.
 
 @examples[#:eval typed-data-eval
           (define j

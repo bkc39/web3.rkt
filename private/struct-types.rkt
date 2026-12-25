@@ -5,7 +5,8 @@
 ;; refusal's path from its end to its start.
 
 (require (only-in keccak keccak256)
-         (only-in racket/match match)
+         (only-in racket/list filter-map remove-duplicates)
+         (only-in racket/match match match-define)
          (only-in racket/string string-append* string-join)
          (only-in "../abi/type.rkt"
                   abi-address abi-fixed-bytes abi-string abi-type? abi-uint)
@@ -30,21 +31,16 @@
          struct-type-hash
          struct-types->jsexpr
          struct-types->sexp
-         struct-types-table
-         type->string)
+         type->string
+         type-hashes)
 
 ;; A type is an elementary abi-type, a struct's name, or an array, whose size is #f when any.
 (struct array-type (element size) #:transparent)
 (struct field (name type) #:transparent)
 
-;; table: struct names to lists of fields.  hashes: a cache of struct-type-hash.
-(struct struct-types (table hashes))
-
-(define (new-struct-types table)
-  (struct-types table (make-hasheq)))
-
+;; Struct types are an immutable hash from their names to their fields.
 (define (struct-fields types name)
-  (hash-ref (struct-types-table types) name #f))
+  (hash-ref types name #f))
 
 (define domain-name 'EIP712Domain)
 
@@ -56,7 +52,7 @@
         (field 'salt (abi-fixed-bytes 32))))
 
 (define (declare-domain types fields)
-  (new-struct-types (hash-set (struct-types-table types) domain-name fields)))
+  (hash-set types domain-name fields))
 
 ;;;; refusals
 
@@ -111,7 +107,8 @@
 (define (struct-name? v)
   (and (identifier-with-colons? v) (not (built-in? v))))
 
-;; A longer name could be a secret or its text.
+;; A name that is asked for and not declared, or that is a built-in type's, is said only when
+;; short: a longer one could be a secret or its text.  A declared name is said at any length.
 (define (short? name)
   (<= (string-length (symbol->string name)) 63))
 
@@ -171,13 +168,18 @@
     [_ (refuse who "not a type" rpath #:given (given-text s))]))
 
 (define (sexp->type who v declared? rpath)
-  (match v
-    [(? symbol?) (named-type who (symbol->string v) '() declared? v rpath)]
-    [(? string?) (string->type who v declared? rpath)]
-    [(list 'array element) (array-type (sexp->type who element declared? rpath) #f)]
-    [(list 'array element (? array-length? size))
-     (array-type (sexp->type who element declared? rpath) size)]
-    [_ (refuse who "not a type" rpath #:given (given-text v))]))
+  ;; above holds the forms v is in.
+  (let read-type ([v v] [above (hasheq)])
+    (define (read-element element)
+      (read-type element (hash-set above v #t)))
+    (match v
+      [_ #:when (hash-ref above v #f) (refuse who "the type contains itself" rpath)]
+      [(and (? symbol?) (? symbol-interned?))
+       (named-type who (symbol->string v) '() declared? v rpath)]
+      [(? string?) (string->type who v declared? rpath)]
+      [(list 'array element) (array-type (read-element element) #f)]
+      [(list 'array element (? array-length? size)) (array-type (read-element element) size)]
+      [_ (refuse who "not a type" rpath #:given (given-text v))])))
 
 ;;;; reading declarations
 
@@ -189,8 +191,10 @@
     [_ (refuse who "expected [field-name type]" rpath #:given (given-text form))]))
 
 (define (jsexpr->field who j declared? rpath)
-  (define-values (name type)
-    (if (hash? j) (values (hash-ref j 'name #f) (hash-ref j 'type #f)) (values #f #f)))
+  (define (member-ref key)
+    (and (hash? j) (hash-ref j key #f)))
+  (define name (member-ref 'name))
+  (define type (member-ref 'type))
   (unless (and (string? name) (string? type))
     (refuse who "expected an object with a name and a type, both strings" rpath
             #:given (given-text j)))
@@ -233,9 +237,8 @@
   (define declared (for/hasheq ([name (in-list names)]) (values name #t)))
   (define (declared? name)
     (hash-ref declared name #f))
-  (new-struct-types
-   (for/hasheq ([name (in-list names)] [body (in-list bodies)])
-     (values name (read-fields who name body declared? read-field)))))
+  (for/hasheq ([name (in-list names)] [body (in-list bodies)])
+    (values name (read-fields who name body declared? read-field))))
 
 (define (sexp->struct-types who declarations)
   (for/fold ([seen (hasheq)] #:result (void)) ([form (in-list declarations)] [i (in-naturals)])
@@ -247,15 +250,15 @@
        (hash-set seen name #t)]
       [_ (refuse who "expected (name [field-name type] ...)" (list i 'types)
                  #:given (given-text form))]))
-  (read-struct-types who (map car declarations) (map cdr declarations) sexp->field))
+  (match-define (list (cons names bodies) ...) declarations)
+  (read-struct-types who names bodies sexp->field))
 
 (define (jsexpr->struct-types who j)
   (define rpath '(types))
   (unless (hash? j)
     (refuse who "expected an object" rpath #:given (given-text j)))
-  (define stray (for/first ([key (in-hash-keys j)] #:unless (symbol? key)) (given-text key)))
-  (when stray
-    (refuse who "not a struct type's name" rpath #:given stray))
+  (for ([key (in-hash-keys j)] #:unless (symbol? key))
+    (refuse who "not a struct type's name" rpath #:given (given-text key)))
   (define names (sort (hash-keys j) symbol<?))
   (for ([name (in-list names)])
     (check-struct-name who name (symbol->string name) rpath))
@@ -282,7 +285,7 @@
     [_ (abi:type->sexp t)]))
 
 (define (declared-names types)
-  (define others (remq domain-name (hash-keys (struct-types-table types))))
+  (define others (remq domain-name (hash-keys types)))
   (define sorted (sort others symbol<?))
   (if (struct-fields types domain-name) (cons domain-name sorted) sorted))
 
@@ -293,7 +296,7 @@
             (list (field-name f) (type->sexp (field-type f)))))))
 
 (define (struct-types->jsexpr types)
-  (for/hasheq ([(name fields) (in-hash (struct-types-table types))])
+  (for/hasheq ([(name fields) (in-hash types)])
     (values name
             (for/list ([f (in-list fields)])
               (hasheq 'name (symbol->string (field-name f)) 'type (type->string (field-type f)))))))
@@ -306,23 +309,67 @@
     [(? symbol? name) name]
     [_ #f]))
 
-;; The names of the structs that name's fields refer to, directly or not, and name itself.
-(define (reachable types name)
-  (let visit ([name name] [seen (hasheq)])
-    (for/fold ([seen (hash-set seen name #t)]) ([f (in-list (struct-fields types name))])
-      (define next (struct-named-by (field-type f)))
-      (if (or (not next) (hash-ref seen next #f)) seen (visit next seen)))))
+;; text is the struct's own part of a type string; references are the structs its fields name.
+(struct declaration (text references))
+
+(define (declare types name)
+  (define fields (struct-fields types name))
+  (define members
+    (for/list ([f (in-list fields)])
+      (format "~a ~a" (type->string (field-type f)) (field-name f))))
+  (declaration (format "~a(~a)" name (string-join members ","))
+               (remove-duplicates (filter-map (lambda (f) (struct-named-by (field-type f))) fields)
+                                  eq?)))
+
+;; A procedure from a struct's name to its declaration, which it writes once.
+(define (declarations types)
+  (define written (make-hasheq))
+  (lambda (name) (hash-ref! written name (lambda () (declare types name)))))
+
+;; The structs whose declarations name's type string holds, and left less its length.  Stops when
+;; that is negative.
+(define (reach declared name left)
+  (let visit ([pending (list name)] [seen (hasheq)] [left left])
+    (match pending
+      [_ #:when (negative? left) (values '() left)]
+      ['() (values (hash-keys seen) left)]
+      [(cons next others) #:when (hash-ref seen next #f) (visit others seen left)]
+      [(cons next others)
+       (match-define (declaration text references) (declared next))
+       (visit (append references others) (hash-set seen next #t) (- left (string-length text)))])))
+
+(define (type-string declared name reached)
+  (define others (sort (remq name reached) symbol<?))
+  (string-append* (map (lambda (n) (declaration-text (declared n))) (cons name others))))
+
+(define (string-hash s)
+  (keccak256 (string->bytes/utf-8 s)))
 
 (define (struct-type->string types name)
-  (define (declaration name)
-    (define members
-      (for/list ([f (in-list (struct-fields types name))])
-        (format "~a ~a" (type->string (field-type f)) (field-name f))))
-    (format "~a(~a)" name (string-join members ",")))
-  (define others (sort (hash-keys (hash-remove (reachable types name) name)) symbol<?))
-  (string-append* (map declaration (cons name others))))
+  (define declared (declarations types))
+  (define-values (reached _left) (reach declared name +inf.0))
+  (type-string declared name reached))
 
 (define (struct-type-hash types name)
-  (hash-ref! (struct-types-hashes types)
-             name
-             (lambda () (keccak256 (string->bytes/utf-8 (struct-type->string types name))))))
+  (string-hash (struct-type->string types name)))
+
+;; The type strings of linked structs grow with the square of their number.
+(define max-type-strings-length 1048576)
+
+;; The type hashes of root and of every struct it reaches, by name.
+(define (type-hashes who types root)
+  (define declared (declarations types))
+  (define (reach-within name left)
+    (define-values (reached still-left) (reach declared name left))
+    (when (negative? still-left)
+      (refuse who
+              (format "the type strings have more than ~a characters in all" max-type-strings-length)
+              '(types)))
+    (values reached still-left))
+  (define-values (names _root-left) (reach-within root max-type-strings-length))
+  (define-values (reached-by _left)
+    (for/fold ([reached-by (hasheq)] [left max-type-strings-length]) ([name (in-list names)])
+      (define-values (reached still-left) (reach-within name left))
+      (values (hash-set reached-by name reached) still-left)))
+  (for/hasheq ([(name reached) (in-hash reached-by)])
+    (values name (string-hash (type-string declared name reached)))))

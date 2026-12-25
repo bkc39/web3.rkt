@@ -154,6 +154,16 @@
                                     "  at: message, field next"))
        (check-equal? (path-of e) '(message next))]
       [other (fail (format "~e" other))])
+    (define hole (make-placeholder #f))
+    (placeholder-set! hole (list hole))
+    (match (call-bounded (lambda ()
+                           (typed-data '((T [x T])) 'T (hasheq 'name "D") (make-reader-graph hole))))
+      [(list 'raised (? exn:fail:web3:typed-data? e))
+       (check-equal? (exn-message e)
+                     (string-append "typed-data: the value contains itself\n  type: T\n"
+                                    "  at: message, field x"))
+       (check-equal? (path-of e) '(message x))]
+      [other (fail (format "~e" other))])
     (define kids '((Node [kids (array Node)])))
     (define loop (make-hasheq))
     (hash-set! loop 'kids (list (hasheq 'kids '()) loop))
@@ -349,6 +359,26 @@
     (check-equal? (path-with 1 (hasheq 'e -1) -1) '(message b))
     (check-equal? (path-with 1 '(-1) -1) '(message b d))
     (check-equal? (path-with 1 '(1) -1) '(message c)))
+
+  (test-case "a wrong value in the domain is refused before a wrong message"
+    (check-refused (lambda ()
+                     (typed-data '((T [x uint8])) 'T (hasheq 'name 7) (hasheq 'x 300)))
+                   '(domain name)
+                   "typed-data: expected a string" "  type: string" "  given: an exact integer"
+                   "  at: domain, field name"))
+
+  (test-case "an integer's string is out of range up to 78 digits or 64 hex digits, unread beyond"
+    (define out-of-range "out of range: expected an integer from 0 to 255")
+    (for ([row (in-list (list (list (make-string 78 #\9) out-of-range)
+                              (list (make-string 79 #\9) integer-reason)
+                              (list (string-append "0x" (make-string 64 #\f)) out-of-range)
+                              (list (string-append "0x1" (make-string 64 #\f)) integer-reason)))])
+      (match-define (list s reason) row)
+      (jsexpr-refused (json-of "uint8" s) '(message x)
+                      (string-append "jsexpr->typed-data: " reason)
+                      "  type: uint8"
+                      (string-append "  given: " (describe s))
+                      "  at: message, field x")))
 
   ;;;; refusals: what they show
 

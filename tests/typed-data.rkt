@@ -243,6 +243,15 @@
     (check-not-equal? (mail) (typed-data mail-types 'Person mail-domain
                                        (hash-ref mail-message 'from))))
 
+  (test-case "two primary types with the same fields and message give unequal values and digests"
+    (define-values (a b)
+      (apply values
+             (for/list ([primary (in-list '(A B))])
+               (typed-data '((A [x uint8]) (B [x uint8])) primary (hasheq 'name "D") '(1)))))
+    (check-equal? (typed-data-message a) (typed-data-message b))
+    (check-not-equal? a b)
+    (check-not-equal? (hash-typed-data a) (hash-typed-data b)))
+
   ;;;; JSON
 
   (test-case "every recorded document, written and read back, is the same value"
@@ -296,6 +305,19 @@
     (check-equal? (read-as "uint256" max-word) max-word)
     (check-equal? (read-as "uint256" (string-append "0x" (make-string 64 #\f))) max-word)
     (check-equal? (read-as "uint256" (string-append (make-string 100 #\0) "7")) 7))
+
+  (test-case "leading zeros do not count towards an integer's digits"
+    (define zeros (make-string 100 #\0))
+    (define (padded sign n)
+      (string-append sign zeros (number->string n)))
+    (define (padded-hex n)
+      (string-append "0x" zeros (number->string n 16)))
+    (check-equal? (read-as "uint256" (padded "" max-word)) max-word)
+    (check-equal? (read-as "uint256" (padded-hex max-word)) max-word)
+    (define end (expt 2 255))
+    (check-equal? (read-as "int256" (padded "" (sub1 end))) (sub1 end))
+    (check-equal? (read-as "int256" (padded-hex (sub1 end))) (sub1 end))
+    (check-equal? (read-as "int256" (padded "-" end)) (- end)))
 
   (test-case "a document without the domain's type gets the type of the fields it has"
     (define j (hash-update mail-json 'types (lambda (types) (hash-remove types 'EIP712Domain))))
@@ -382,7 +404,8 @@
                   '())
     (define own (filter (lambda (n) (equal? (collection n) "web3")) names))
     (check-not-false (member "web3/typed-data" own))
-    (check-equal? (remove* '("web3/typed-data" "web3/abi/type" "web3/address" "web3/private/address"
+    (check-equal? (remove* '("web3/typed-data" "web3/abi/type" "web3/address" "web3/private/abi-word"
+                                               "web3/private/address"
                                                "web3/private/argument" "web3/private/equality"
                                                "web3/private/exn" "web3/private/field-contracts"
                                                "web3/private/hex" "web3/private/signature"
