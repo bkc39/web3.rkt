@@ -9,7 +9,7 @@
            (only-in racket/string string-append* string-prefix? string-split)
            rackunit
            web3
-           (only-in "bounded.rkt" call-bounded cpu-milliseconds)
+           (only-in "bounded.rkt" call-bounded cpu-milliseconds least-cpu-milliseconds)
            (only-in "helpers/typed-data.rkt" check-refused)
            (only-in "util.rkt" raised word))
 
@@ -144,16 +144,21 @@
                      (string-append "  given: " given)
                      "  at: domain")))
 
-  (test-case "a type with millions of digits is refused without converting them"
-    (define digits (make-string 2000000 #\7))
+  ;; Converting the digits is the yardstick, on any machine: a reader that converted them would
+  ;; take longer than that.
+  (test-case "a type with a million digits is refused without converting them"
+    (define digits (make-string 1000000 #\7))
+    (define converting (cpu-milliseconds (lambda () (string->number digits))))
     (for ([type (in-list (list (string-append "uint" digits)
                                (string-append "bytes" digits)
                                (string-append "uint8[" digits "]")))])
-      (check-true (< (cpu-milliseconds
-                      (lambda ()
-                        (check-pred exn:fail:web3:typed-data?
-                                    (raised (lambda () (jsexpr->typed-data (one type 1)))))))
-                     3000))))
+      (define refusing
+        (least-cpu-milliseconds
+         (lambda ()
+           (check-pred exn:fail:web3:typed-data?
+                       (raised (lambda () (jsexpr->typed-data (one type 1))))))))
+      (check-true (< (* 2 refusing) converting)
+                  (format "refusing ~a ms, converting ~a ms" refusing converting))))
 
   (test-case "time grows with the depth of an array's type, not with its square"
     (define (time-of n)

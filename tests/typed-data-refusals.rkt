@@ -433,18 +433,25 @@
     (check-regexp-match #rx"\n  at: message, field k, index 0, .* [.][.][.] .*, index 0, field n$"
                         (exn-message deep)))
 
-  (test-case "a string of millions of digits is refused by its length, not converted first"
-    (for ([digits (in-list (list (make-string 4000000 #\7)
-                                 (string-append "0x" (make-string 4000000 #\f))))])
-      (define j (json-of "uint256" digits))
-      (check-true (< (cpu-milliseconds
-                      (lambda ()
-                        (jsexpr-refused j '(message x)
-                                        (string-append "jsexpr->typed-data: " integer-reason)
-                                        "  type: uint256"
-                                        (string-append "  given: " (describe digits))
-                                        "  at: message, field x")))
-                     2000))))
+  ;; Converting the digits is the yardstick, on any machine: a reader that converted them first
+  ;; would take longer than that.
+  (test-case "a string of a million digits is refused by its length, not converted first"
+    (for ([digits (in-list (list (make-string 1000000 #\7) (make-string 1000000 #\f)))]
+          [radix (in-list '(10 16))]
+          [prefix (in-list '("" "0x"))])
+      (define text (string-append prefix digits))
+      (define j (json-of "uint256" text))
+      (define converting (cpu-milliseconds (lambda () (string->number digits radix))))
+      (define refusing
+        (least-cpu-milliseconds
+         (lambda ()
+           (jsexpr-refused j '(message x)
+                           (string-append "jsexpr->typed-data: " integer-reason)
+                           "  type: uint256"
+                           (string-append "  given: " (describe text))
+                           "  at: message, field x"))))
+      (check-true (< (* 2 refusing) converting)
+                  (format "refusing ~a ms, converting ~a ms" refusing converting))))
 
   (test-case "any damage to a document gives a value or exn:fail:web3:typed-data, nothing else"
     (define prng (seeded 7 1 2 0 0 7))

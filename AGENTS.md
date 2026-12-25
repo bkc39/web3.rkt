@@ -94,7 +94,9 @@ the `racket-deps` hash in `flake.nix` (the build prints the new one).
   `scribblings/reference/` and a test.  API documentation lives in the manual, not in
   comments.  A Guide section goes in its chapter's file under `scribblings/guide/`; what
   two files share (evaluators, helpers, `for-label` modules) is in `scribblings/utils.rkt`.
-  Tests read the manual's text through `tests/helpers/manual.rkt`'s `manual-text`.
+  Tests read the manual's text through `tests/helpers/manual.rkt`'s `manual-text`, and what a
+  reader sees of a page, where that differs from what is written (bytes, which Scribble typesets
+  from their value), through its `rendered-page`.
 - The manual is terse and shows Racket only.  It never mentions Nix.
 - A Guide chapter whose examples need a node takes its evaluator from
   `(make-anvil-eval "chapter")`: an anvil with a fixed start time and one second
