@@ -195,7 +195,7 @@ expects and a deadline no later than its own.  Typed data holds addresses in che
 
 USDC takes permits too.  This program buys 100 USDC for a new key, has USDC accept the key's permit
 and moves the tokens, on a local copy of mainnet made as in @secref["guide-uniswap-swap"].
-@tt{swapETHForExactTokens} buys exactly the amount asked for and returns the ether left over.
+@tt{swapETHForExactTokens} buys exactly the amount asked for, whatever its price.
 @racket[permit-types] is as above.
 
 @racketblock[
