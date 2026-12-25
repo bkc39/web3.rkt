@@ -15,6 +15,7 @@
       "signed by 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266, nonce 0"
       "bob may spend 250, nonce 1"
       "bob holds 250, alice 750"
+      "transactions alice has sent, with the deployment: 1"
       "the same permit again: WrongSigner"))
 
   (example-tests "18-permit" #:anvil

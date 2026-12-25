@@ -32,9 +32,8 @@
 (define (submit gold permit sig from)
   (define (field name)
     (hash-ref (typed-data-message permit) name))
-  (define rsv (signature->bytes sig))
   (token-permit gold (field 'owner) (field 'spender) (field 'value) (field 'deadline)
-                (signature-v sig) (subbytes rsv 0 32) (subbytes rsv 32 64)
+                (signature-v sig) (word->bytes (signature-r sig)) (word->bytes (signature-s sig))
                 #:from from))
 
 (module+ main
@@ -53,6 +52,8 @@
             (token-allowance gold alice bob) (token-nonces gold alice))
     (token-transfer-from gold alice bob 250 #:from bob)
     (printf "bob holds ~a, alice ~a\n" (token-balance-of gold bob) (token-balance-of gold alice))
+    (printf "transactions alice has sent, with the deployment: ~a\n"
+            (eth-get-transaction-count alice))
     (with-handlers ([exn:fail:web3:rpc:revert?
                      (lambda (e)
                        (printf "the same permit again: ~a\n"
