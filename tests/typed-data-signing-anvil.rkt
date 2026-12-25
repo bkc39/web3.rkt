@@ -5,20 +5,14 @@
 
 (module+ test
   (require (only-in json string->jsexpr)
-           racket/list
            (only-in racket/string string-suffix?)
            rackunit
            web3
-           (only-in "helpers/accounts.rkt" anvil-keys)
+           (only-in "helpers/signers.rkt" key0)
            "helpers/typed-data.rkt"
            (only-in "util.rkt" anvil-alice max-word raised seeded))
 
-  (define key0 (hex-string->secret-key (first anvil-keys)))
   (define alice (node-signer anvil-alice))
-  (define permit (typed-data permit-types 'Permit permit-domain permit-message))
-  (define permit-signature
-    (string-append "0xed2fd9816e5e1eb4dc1cf3707249e8bd2b1f8214347f1604eb60f1103c3938ac"
-                   "6eccd219926b2b1b3cb87f838b551731ffcb9fa425535e7c3700af10219918d21c"))
 
   ;; anvil refuses struct types that refer to themselves and absent structs
   (define anvil-refuses '("recursive-array" "recursive-null" "null-in-array" "mutual-recursion"))
@@ -51,9 +45,7 @@
        (test-case "anvil signs random documents to the digest computed here"
          (define prng (seeded 19 7 1 2 3 3))
          (for ([_ (in-range 60)])
-           (define-values (types primary-type domain message)
-             (random-typed-data prng #:recursive? #f))
-           (define data (typed-data types primary-type domain message))
+           (define data (random-value prng #:recursive? #f))
            (check-equal? (signer-sign-typed-data alice data) (sign-typed-data key0 data)
                          (format "~s" (typed-data->jsexpr data)))))
 

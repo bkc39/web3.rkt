@@ -15,27 +15,19 @@
            (only-in web3/rpc bytes->hex-string hex-string->bytes)
            web3/typed-data
            "helpers/accounts.rkt"
-           (only-in "helpers/secrets.rkt" check-no-leak marker marker-hex marker-integer)
+           (only-in "helpers/secrets.rkt" check-no-leak marker marker-hex)
+           (only-in "helpers/signers.rkt" key0 secret-typed-data)
            "helpers/typed-data.rkt"
            (only-in "modules.rkt" collection exported-names import-closure module-name)
            (only-in "util.rkt" anvil-alice anvil-bob check-blames-here raised seeded))
 
-  (define key0 (hex-string->secret-key (first anvil-keys)))
   (define cow-key (hex-string->secret-key (bytes->hex-string (keccak256 #"cow"))))
 
   (define mail (typed-data mail-types 'Mail mail-domain mail-message))
-  (define permit (typed-data permit-types 'Permit permit-domain permit-message))
 
   (define mail-signature
     (string-append "0x4355c47d63924e8a72e509b65029052eb6c299d53a04e167c5775fd466751c9d"
                    "07299936d304c153f6443dfa05f40ff007d72911b6f72307f996231605b915621c"))
-  (define permit-signature
-    (string-append "0xed2fd9816e5e1eb4dc1cf3707249e8bd2b1f8214347f1604eb60f1103c3938ac"
-                   "6eccd219926b2b1b3cb87f838b551731ffcb9fa425535e7c3700af10219918d21c"))
-
-  (define (random-value prng)
-    (define-values (types primary-type domain message) (random-typed-data prng))
-    (typed-data types primary-type domain message))
 
   ;;;; signatures
 
@@ -112,14 +104,8 @@
   (define a-hash "not typed data: a hash, which jsexpr->typed-data reads")
   (define no-value "not typed data: not a typed-data value")
 
-  ;; Typed data whose every value a message could show.
-  (define secret-types '((Secret [text string] [word bytes32] [number uint256])))
-  (define secret-message (hasheq 'text marker-hex 'word marker 'number marker-integer))
-  (define secret (typed-data secret-types 'Secret (hasheq 'name marker-hex) secret-message))
-
-  ;; the call, then the lines of its message that are asked for
   (define refused
-    `((,(lambda () (sign-typed-data marker-key (typed-data->jsexpr secret)))
+    `((,(lambda () (sign-typed-data marker-key (typed-data->jsexpr secret-typed-data)))
        ,(string-append "sign-typed-data: " a-hash) "  argument: 2nd" "  given: a hash table")
       (,(lambda () (sign-typed-data marker-key marker-hex))
        ,(string-append "sign-typed-data: " no-value) "  argument: 2nd"
@@ -128,31 +114,32 @@
        ,(string-append "sign-typed-data: " no-value) "  given: a byte string of length 32")
       (,(lambda () (sign-typed-data marker-key marker-key))
        ,(string-append "sign-typed-data: " no-value) "  given: a secret key")
-      (,(lambda () (sign-typed-data marker-hex secret))
+      (,(lambda () (sign-typed-data marker-hex secret-typed-data))
        "sign-typed-data: contract violation" "  expected: a secret key"
        "  given: a string of 64 characters")
-      (,(lambda () (sign-typed-data secret marker-key))
+      (,(lambda () (sign-typed-data secret-typed-data marker-key))
        "sign-typed-data: contract violation" "  expected: a secret key"
        "  given: a value of another kind")
       (,(lambda () (sign-typed-data marker-key))
        "sign-typed-data: contract violation" "  expected: 2 arguments" "  given: 1 argument")
-      (,(lambda () (sign-typed-data marker-key secret #:chain-id 1))
+      (,(lambda () (sign-typed-data marker-key secret-typed-data #:chain-id 1))
        "sign-typed-data: contract violation" "  expected: no keyword arguments"
        "  given: keyword #:chain-id")
-      (,(lambda () (recover-typed-data-address marker secret))
+      (,(lambda () (recover-typed-data-address marker secret-typed-data))
        "recover-typed-data-address: contract violation" "  expected: a signature"
        "  given: a byte string of length 32")
-      (,(lambda () (recover-typed-data-address (signature 5 6 0) (typed-data->jsexpr secret)))
+      (,(lambda ()
+          (recover-typed-data-address (signature 5 6 0) (typed-data->jsexpr secret-typed-data)))
        ,(string-append "recover-typed-data-address: " a-hash) "  argument: 2nd")
-      (,(lambda () (typed-data-signed-by? secret secret anvil-alice))
+      (,(lambda () (typed-data-signed-by? secret-typed-data secret-typed-data anvil-alice))
        "typed-data-signed-by?: contract violation" "  expected: a signature"
        "  given: a value of another kind")
       (,(lambda () (typed-data-signed-by? (signature 5 6 0) marker-hex anvil-alice))
        ,(string-append "typed-data-signed-by?: " no-value) "  argument: 2nd")
-      (,(lambda () (typed-data-signed-by? (signature 5 6 0) secret "0x12"))
+      (,(lambda () (typed-data-signed-by? (signature 5 6 0) secret-typed-data "0x12"))
        "typed-data-signed-by?: not an address: not 0x and 40 hex digits" "  argument: 3rd"
        "  given: \"0x12\"")
-      (,(lambda () (typed-data-signed-by? (signature 5 6 0) secret marker-key))
+      (,(lambda () (typed-data-signed-by? (signature 5 6 0) secret-typed-data marker-key))
        "typed-data-signed-by?: not an address: not a string" "  argument: 3rd"
        "  given: a secret key")))
 

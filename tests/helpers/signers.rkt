@@ -4,13 +4,14 @@
          web3
          (only-in "../util.rkt" anvil-bob)
          (only-in "accounts.rkt" anvil-keys)
-         (only-in "secrets.rkt" marker))
+         (only-in "secrets.rkt" marker marker-hex marker-integer))
 
 (provide flipper
          key0
          key1
          liar
          message-only
+         secret-typed-data
          signer0
          watched
          watched-calls)
@@ -21,6 +22,12 @@
                                          (hex-string->secret-key key1-hex))]))
 
 (define signer0 (local-signer key0))
+
+(define secret-typed-data
+  (typed-data '((Secret [text string] [word bytes32] [number uint256]))
+              'Secret
+              (hasheq 'name marker-hex)
+              (hasheq 'text marker-hex 'word marker 'number marker-integer)))
 
 (define (log! calls name)
   (set-box! calls (cons name (unbox calls))))

@@ -13,7 +13,7 @@
            web3
            "bounded.rkt"
            "helpers/secrets.rkt"
-           "helpers/typed-data.rkt"
+           (except-in "helpers/typed-data.rkt" permit)
            (only-in "modules.rkt" collection exported-names import-closure module-name)
            "util.rkt")
 

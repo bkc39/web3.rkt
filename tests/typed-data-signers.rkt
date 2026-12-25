@@ -5,76 +5,59 @@
 ;; eth-account's signatures, the JSON of typed-data->jsexpr, and the texts of the specification.
 
 (module+ test
-  (require racket/list
+  (require (for-syntax racket/base)
+           racket/list
            racket/match
            (only-in racket/string string-prefix? string-split)
            rackunit
+           syntax/parse/define
            web3
-           (only-in web3/private/retry read-method?)
+           (only-in (submod web3/private/retry internal) current-retry-sleep)
            "helpers/accounts.rkt"
-           (only-in "helpers/secrets.rkt" check-no-leak marker marker-hex marker-integer)
-           (only-in "helpers/signers.rkt" liar message-only watched watched-calls)
+           (only-in "helpers/secrets.rkt" check-no-leak marker marker-hex)
+           (only-in "helpers/signers.rkt"
+                    key0 key1 liar message-only secret-typed-data watched watched-calls)
            "helpers/typed-data.rkt"
            (only-in "modules.rkt" exported-names)
            (only-in "util.rkt" anvil-alice anvil-bob check-blames-here raised seeded))
 
-  (define-values (key0 key1)
-    (values (hex-string->secret-key (first anvil-keys))
-            (hex-string->secret-key (second anvil-keys))))
+  (define lowercase-alice (string-downcase anvil-alice))
 
-  (define permit (typed-data permit-types 'Permit permit-domain permit-message))
   (define permit-digest (hash-typed-data permit))
-  (define permit-signature (sign-digest key0 permit-digest))
+  (define signed-permit (bytes->signature (hex-string->bytes permit-signature)))
 
-  ;; Its domain declared in another order than the EIP's table, and the same as if it were in it.
   (define declared-order
     '(EIP712Domain [chainId uint256] [verifyingContract address] [name string] [version string]))
   (define reordered
     (typed-data (cons declared-order permit-types) 'Permit permit-domain permit-message))
 
-  ;; Typed data whose every value a message could show.
-  (define secret
-    (typed-data '((Secret [text string] [word bytes32] [number uint256]))
-                'Secret
-                (hasheq 'name marker-hex)
-                (hasheq 'text marker-hex 'word marker 'number marker-integer)))
-
   ;;;; signers written outside this library
 
-  (struct recording (address answer calls)
-    #:methods gen:signer
-    [(define (signer-address s)
-       (record! s 'address)
-       (recording-address s))])
+  (struct recording (address answer calls))
 
   (define (record! s call)
     (set-box! (recording-calls s) (cons call (unbox (recording-calls s)))))
 
-  (define (answer! s call argument)
-    (record! s call)
-    ((recording-answer s) argument))
+  (define-syntax-parse-rule (define-recording-signer name:id [method:id call:id] ...)
+    ;; #:methods ignores a definition whose name has other scopes than gen:signer has here.
+    #:with (own-method ...) (for/list ([m (in-list (attribute method))])
+                              (datum->syntax #'here (syntax-e m)))
+    (struct name recording ()
+      #:methods gen:signer
+      [(define (signer-address s)
+         (record! s 'address)
+         (recording-address s))
+       (define (own-method s argument)
+         (record! s 'call)
+         ((recording-answer s) argument))
+       ...]))
 
-  (struct typed-data-signer recording ()
-    #:methods gen:signer
-    [(define (signer-address s)
-       (record! s 'address)
-       (recording-address s))
-     (define (signer-sign-typed-data s data) (answer! s 'typed-data data))])
-
-  (struct digest-signer recording ()
-    #:methods gen:signer
-    [(define (signer-address s)
-       (record! s 'address)
-       (recording-address s))
-     (define (signer-sign-digest s digest) (answer! s 'digest digest))])
-
-  (struct both-signer recording ()
-    #:methods gen:signer
-    [(define (signer-address s)
-       (record! s 'address)
-       (recording-address s))
-     (define (signer-sign-typed-data s data) (answer! s 'typed-data data))
-     (define (signer-sign-digest s digest) (answer! s 'digest digest))])
+  (define-recording-signer address-only)
+  (define-recording-signer typed-data-signer [signer-sign-typed-data typed-data])
+  (define-recording-signer digest-signer [signer-sign-digest digest])
+  (define-recording-signer both-signer
+    [signer-sign-typed-data typed-data]
+    [signer-sign-digest digest])
 
   (define (made constructor answer #:address [address anvil-alice])
     (constructor address answer (box '())))
@@ -82,9 +65,16 @@
   (define (calls s)
     (reverse (unbox (recording-calls s))))
 
-  (define (random-value prng)
-    (define-values (types primary-type domain message) (random-typed-data prng))
-    (typed-data types primary-type domain message))
+  (define (check-signer-refusal signer reason text #:data [data permit])
+    (define e (raised (lambda () (signer-sign-typed-data signer data))))
+    (check-pred exn:fail:web3:signer? e text)
+    (when (exn:fail:web3:signer? e)
+      (check-equal? (exn-message e) (string-append "signer-sign-typed-data: " text))
+      (check-eq? (exn:fail:web3:signer-reason e) reason text)))
+
+  (define (not-alice recovered)
+    (format "wrong signer: the signature recovers ~a, not the signer's address ~a"
+            recovered anvil-alice))
 
   (test-case "a local signer signs typed data as sign-typed-data does"
     (define prng (seeded 19 7 1 2 3 2))
@@ -95,21 +85,37 @@
 
   (test-case "a signer written before typed data signs its digest, once, after its address is read"
     (define signer (watched key0))
-    (check-equal? (signer-sign-typed-data signer permit) permit-signature)
+    (check-equal? (signer-sign-typed-data signer permit) signed-permit)
     (check-equal? (watched-calls signer) '(address digest))
     (define seen (box #f))
     (define seeing
       (made digest-signer (lambda (digest) (set-box! seen digest) (sign-digest key0 digest))))
-    (check-equal? (signer-sign-typed-data seeing permit) permit-signature)
-    (check-equal? (unbox seen) permit-digest)
-    (check-false (immutable? (unbox seen))))
+    (check-equal? (signer-sign-typed-data seeing permit) signed-permit)
+    (check-equal? (unbox seen) permit-digest))
+
+  (test-case "a digest signer that writes another document's digest over its own is refused"
+    (define another (hash-typed-data reordered))
+    (define overwriting
+      (made digest-signer (lambda (digest)
+                            (bytes-copy! digest 0 another)
+                            (sign-digest key0 digest))))
+    (check-signer-refusal
+     overwriting 'wrong-signer
+     (not-alice (recover-address (sign-digest key0 another) permit-digest))))
+
+  (test-case "a signer may write its address in lowercase, whichever method signs"
+    (for ([signer (list (made typed-data-signer (lambda (data) (sign-typed-data key0 data))
+                              #:address lowercase-alice)
+                        (made digest-signer (lambda (digest) (sign-digest key0 digest))
+                              #:address lowercase-alice))])
+      (check-equal? (signer-sign-typed-data signer permit) signed-permit)))
 
   (test-case "a typed data method is given the value itself, once, and goes before the digest's"
     (for ([constructor (in-list (list typed-data-signer both-signer))])
       (define seen (box #f))
       (define signer
         (made constructor (lambda (data) (set-box! seen data) (sign-typed-data key0 data))))
-      (check-equal? (signer-sign-typed-data signer permit) permit-signature)
+      (check-equal? (signer-sign-typed-data signer permit) signed-permit)
       (check-eq? (unbox seen) permit)
       (check-equal? (calls signer) '(address typed-data))))
 
@@ -122,13 +128,6 @@
                                  "the signer signs neither messages nor digests"))
     (check-equal? (calls signer) '()))
 
-  (define (check-signer-refusal signer reason text #:data [data permit])
-    (define e (raised (lambda () (signer-sign-typed-data signer data))))
-    (check-pred exn:fail:web3:signer? e text)
-    (when (exn:fail:web3:signer? e)
-      (check-equal? (exn-message e) (string-append "signer-sign-typed-data: " text))
-      (check-eq? (exn:fail:web3:signer-reason e) reason text)))
-
   (define alice-not-bob
     (string-append "wrong signer: the signature recovers "
                    "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266, not the signer's address "
@@ -138,19 +137,18 @@
   (test-case "a signer that signs neither typed data nor digests is asked for nothing"
     (define text "not supported: the signer signs neither typed data nor digests")
     (check-signer-refusal (message-only) 'unsupported text)
-    (define silent (made recording void))
+    (define silent (made address-only void))
     (check-signer-refusal silent 'unsupported text)
     (check-equal? (calls silent) '()))
 
   (test-case "what a signer returns is checked, whichever method gave it"
     (define malformed "malformed result: the signer returned ~a, not a signature")
     (define returns
-      `((,(signature->bytes permit-signature) malformed
-                                              ,(format malformed "a byte string of length 65"))
+      `((,(signature->bytes signed-permit) malformed
+                                           ,(format malformed "a byte string of length 65"))
         (,marker-hex malformed ,(format malformed "a string of 64 characters"))
         (#f malformed ,(format malformed "a boolean"))
-        (,(other-s permit-signature) high-s
-                                     "high s: s is more than half the curve order (EIP-2)")
+        (,(other-s signed-permit) high-s "high s: s is more than half the curve order (EIP-2)")
         ;; no point of the curve has x = 5
         (,(signature 5 1 0) wrong-signer "wrong signer: the signature recovers no address")))
     (for* ([constructor (in-list (list typed-data-signer digest-signer))]
@@ -181,7 +179,6 @@
   ;;;; nodes
 
   (define method "eth_signTypedData_v4")
-  (define lowercase-alice (string-downcase anvil-alice))
 
   (define (node answer)
     (mock-provider (hash method answer)))
@@ -189,19 +186,18 @@
   (define (node-signer-of provider)
     (node-signer lowercase-alice #:provider provider))
 
-  (define (with-parity sig)
-    (bytes->hex-string (bytes-append (subbytes (signature->bytes sig) 0 64)
-                                     (bytes (signature-y-parity sig)))))
+  (define (with-v sig v)
+    (bytes->hex-string (bytes-append (subbytes (signature->bytes sig) 0 64) (bytes v))))
 
   (test-case "a node signer sends the address and the JSON, asks nothing else, and takes either v"
-    (for ([answer (list (signature-hex permit-signature) (with-parity permit-signature))])
+    (for ([answer (list permit-signature (with-v signed-permit (signature-y-parity signed-permit)))])
       (define provider (node answer))
-      (check-equal? (signer-sign-typed-data (node-signer-of provider) permit) permit-signature)
+      (check-equal? (signer-sign-typed-data (node-signer-of provider) permit) signed-permit)
       (check-equal? (mock-provider-calls provider)
                     `((,method ,anvil-alice ,(typed-data->jsexpr permit))))))
 
   (test-case "an integer that JavaScript would round is sent as a string"
-    (define provider (node (signature-hex permit-signature)))
+    (define provider (node permit-signature))
     (eth-sign-typed-data-v4 anvil-alice permit #:provider provider)
     (match-define (list (list _ _ sent)) (mock-provider-calls provider))
     (check-equal? (hash-ref (hash-ref sent 'message) 'deadline)
@@ -213,12 +209,11 @@
     (define honest (sign-typed-data key0 reordered))
     (check-equal? (signer-sign-typed-data (node-signer-of (node (signature-hex honest))) reordered)
                   honest)
-    (define recovered (recover-address permit-signature (hash-typed-data reordered)))
+    (define recovered (recover-address signed-permit (hash-typed-data reordered)))
     (check-signer-refusal
-     (node-signer-of (node (signature-hex permit-signature)))
+     (node-signer-of (node permit-signature))
      'wrong-signer
-     (format "wrong signer: the signature recovers ~a, not the signer's address ~a~a"
-             recovered anvil-alice another-digest)
+     (string-append (not-alice recovered) another-digest)
      #:data reordered))
 
   (test-case "what a node returns is checked as any signer's signature is"
@@ -228,12 +223,10 @@
        'malformed
        (format "malformed result: the node returned a byte string of length ~a, ~a"
                (bytes-length bs) "not a 65-byte signature")))
-    (check-signer-refusal (node-signer-of (node (signature-hex (other-s permit-signature))))
+    (check-signer-refusal (node-signer-of (node (signature-hex (other-s signed-permit))))
                           'high-s "high s: s is more than half the curve order (EIP-2)")
-    (define bad-v
-      (bytes->hex-string (bytes-append (subbytes (signature->bytes permit-signature) 0 64)
-                                       (bytes 37))))
-    (define e (raised (lambda () (signer-sign-typed-data (node-signer-of (node bad-v)) permit))))
+    (define bad-v (node (with-v signed-permit 37)))
+    (define e (raised (lambda () (signer-sign-typed-data (node-signer-of bad-v) permit))))
     (check-pred exn:fail:web3:signature? e)
     (check-equal? (exn-message e)
                   "signer-sign-typed-data: invalid signature;\n v is 37, not 0, 1, 27 or 28"))
@@ -251,28 +244,36 @@
                     (format "eth_signTypedData_v4: malformed signature from the node: ~e" answer))))
 
   (test-case "the endpoint gives the node's bytes, of whatever length"
-    (for ([bs (in-list (list #"" #"\253" (signature->bytes permit-signature) (make-bytes 96 7)))])
+    (for ([bs (in-list (list #"" #"\253" (signature->bytes signed-permit) (make-bytes 96 7)))])
       (check-equal? (eth-sign-typed-data-v4 anvil-alice permit
                                             #:provider (node (bytes->hex-string bs)))
                     bs)))
 
-  (test-case "a node's refusal is its own error, and is not tried again"
-    (define attempts (box 0))
+  (test-case "a node's refusal is its own error"
     (define (refuse _params)
-      (set-box! attempts (add1 (unbox attempts)))
       (raise-rpc-error method -32602 "No Signer available"))
     (define e
       (raised (lambda () (signer-sign-typed-data (node-signer-of (node refuse)) permit))))
     (check-pred exn:fail:web3:rpc? e)
     (check-equal? (exn-message e) "eth_signTypedData_v4: No Signer available")
-    (check-equal? (exn:fail:web3:rpc-code e) -32602)
-    (check-equal? (unbox attempts) 1)
-    (check-false (read-method? method)))
+    (check-equal? (exn:fail:web3:rpc-code e) -32602))
+
+  (test-case "a node whose answer is lost is asked to sign once, where a read is asked again"
+    (define lost
+      (exn:fail:web3:transport "connection lost" (current-continuation-marks)
+                               method "node.example" 443 'response #f))
+    (define losing (mock-provider (lambda (_method _params) (raise lost))))
+    (define retrying (retry-provider losing (retry-policy #:attempts 3)))
+    (parameterize ([current-retry-sleep void])
+      (check-eq? (raised (lambda () (signer-sign-typed-data (node-signer-of retrying) permit)))
+                 lost)
+      (check-eq? (raised (lambda () (eth-chain-id #:provider retrying))) lost))
+    (check-equal? (map first (mock-provider-calls losing))
+                  (list method "eth_chainId" "eth_chainId" "eth_chainId")))
 
   (test-case "a node signer's own provider is asked, or the one current when it signs"
     (define-values (own first-current second-current)
-      (values (node (signature-hex permit-signature)) (node (signature-hex permit-signature))
-              (node (signature-hex permit-signature))))
+      (values (node permit-signature) (node permit-signature) (node permit-signature)))
     (define bound (node-signer anvil-alice #:provider own))
     (define unbound (parameterize ([current-provider first-current]) (node-signer anvil-alice)))
     (parameterize ([current-provider second-current])
@@ -293,19 +294,19 @@
   (define a-hash "not typed data: a hash, which jsexpr->typed-data reads")
 
   (define refused
-    `((,(lambda () (signer-sign-typed-data marker-signer (typed-data->jsexpr secret)))
+    `((,(lambda () (signer-sign-typed-data marker-signer (typed-data->jsexpr secret-typed-data)))
        ,(string-append "signer-sign-typed-data: " a-hash) "  argument: 2nd" "  given: a hash table")
       (,(lambda () (signer-sign-typed-data marker-signer marker-hex))
        "signer-sign-typed-data: not typed data: not a typed-data value"
        "  given: a string of 64 characters")
-      (,(lambda () (signer-sign-typed-data marker-hex secret))
+      (,(lambda () (signer-sign-typed-data marker-hex secret-typed-data))
        "signer-sign-typed-data: contract violation" "  expected: a signer"
        "  given: a string of 64 characters")
       (,(lambda () (signer-sign-typed-data marker-signer))
        "signer-sign-typed-data: contract violation" "  expected: 2 arguments")
-      (,(lambda () (eth-sign-typed-data-v4 anvil-alice (typed-data->jsexpr secret)))
+      (,(lambda () (eth-sign-typed-data-v4 anvil-alice (typed-data->jsexpr secret-typed-data)))
        ,(string-append "eth-sign-typed-data-v4: " a-hash) "  argument: 2nd" "  given: a hash table")
-      (,(lambda () (eth-sign-typed-data-v4 marker-hex secret))
+      (,(lambda () (eth-sign-typed-data-v4 marker-hex secret-typed-data))
        "eth-sign-typed-data-v4: not an address: not 0x and 40 hex digits" "  argument: 1st"
        "  given: a string of 64 characters")
       (,(lambda () (eth-sign-typed-data-v4 anvil-alice))
@@ -332,7 +333,7 @@
               (for/list ([answer (list "0x" 'null (signature-hex elsewhere))])
                 (node-signer-of (node answer)))))
     (for ([signer (in-list signers)])
-      (define e (raised (lambda () (signer-sign-typed-data signer secret))))
+      (define e (raised (lambda () (signer-sign-typed-data signer secret-typed-data))))
       (check-pred exn:fail:web3? e)
       (check-true (or (string-prefix? (exn-message e) "signer-sign-typed-data: ")
                       (string-prefix? (exn-message e) "eth_signTypedData_v4: ")))
