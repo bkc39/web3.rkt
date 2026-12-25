@@ -20,12 +20,21 @@
            (run-cast "abi-encode-event" "--help")
            #t)))
 
+  ;; cast refuses field names.
+  (define (nameless-event->string e)
+    (abi-event->string (abi-event (abi-event-name e)
+                                  (for/list ([p (in-list (abi-event-parameters e))])
+                                    (abi-event-parameter (abi-event-parameter-name p)
+                                                         (abi-type->string (abi-event-parameter-type p))
+                                                         (abi-event-parameter-indexed? p)))
+                                  (abi-event-anonymous? e))))
+
   (define (cast-event e vs)
     (define arguments
       (for/list ([p (in-list (abi-event-parameters e))]
                  [v (in-list vs)])
         (value->cast-argument (abi-event-parameter-type p) v)))
-    (hash-ref (string->jsexpr (apply run-cast "abi-encode-event" "--json" "--" (abi-event->string e) arguments))
+    (hash-ref (string->jsexpr (apply run-cast "abi-encode-event" "--json" "--" (nameless-event->string e) arguments))
               'data))
 
   (cond
@@ -52,7 +61,7 @@
          (for*/list ([_ (in-range 200)]
                      [e (in-value (random-abi-event prng))]
                      #:unless (abi-event-anonymous? e))
-           (abi-event->string e)))
+           (nameless-event->string e)))
        (define known
          (for/list ([row (in-list known-topics)]
                     #:when (known-topic-topic row))

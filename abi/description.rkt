@@ -18,6 +18,8 @@
   [abi-parameter? (-> any/c boolean?)]
   [abi-parameter-name (-> abi-parameter? (or/c #f string?))]
   [abi-parameter-type (-> abi-parameter? abi-type?)]
+  [abi-parameter-components (-> abi-parameter? (listof abi-parameter?))]
+  [abi-event-parameter-components (-> abi-event-parameter? (listof abi-parameter?))]
 
   [abi-function (->* (abi-identifier/c (listof parameter-spec/c) (listof parameter-spec/c))
                      (function-mutability/c)
@@ -88,6 +90,12 @@
   (flat-named-contract 'signature-key/c (or/c symbol? string? abi-signature?)))
 
 (define event-key/c (flat-named-contract 'event-key/c (or/c symbol? string? abi-event?)))
+
+(define (abi-parameter-components p)
+  (component-parameters (abi-parameter-type p) (abi-parameter-fields p)))
+
+(define (abi-event-parameter-components p)
+  (component-parameters (abi-event-parameter-type p) (event-parameter-fields p)))
 
 (define (abi-parameter name type)
   (abi-parameter/who 'abi-parameter name type))
@@ -166,19 +174,27 @@
     (define components (field p 'components))
     (match (field p 'type)
       [(pregexp #px"^tuple((?:\\[[0-9]*\\])*)$" (list _ suffixes))
-       (define base
+       (define-values (base fields)
          (match components
            [(cons _ _)
             #:when (list? components)
-            (abi-tuple (for/list ([c (in-list components)])
-                         (if (hash? c) (json-type c) (fail "expected a component object"))))]
+            (for/lists (names ts fieldss
+                        #:result (values (abi-tuple ts) (tuple-fields names fieldss)))
+                       ([c (in-list components)])
+              (define-values (t fields)
+                (if (hash? c) (json-type c) (fail "expected a component object")))
+              (values (component-name c) t fields))]
            [_ (fail "a tuple needs a non-empty list of components")]))
-       (with-array-suffixes who j base suffixes)]
+       (values (with-array-suffixes who j base suffixes) fields)]
       [(? string? t)
        #:when (missing? components)
-       (string->type who t)]
+       (values (string->type who t) #f)]
       [(? string?) (fail "components on a type that is not a tuple")]
       [t (fail (format "expected a type string, given ~s" t))]))
+  (define (component-name c)
+    (match (field c 'name)
+      [(? parameter-name? name) (string->symbol name)]
+      [_ #f]))
   (define (json-name p)
     (match (field p 'name)
       [(or "" (? missing?)) #f]
@@ -188,13 +204,16 @@
     (match (hash-ref j key '())
       [(? list? ps)
        (for/list ([p (in-list ps)])
-         (cond
-           [(not (hash? p)) (fail "expected a parameter object")]
-           [event?
-            (match (hash-ref p 'indexed #f)
-              [(? boolean? indexed?) (abi-event-parameter (json-name p) (json-type p) indexed?)]
-              [v (fail (format "indexed is a boolean, given ~s" v))])]
-           [else (raw-abi-parameter (json-name p) (json-type p))]))]
+         (unless (hash? p)
+           (fail "expected a parameter object"))
+         (define indexed (and event? (hash-ref p 'indexed #f)))
+         (unless (boolean? indexed)
+           (fail (format "indexed is a boolean, given ~s" indexed)))
+         (define name (json-name p))
+         (define-values (type fields) (json-type p))
+         (if event?
+             (abi-event-parameter/fields name type fields indexed)
+             (raw-abi-parameter name type fields)))]
       [v (fail (format "~a is a list, given ~s" key v))]))
   (define (name)
     (match (field j 'name)
@@ -234,7 +253,7 @@
        ["receive" (if (eq? (mutability) 'payable) (raw-abi-receive) (fail "a receive is payable"))]
        [type (fail (format "unknown item type: ~s" type))]))))
 
-(define (type->jsexpr name t #:indexed [indexed missing])
+(define (type->jsexpr name t fields #:indexed [indexed missing])
   (define-values (base suffixes)
     (let loop ([t t] [suffixes '()])
       (match t
@@ -248,12 +267,16 @@
       [(struct* abi-tuple ([components cs]))
        (hash-set* named
                   'type (string-append "tuple" suffixes)
-                  'components (map (lambda (c) (type->jsexpr #f c)) cs))]
+                  'components (for/list ([name (in-list (component-names fields (length cs)))]
+                                         [c (in-list cs)]
+                                         [fields (in-list (component-fields fields (length cs)))])
+                                (type->jsexpr (and name (symbol->string name)) c fields)))]
       [_ (hash-set named 'type (type->string t))]))
   (if (missing? indexed) typed (hash-set typed 'indexed indexed)))
 
 (define (parameters->jsexpr ps)
-  (map (lambda (p) (type->jsexpr (abi-parameter-name p) (abi-parameter-type p))) ps))
+  (for/list ([p (in-list ps)])
+    (type->jsexpr (abi-parameter-name p) (abi-parameter-type p) (abi-parameter-fields p))))
 
 (define (item->jsexpr i)
   (match i
@@ -269,6 +292,7 @@
              'anonymous (abi-event-anonymous? i)
              'inputs (for/list ([p (in-list (abi-event-parameters i))])
                        (type->jsexpr (abi-event-parameter-name p) (abi-event-parameter-type p)
+                                     (event-parameter-fields p)
                                      #:indexed (abi-event-parameter-indexed? p))))]
     [(? abi-error?)
      (hasheq 'type "error"
@@ -465,6 +489,7 @@
       [(list i) i]
       [same
        (or (findf (lambda (i) (equal? i parsed)) same)
+           (and (abi-event? parsed) (findf (lambda (i) (same-event? i parsed)) same))
            (fail "ambiguous: ~a ~as share the signature ~a: ~a"
                  (length same) what signature (listed same)))]))
   (define (by-name name)

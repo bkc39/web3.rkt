@@ -17,19 +17,16 @@
            "helpers/temporary.rkt"
            "util.rkt")
 
-  (define fixtures '("Token" "Counter" "Events"))
+  (define fixtures '("Token" "Counter" "Events" "Permit" "Swap"))
 
-  (define (norm j [component? #f])
+  ;; solc's ABI without the types it had in the source.
+  (define (norm j)
     (match j
-      [(? list?) (map (lambda (x) (norm x component?)) j)]
+      [(? list?) (map norm j)]
       [(? hash?)
        (for/hasheq ([(k v) (in-hash j)]
                     #:unless (eq? k 'internalType))
-         (values k
-                 (cond
-                   [(eq? k 'components) (norm v #t)]
-                   [(and component? (eq? k 'name)) ""]
-                   [else (norm v #f)])))]
+         (values k (norm v)))]
       [_ j]))
 
   (test-case "each fixture's ABI reads back as solc wrote it, with its bytecode"
@@ -40,6 +37,13 @@
       (check-equal? (contract-abi-bytecode d) (hex-string->bytes (artifact-bytecode name)) name)
       (check-equal? (file->contract-abi (artifact-path name)) d name)
       (check-equal? (read-contract-abi (open-input-bytes (file->bytes (artifact-path name)))) d name)))
+
+  ;; cast and solc write no field names, so the known topics have none.
+  (define (same-signature? a b)
+    (define (indexed e) (map abi-event-parameter-indexed? (abi-event-parameters e)))
+    (and (equal? (abi-event->signature a) (abi-event->signature b))
+         (equal? (indexed a) (indexed b))
+         (equal? (abi-event-anonymous? a) (abi-event-anonymous? b))))
 
   (test-case "selectors and topics of the fixtures are solc's"
     (for ([name (in-list fixtures)])
@@ -52,7 +56,7 @@
                       (string-append "0x" (hash-ref identifiers key))
                       (symbol->string key)))
       (for ([e (in-list (contract-abi-events d))])
-        (define row (findf (lambda (row) (equal? (string->abi-event (known-topic-event row)) e))
+        (define row (findf (lambda (row) (same-signature? (string->abi-event (known-topic-event row)) e))
                            known-topics))
         (check-not-false row (abi-event->string e))
         (when row

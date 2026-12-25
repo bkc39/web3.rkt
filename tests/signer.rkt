@@ -529,7 +529,8 @@
 
   (define signer-names
     '(gen:signer signer? signer-address signer-sign-digest signer-sign-message
-                 signer-sign-transaction local-signer local-signer? node-signer node-signer?
+                 signer-sign-transaction signer-sign-typed-data local-signer local-signer?
+                 node-signer node-signer?
                  exn:fail:web3:signer exn:fail:web3:signer? exn:fail:web3:signer-reason
                  struct:exn:fail:web3:signer))
 

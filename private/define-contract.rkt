@@ -9,10 +9,12 @@
          "../abi/description.rkt"
          (only-in (submod "../abi/description.rkt" private) described-items raw-contract-abi)
          "../abi/event-type.rkt"
-         (only-in (submod "../abi/event-type.rkt" private) parameters-failure)
+         (only-in (submod "../abi/event-type.rkt" private)
+                  abi-event-parameter/fields parameters-failure)
          "../abi/type.rkt"
          (only-in (submod "../abi/type.rkt" private)
-                  array-length? elementary elementary-failure identifier-end string->signature)
+                  array-length? elementary elementary-failure identifier-end no-fields
+                  string->signature tuple-fields)
          (only-in "abi-item.rkt"
                   constructor-item duplicate-index error-item function-item identifier?
                   parameter-name? raw-abi-fallback raw-abi-parameter raw-abi-receive
@@ -52,17 +54,32 @@
 
 (define-syntax-class abi-type-sexp
   #:description "an ABI type"
-  #:attributes (type)
+  #:attributes (type fields)
   (pattern t:id
            #:attr type (elementary (symbol->string (syntax-e #'t)))
-           #:fail-unless (attribute type) (elementary-failure (symbol->string (syntax-e #'t))))
+           #:fail-unless (attribute type) (elementary-failure (symbol->string (syntax-e #'t)))
+           #:attr fields #f)
   (pattern ((~datum array) e:abi-type-sexp)
-           #:attr type (abi-array (attribute e.type)))
+           #:attr type (abi-array (attribute e.type))
+           #:attr fields (attribute e.fields))
   (pattern ((~datum array) e:abi-type-sexp k:exact-positive-integer)
            #:fail-unless (array-length? (syntax-e #'k)) "expected an array length from 1 to 2^64-1"
-           #:attr type (abi-fixed-array (attribute e.type) (syntax-e #'k)))
+           #:attr type (abi-fixed-array (attribute e.type) (syntax-e #'k))
+           #:attr fields (attribute e.fields))
   (pattern ((~datum tuple) c:abi-type-sexp ...+)
-           #:attr type (abi-tuple (attribute c.type))))
+           #:attr type (abi-tuple (attribute c.type))
+           #:attr fields (tuple-fields (no-fields (attribute c.type)) (attribute c.fields)))
+  (pattern ((~datum struct) f:struct-field ...+)
+           #:attr type (abi-tuple (attribute f.type))
+           #:attr fields (tuple-fields (attribute f.name) (attribute f.fields))))
+
+(define-syntax-class struct-field
+  #:description "[field-name type]"
+  #:attributes (name type fields)
+  (pattern [n:parameter-name t:abi-type-sexp]
+           #:attr name (and (attribute n.name) (string->symbol (attribute n.name)))
+           #:attr type (attribute t.type)
+           #:attr fields (attribute t.fields)))
 
 (define-syntax-class parameter-name
   #:description "a parameter name or #f"
@@ -83,7 +100,8 @@
   #:description "[name type]"
   #:attributes (parameter)
   (pattern [n:parameter-name t:abi-type-sexp]
-           #:attr parameter (raw-abi-parameter (attribute n.name) (attribute t.type))))
+           #:attr parameter
+           (raw-abi-parameter (attribute n.name) (attribute t.type) (attribute t.fields))))
 
 (define-syntax-class parameters
   #:description "(parameter ...)"
@@ -98,7 +116,8 @@
   (pattern [n:parameter-name t:abi-type-sexp
             (~optional (~and #:indexed (~bind [indexed? #t])) #:defaults ([indexed? #f]))]
            #:attr parameter
-           (abi-event-parameter (attribute n.name) (attribute t.type) (attribute indexed?))))
+           (abi-event-parameter/fields (attribute n.name) (attribute t.type) (attribute t.fields)
+                                       (attribute indexed?))))
 
 (define-syntax-class function-clause
   #:description "(function name (parameter ...) option ...)"
@@ -152,23 +171,35 @@
            #:attr item
            (abi-event (attribute name.name) (attribute p.parameter) (attribute anonymous?))))
 
+;; The line, column and position after the first k characters of lit's
+;; source text, counted as a port counts them, if lit is written without
+;; escapes.
+(define (location-after lit k)
+  (define in (open-input-string (format "\"~a\"" (syntax-e lit))))
+  (port-count-lines! in)
+  (set-port-next-location! in
+                           (or (syntax-line lit) 1)
+                           (or (syntax-column lit) 0)
+                           (syntax-position lit))
+  (read-string k in)
+  (define-values (line column position) (port-next-location in))
+  (values (and (syntax-line lit) line) (and (syntax-column lit) column) position))
+
+(define (written-plainly? lit)
+  (and (syntax-position lit)
+       (syntax-span lit)
+       (let-values ([(_line _column end) (location-after lit (+ 2 (string-length (syntax-e lit))))])
+         (= end (+ (syntax-position lit) (syntax-span lit))))))
+
 (define (string-position->syntax lit i)
   (define s (syntax-e lit))
-  (define n (string-length s))
+  (define end (or (identifier-end s i) (min (add1 i) (string-length s))))
   (cond
-    [(and (syntax-span lit) (= (syntax-span lit) (+ 2 n)) (syntax-position lit))
-     (define span
-       (cond
-         [(>= i n) 1]
-         [(identifier-end s i) => (lambda (end) (- end i))]
-         [else 1]))
+    [(written-plainly? lit)
+     (define-values (line column position) (location-after lit (add1 i)))
      (datum->syntax lit
-                    (substring s (min i n) (min n (+ i span)))
-                    (list (syntax-source lit)
-                          (syntax-line lit)
-                          (and (syntax-column lit) (+ (syntax-column lit) 1 i))
-                          (+ (syntax-position lit) 1 i)
-                          span))]
+                    (substring s i end)
+                    (list (syntax-source lit) line column position (max 1 (- end i))))]
     [else lit]))
 
 (define (reason-of e)
@@ -344,6 +375,8 @@
 (define (binding-label b items)
   (match b
     [(struct* binding ([kind 'deploy])) "the deployment"]
+    [(struct* binding ([kind 'call] [indices (cons i _)]))
+     (format "~a's call procedure" (abi-signature-name (list-ref items i)))]
     [(struct* binding ([kind 'event] [indices i]))
      (format "event ~a" (abi-event-name (list-ref items i)))]
     [(struct* binding ([indices (cons i _)])) (abi-signature-name (list-ref items i))]))
@@ -363,6 +396,17 @@
        (fail form (if (eq? (binding-kind b) 'deploy) (binding-at other) (binding-at b))
              (format "two bindings are named ~a: ~a and ~a; use #:rename"
                      key (binding-label other items) (binding-label b items)))])))
+
+(define (sends? b items)
+  (and (eq? (binding-kind b) 'function)
+       (for/or ([i (in-list (binding-indices b))])
+         (not (calls? 'function (abi-function-state-mutability (list-ref items i)))))))
+
+(define (call-binding b)
+  (define id (binding-id b))
+  (struct-copy binding b
+               [id (datum->syntax id (string->symbol (format "~a/call" (syntax-e id))) id)]
+               [kind 'call]))
 
 (define (description-bindings form name d where renames deploy?)
   (define items (contract-abi-items d))
@@ -386,14 +430,19 @@
   (for ([group (in-list (append groups (map cdr renamed)))]
         #:unless (abi-event? (car group)))
     (check-arities form where group))
-  (define bindings
+  (define procedures
     (append (for/list ([group (in-list groups)])
               (binding-of (named (racket-name (car group))) group))
+            (for/list ([r (in-list renamed)])
+              (binding-of (car r) (cdr r)))))
+  (define bindings
+    (append procedures
+            (for/list ([b (in-list procedures)]
+                       #:when (sends? b items))
+              (call-binding b))
             (for/list ([e (in-list (contract-abi-events d))]
                        #:unless (memq e taken))
               (binding-of (named (format "~a-event" (racket-name e))) (list e)))
-            (for/list ([r (in-list renamed)])
-              (binding-of (car r) (cdr r)))
             (if deploy? (list (binding (named "deploy") 'deploy '() form)) '())))
   (check-collisions form bindings items)
   bindings)
@@ -415,8 +464,9 @@
 
 (define (check-application self stx)
   (match-define (struct* bound-procedure-info ([name name] [solidity what] [overloads overloads]
-                                               [deploy? deploy?]))
+                                               [kind kind]))
     self)
+  (define deploy? (eq? kind 'deploy))
   (define (refuse at message)
     (raise-syntax-error name message stx at))
   (syntax-parse stx
@@ -432,10 +482,7 @@
      #:fail-unless chosen
      (arity-message what (map overload-arity overloads) given #:deploy? deploy?)
      #:do [(define mutability (overload-mutability chosen))
-           (define allowed
-             (if deploy?
-                 (deploy-keywords (eq? mutability 'payable))
-                 (function-keywords mutability)))]
+           (define allowed (keywords-of kind mutability))]
      (for ([kw (in-list keywords)]
            #:unless (memq (syntax-e kw) allowed))
        (refuse kw (keyword-message (if deploy? "the constructor" what)
@@ -443,7 +490,7 @@
                                    (syntax-e kw)
                                    allowed)))]))
 
-(struct bound-procedure-info (reference name solidity overloads deploy?)
+(struct bound-procedure-info (reference name solidity overloads kind)
   #:property prop:set!-transformer
   (lambda (self stx)
     (define reference (bound-procedure-info-reference self))

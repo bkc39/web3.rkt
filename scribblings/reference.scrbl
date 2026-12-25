@@ -13,6 +13,7 @@
 @include-section["reference/rlp.scrbl"]
 @include-section["reference/units.scrbl"]
 @include-section["reference/transaction.scrbl"]
+@include-section["reference/typed-data.scrbl"]
 @include-section["reference/signer.scrbl"]
 @include-section["reference/send.scrbl"]
 @include-section["reference/trace.scrbl"]

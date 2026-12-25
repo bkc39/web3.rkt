@@ -42,8 +42,9 @@
                #:when (equal? (hash-ref item 'type) "event"))
       (json-event item)))
 
-  (test-case "the fixtures are Counter, Events, Mover and Token"
-    (check-equal? (map source-name sources) '("Counter" "Events" "Mover" "Token")))
+  (test-case "the fixtures are Counter, Events, Mover, Permit, Swap and Token"
+    (check-equal? (map source-name sources)
+                  '("Counter" "Events" "Mover" "Permit" "Swap" "Token")))
 
   (test-case "each artifact was compiled from the committed source"
     (for ([source (in-list sources)])
@@ -83,7 +84,7 @@
       (for/list ([row (in-list known-topics)])
         (cons (string->abi-event (known-topic-event row)) (known-topic-topic row))))
     (define events (append-map artifact-events (map source-name sources)))
-    (check-equal? (length events) 14)
+    (check-equal? (length events) 17)
     (for ([e (in-list events)])
       (define name (abi-event->string e))
       (match (assoc e known)

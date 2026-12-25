@@ -3,7 +3,8 @@
 ;; Runs code that may hang or allocate without bound, and times code.
 
 (provide call-bounded
-         cpu-milliseconds)
+         cpu-milliseconds
+         least-cpu-milliseconds)
 
 (define memory-bound? (custodian-memory-accounting-available?))
 
@@ -35,6 +36,11 @@
   (thunk)
   (- (current-process-milliseconds (current-thread)) start))
 
+;; The least of three runs, so that a collection during one does not count.
+(define (least-cpu-milliseconds thunk)
+  (for/fold ([least +inf.0]) ([_ (in-range 3)])
+    (min least (cpu-milliseconds thunk))))
+
 (module+ test
   (require rackunit)
 
@@ -44,6 +50,15 @@
     (kill-thread busy)
     (check-true (< waited 100) (format "~a ms" waited))
     (check-true (> (cpu-milliseconds (lambda () (for ([_ (in-range 50000000)]) (void)))) 0)))
+
+  (test-case "least-cpu-milliseconds runs three times and gives the shortest"
+    (define runs 0)
+    (define (work)
+      (set! runs (add1 runs))
+      (for ([_ (in-range (if (= runs 2) 1000 30000000))]) (void)))
+    (define one (cpu-milliseconds (lambda () (for ([_ (in-range 30000000)]) (void)))))
+    (check-true (< (least-cpu-milliseconds work) (max 1 (/ one 2))))
+    (check-equal? runs 3))
 
   (test-case "call-bounded reports results, exceptions, timeouts and memory"
     (check-equal? (call-bounded (lambda () 1)) '(ok 1))

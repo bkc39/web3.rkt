@@ -26,7 +26,9 @@
          (only-in "private/argument.rkt" address/c)
          "private/opaque.rkt"
          (rename-in "private/signature.rkt" [signature raw-signature])
-         "private/who.rkt")
+         "private/who.rkt"
+         (only-in "typed-data.rkt" hash-typed-data)
+         (only-in (submod "typed-data.rkt" internal) typed-data/c))
 
 (define (scalar? v)
   (and (exact-integer? v) (< 0 v secp256k1-order)))
@@ -68,7 +70,11 @@
   [hash-message (opaque-> message/c digest/c)]
   [sign-message (opaque-> secret-key/c message/c signature?)]
   [recover-message-address (opaque-> signature/c message/c (or/c #f checksum-address?))]
-  [message-signed-by? (opaque-> signature/c message/c address/c boolean?)]))
+  [message-signed-by? (opaque-> signature/c message/c address/c boolean?)]
+  [sign-typed-data (opaque-> secret-key/c typed-data/c signature?)]
+  [recover-typed-data-address
+   (opaque-> signature/c typed-data/c (or/c #f checksum-address?))]
+  [typed-data-signed-by? (opaque-> signature/c typed-data/c address/c boolean?)]))
 
 (module* private #f
   (provide bytes->signature/who
@@ -149,6 +155,15 @@
 
 (define (message-signed-by? sig message address)
   (equal? (recover-message-address sig message) (address->checksum-string address)))
+
+(define (sign-typed-data key data)
+  (sign-digest/who 'sign-typed-data key (hash-typed-data data)))
+
+(define (recover-typed-data-address sig data)
+  (recover-address sig (hash-typed-data data)))
+
+(define (typed-data-signed-by? sig data address)
+  (equal? (recover-typed-data-address sig data) (address->checksum-string address)))
 
 (define (raise-key-error fmt . args)
   (raise (exn:fail:web3:key (apply format fmt args) (current-continuation-marks))))

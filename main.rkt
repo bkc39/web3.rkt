@@ -10,13 +10,14 @@
 ;;   web3/abi/description ABI items and contract descriptions from strings, s-expressions and JSON
 ;;   web3/halt            exceptional halts as symbols, from a node's or a tracer's words
 ;;   web3/address         EIP-55 checksums; addresses as bytes and integers
-;;   web3/account         secret keys, addresses, signing digests and EIP-191 messages,
+;;   web3/account         secret keys, addresses, signing digests, EIP-191 messages and typed data,
 ;;                        recovering signers
 ;;   web3/rlp             Recursive Length Prefix: encoding, strict decoding, scalars
 ;;   web3/units           amounts in wei, gwei, ether or a token's decimals, from and to
 ;;                        decimal strings
 ;;   web3/transaction     legacy, EIP-2930 and EIP-1559 transactions: build, sign, raw bytes, parse;
 ;;                        intrinsic and floor gas
+;;   web3/typed-data      EIP-712 typed data: types, hashes, the JSON wallets exchange
 ;;   web3/signer          signers: local keys, node accounts, gen:signer
 ;;   web3/send            filling transactions from a node, signing and sending them; sends
 ;;                        the node signs
@@ -50,6 +51,7 @@
          "signer.rkt"
          "trace.rkt"
          "transaction.rkt"
+         "typed-data.rkt"
          "units.rkt")
 
 (provide keccak256
@@ -67,4 +69,5 @@
                        "signer.rkt"
                        "trace.rkt"
                        "transaction.rkt"
+                       "typed-data.rkt"
                        "units.rkt"))
