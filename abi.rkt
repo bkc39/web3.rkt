@@ -14,9 +14,11 @@
          "abi/type.rkt"
          (only-in (submod "abi/event-type.rkt" private) event-parameter-fields)
          (submod "abi/type.rkt" private)
-         "address.rkt"
+         (only-in "address.rkt" address->checksum-string address?)
          "private/abi-decode.rkt"
          (only-in "private/abi-item.rkt" abi-parameter-fields signature-fields)
+         (only-in "private/abi-word.rkt" atomic->word)
+         (only-in "private/address.rkt" address->bytes)
          "private/exn.rkt"
          (only-in "private/hex.rkt" bytes->hex hex->bytes natural->bytes range->natural)
          "private/who.rkt")
@@ -75,9 +77,6 @@
   (for/list ([i (in-range 0 (bytes-length bs) 32)])
     (range->natural bs i (min (bytes-length bs) (+ i 32)))))
 
-(define (address->natural a)
-  (string->number (substring a 2) 16))
-
 (define (pad-right bs)
   (bytes-append bs (make-bytes (modulo (- (bytes-length bs)) 32) 0)))
 
@@ -87,17 +86,13 @@
 ;; Values are checked before encoding starts.
 (define (encode t v)
   (match t
-    [(struct* abi-uint ()) (word->bytes v)]
-    [(struct* abi-int ()) (word->bytes (modulo v (expt 2 256)))]
-    [(struct* abi-address ()) (word->bytes (address->natural v))]
-    [(struct* abi-bool ()) (word->bytes (if v 1 0))]
-    [(struct* abi-fixed-bytes ()) (pad-right v)]
     [(struct* abi-bytes ()) (encode-bytes v)]
     [(struct* abi-string ()) (encode-bytes (string->bytes/utf-8 v))]
     [(struct* abi-array ([element e]))
      (bytes-append (word->bytes (length v)) (encode-sequence (make-list (length v) e) v))]
     [(struct* abi-fixed-array ([element e] [length k])) (encode-sequence (make-list k e) v)]
-    [(struct* abi-tuple ([components cs])) (encode-sequence cs v)]))
+    [(struct* abi-tuple ([components cs])) (encode-sequence cs v)]
+    [_ (atomic->word t v)]))
 
 (define (encode-sequence ts vs)
   (define head-size (for/sum ([t (in-list ts)]) (or (static-size t) 32)))
@@ -156,7 +151,7 @@
   (match t
     [(struct* abi-uint ([bits n])) (natural->bytes v (quotient n 8))]
     [(struct* abi-int ([bits n])) (natural->bytes (modulo v (expt 2 n)) (quotient n 8))]
-    [(struct* abi-address ()) (natural->bytes (address->natural v) 20)]
+    [(struct* abi-address ()) (address->bytes v)]
     [(struct* abi-bool ()) (bytes (if v 1 0))]
     [(struct* abi-fixed-bytes ()) v]
     [(struct* abi-bytes ()) v]

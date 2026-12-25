@@ -5,14 +5,19 @@
          racket/match
          (only-in racket/path find-relative-path path-has-extension? path-only)
          (only-in racket/sandbox sandbox-namespace-specs)
+         (only-in racket/string string-normalize-spaces)
          rackunit
-         (only-in scribble/example make-base-eval))
+         (only-in scribble/example make-base-eval)
+         (only-in scribble/render render)
+         (prefix-in text: (only-in scribble/text-render render-mixin))
+         (only-in "temporary.rkt" with-temporary-directory))
 
 (provide check-manual-blocks
          check-manual-examples
          manual-evaluator-files
          manual-page-examples
          manual-text
+         rendered-page
          wide-example-lines)
 
 (define-namespace-anchor anchor)
@@ -65,6 +70,13 @@
   (unless (null? unreached)
     (error 'manual-text "not included in the manual: ~a" unreached))
   text)
+
+;; What a reader sees of a page whose examples need no other page, with its lines joined.
+(define (rendered-page path)
+  (with-temporary-directory (dir)
+    (render (list (dynamic-require (build-path (manual-root) path) 'doc)) '("page")
+            #:render-mixin text:render-mixin #:dest-dir dir #:quiet? #t)
+    (string-normalize-spaces (file->string (build-path dir "page.txt")))))
 
 ;; Document order, which manual-examples relies on: an evaluator's examples run in that order.
 (define (inline-includes path)

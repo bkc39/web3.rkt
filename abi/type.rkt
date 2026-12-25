@@ -62,11 +62,19 @@
 
 (define array-length? (flat-contract-predicate abi-array-length/c))
 
-;; The end of the identifier that starts at index i of s, or #f.
+;; The end of the identifier that starts at index i of s, or #f.  A loop: Racket 8.8 takes
+;; seconds to match [A-Za-z0-9_$]* against a million characters.
 (define (identifier-end s i)
-  (match (regexp-match-positions #px"^[A-Za-z_$][A-Za-z0-9_$]*" s i)
-    [(list (cons _ end)) end]
-    [#f #f]))
+  (define n (string-length s))
+  (define (start? c)
+    (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (memv c '(#\_ #\$))))
+  (and (< i n)
+       (start? (string-ref s i))
+       (or (for/first ([j (in-range (add1 i) n)]
+                       #:unless (let ([c (string-ref s j)])
+                                  (or (start? c) (char<=? #\0 c #\9))))
+             j)
+           n)))
 
 (define abi-identifier/c
   (flat-named-contract 'abi-identifier/c
@@ -232,10 +240,10 @@
     ["bytes" (abi-bytes)]
     ["uint" (abi-uint 256)]
     ["int" (abi-int 256)]
-    [(pregexp #px"^(u?)int([1-9][0-9]*)$" (list _ u (app string->number bits)))
+    [(pregexp #px"^(u?)int([1-9][0-9]{0,2})$" (list _ u (app string->number bits)))
      #:when (and (<= bits 256) (zero? (remainder bits 8)))
      (if (string=? u "u") (abi-uint bits) (abi-int bits))]
-    [(pregexp #px"^bytes([1-9][0-9]*)$" (list _ (app string->number size)))
+    [(pregexp #px"^bytes([1-9][0-9]?)$" (list _ (app string->number size)))
      #:when (<= size 32)
      (abi-fixed-bytes size)]
     [_ #f]))
@@ -636,11 +644,13 @@
            dynamic?
            elementary
            elementary-failure
+           elementary-value-failure
            fold-abi-value
            holds-hash?
            identifier-end
            keys-failure
            keys-text
+           list-length-reason
            map-abi-value
            (struct-out mismatch)
            named-value

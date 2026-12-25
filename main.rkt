@@ -17,6 +17,7 @@
 ;;                        decimal strings
 ;;   web3/transaction     legacy, EIP-2930 and EIP-1559 transactions: build, sign, raw bytes, parse;
 ;;                        intrinsic and floor gas
+;;   web3/typed-data      EIP-712 typed data: types, hashes, the JSON wallets exchange
 ;;   web3/signer          signers: local keys, node accounts, gen:signer
 ;;   web3/send            filling transactions from a node, signing and sending them; sends
 ;;                        the node signs
@@ -50,6 +51,7 @@
          "signer.rkt"
          "trace.rkt"
          "transaction.rkt"
+         "typed-data.rkt"
          "units.rkt")
 
 (provide keccak256
@@ -67,4 +69,5 @@
                        "signer.rkt"
                        "trace.rkt"
                        "transaction.rkt"
+                       "typed-data.rkt"
                        "units.rkt"))
