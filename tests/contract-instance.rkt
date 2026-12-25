@@ -288,5 +288,7 @@
         (void)
         (value 1000)
         (raises "eth_estimateGas: reverted with InsufficientBalance(0, 5)")
+        (void)
+        (value 1000)
         (raises
          #rx"erc20-balance-of: balanceOf takes 1 argument after the address; given 0"))))))

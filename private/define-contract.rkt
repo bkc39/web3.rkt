@@ -395,6 +395,17 @@
              (format "two bindings are named ~a: ~a and ~a; use #:rename"
                      key (binding-label other items) (binding-label b items)))])))
 
+(define (sends? b items)
+  (and (eq? (binding-kind b) 'function)
+       (for/or ([i (in-list (binding-indices b))])
+         (not (memq (abi-function-state-mutability (list-ref items i)) '(view pure))))))
+
+(define (call-binding b)
+  (define id (binding-id b))
+  (struct-copy binding b
+               [id (datum->syntax id (string->symbol (format "~a/call" (syntax-e id))) id)]
+               [kind 'call]))
+
 (define (description-bindings form name d where renames deploy?)
   (define items (contract-abi-items d))
   (define (index-of-item i)
@@ -417,14 +428,19 @@
   (for ([group (in-list (append groups (map cdr renamed)))]
         #:unless (abi-event? (car group)))
     (check-arities form where group))
-  (define bindings
+  (define procedures
     (append (for/list ([group (in-list groups)])
               (binding-of (named (racket-name (car group))) group))
+            (for/list ([r (in-list renamed)])
+              (binding-of (car r) (cdr r)))))
+  (define bindings
+    (append procedures
+            (for/list ([b (in-list procedures)]
+                       #:when (sends? b items))
+              (call-binding b))
             (for/list ([e (in-list (contract-abi-events d))]
                        #:unless (memq e taken))
               (binding-of (named (format "~a-event" (racket-name e))) (list e)))
-            (for/list ([r (in-list renamed)])
-              (binding-of (car r) (cdr r)))
             (if deploy? (list (binding (named "deploy") 'deploy '() form)) '())))
   (check-collisions form bindings items)
   bindings)
@@ -446,8 +462,9 @@
 
 (define (check-application self stx)
   (match-define (struct* bound-procedure-info ([name name] [solidity what] [overloads overloads]
-                                               [deploy? deploy?]))
+                                               [kind kind]))
     self)
+  (define deploy? (eq? kind 'deploy))
   (define (refuse at message)
     (raise-syntax-error name message stx at))
   (syntax-parse stx
@@ -474,7 +491,7 @@
                                    (syntax-e kw)
                                    allowed)))]))
 
-(struct bound-procedure-info (reference name solidity overloads deploy?)
+(struct bound-procedure-info (reference name solidity overloads kind)
   #:property prop:set!-transformer
   (lambda (self stx)
     (define reference (bound-procedure-info-reference self))
@@ -484,5 +501,6 @@
        (raise-syntax-error (bound-procedure-info-name self) "cannot mutate a bound procedure" stx)]
       [_:id reference]
       [(_ . args)
-       (check-application self stx)
+       (unless (eq? (bound-procedure-info-kind self) 'call)
+         (check-application self stx))
        (datum->syntax stx (cons reference #'args) stx stx)])))

@@ -68,9 +68,10 @@
       (exports-of `',(cadr datum))))
 
   (define token-names
-    '(token token-balance-of token-balances-of token-burn token-decimals token-deploy token-deposit
-            token-deposit-event token-deposits token-info token-mint token-name token-owner token-symbol
-            token-total-supply token-transfer token-transfer-event))
+    '(token token-balance-of token-balances-of token-burn token-burn/call token-decimals token-deploy
+            token-deposit token-deposit-event token-deposit/call token-deposits token-info token-mint
+            token-mint/call token-name token-owner token-symbol token-total-supply token-transfer
+            token-transfer-event token-transfer/call))
 
   (test-case "a binding from an artifact names every function, event and the deploy"
     (check-equal? token (jsexpr->contract-abi (artifact "Token")))
@@ -100,18 +101,18 @@
                                        (require web3)
                                        (provide (contract-bindings-out b))
                                        (define-contract b #:file ,(path->string bare))))
-                    '(b b-f))
+                    '(b b-f b-f/call))
       (check-equal? (module-exports `(module m racket/base
                                        (require web3)
                                        (provide (contract-bindings-out b))
                                        (define-contract b #:file ,(path->string bare) #:bytecode #"\x60\x80")))
-                    '(b b-deploy b-f))
+                    '(b b-deploy b-f b-f/call))
       (check-equal? (module-exports `(module m racket/base
                                        (require web3)
                                        (provide (all-defined-out))
                                        (define-contract b "function f()" "event E()"
                                          #:rename (["f" g] ["event E" h]))))
-                    '(b g h))))
+                    '(b g g/call h))))
 
   (struct name-row (solidity racket) #:prefab)
 
@@ -490,7 +491,8 @@ MESSAGE
                                      (define-contract mover
                                        #:file ,(path->string (path->complete-path
                                                               (artifact-path "Mover"))))))
-                  '(mover mover-deploy mover-move-left mover-move-right mover-moved-event mover-owner))
+                  '(mover mover-deploy mover-move-left mover-move-left/call mover-move-right
+                          mover-move-right/call mover-moved-event mover-owner))
     (check-equal? mover-moved-event (string->abi-event "Moved(uint256 x)"))
     (check-equal? (contract-abi-errors mover) (list (string->abi-item "error Unauthorized(address who)")))
     (define-values (moved calls)

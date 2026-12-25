@@ -73,13 +73,13 @@
   (variable-reference->module-source (#%variable-reference)))
 
 (define-syntax-parse-rule (define-bound id:id procedure:expr procedure/c:id solidity:str
-                            (overload ...) deploy?:boolean)
+                            (overload ...) kind:id)
   #:with (record) (generate-temporaries #'(id))
   (begin
     (define record (bound procedure procedure/c (here) 'id (make-hash)))
     (define-syntax id
       (bound-procedure-info (quote-syntax (bound-reference record (here)))
-                            'id solidity '(overload ...) deploy?))))
+                            'id solidity '(overload ...) 'kind))))
 
 (define (raise-arity name message)
   (raise (exn:fail:contract:arity (format "~a: ~a" name message) (current-continuation-marks))))
@@ -131,6 +131,11 @@
                                               (run kws kw-args positional)))
                     name))
 
+(define (call-procedure name _d _indices)
+  (procedure-rename (make-keyword-procedure (lambda (_kws _kw-args . _positional)
+                                              (error name "not implemented")))
+                    name))
+
 (define (deploy-procedure name d)
   (define constructor (contract-abi-constructor d))
   (define arity (if constructor (length (abi-signature-inputs constructor)) 0))
@@ -165,10 +170,10 @@
       [(equal? keywords (function-keywords 'payable)) #'payable-procedure/c]
       [else #'any-procedure/c]))
 
-  (define (function-keyword-union overloads)
+  (define (function-keyword-union overloads keywords-of)
     (filter (lambda (kw)
               (for/or ([o (in-list overloads)])
-                (memq kw (function-keywords (overload-mutability o)))))
+                (memq kw (keywords-of (overload-mutability o)))))
             all-keywords))
 
   (define (binding-definition b d abi)
@@ -184,15 +189,17 @@
          (if constructor (abi-constructor-state-mutability constructor) 'nonpayable))
        #`(define-bound #,id (deploy-procedure '#,id #,abi)
            #,(if (eq? mutability 'payable) #'payable-deploy/c #'nonpayable-deploy/c)
-           "the constructor" (#,(overload arity mutability)) #t)]
+           "the constructor" (#,(overload arity mutability)) deploy)]
       [else
        (define functions (for/list ([k (in-list indices)]) (list-ref items k)))
        (define overloads
          (for/list ([f (in-list functions)])
            (overload (length (abi-function-parameters f)) (abi-function-state-mutability f))))
-       #`(define-bound #,id (function-procedure '#,id #,abi '#,indices)
-           #,(procedure-contract (function-keyword-union overloads))
-           #,(abi-signature-name (car functions)) #,overloads #f)])))
+       (define call? (eq? (binding-kind b) 'call))
+       #`(define-bound #,id (#,(if call? #'call-procedure #'function-procedure) '#,id #,abi '#,indices)
+           #,(procedure-contract
+              (function-keyword-union overloads (if call? call-keywords function-keywords)))
+           #,(abi-signature-name (car functions)) #,overloads #,(binding-kind b))])))
 
 (define-syntax (define-contract stx)
   (syntax-parse stx

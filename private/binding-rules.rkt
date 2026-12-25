@@ -6,6 +6,7 @@
 
 (provide all-keywords
          arity-message
+         call-keywords
          count-of
          deploy-keywords
          function-keywords
@@ -22,6 +23,11 @@
               [(view pure) '(#:from #:block #:gas #:errors #:provider)]
               [(payable) '(#:from #:value #:gas #:errors #:provider)]
               [else '(#:from #:gas #:errors #:provider)])))
+
+(define (call-keywords mutability)
+  (in-order (if (eq? mutability 'payable)
+                all-keywords
+                (function-keywords 'view))))
 
 (define (deploy-keywords payable?)
   (in-order (if payable?
