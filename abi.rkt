@@ -30,6 +30,8 @@
           [abi-encode (-> (listof abi-type-spec/c) list? bytes?)]
           [abi-encode-packed (-> (listof abi-type-spec/c) list? bytes?)]
           [encode-call (->* (abi-signature-spec/c) #:rest list? bytes?)]
+          [abi-value->named (-> (or/c abi-parameter? abi-event-parameter?) any/c any/c)]
+          [abi-result->named (->* (abi-function?) #:rest list? any)]
           [abi-decode (-> (listof abi-type-spec/c) bytes? list?)]
           [decode-result (-> abi-signature-spec/c bytes? list?)]
           [decode-call (-> abi-signature-spec/c bytes? list?)]
@@ -117,6 +119,9 @@
 
 (define/who (abi-encode who types vs)
   (encode-arguments who (types/who who types) vs))
+
+(define (abi-value->named _p _v) (error 'abi-value->named "not implemented"))
+(define (abi-result->named _f . _vs) (error 'abi-result->named "not implemented"))
 
 (define (packable? t)
   (match t

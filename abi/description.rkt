@@ -18,6 +18,8 @@
   [abi-parameter? (-> any/c boolean?)]
   [abi-parameter-name (-> abi-parameter? (or/c #f string?))]
   [abi-parameter-type (-> abi-parameter? abi-type?)]
+  [abi-parameter-components (-> abi-parameter? (listof abi-parameter?))]
+  [abi-event-parameter-components (-> abi-event-parameter? (listof abi-parameter?))]
 
   [abi-function (->* (abi-identifier/c (listof parameter-spec/c) (listof parameter-spec/c))
                      (function-mutability/c)
@@ -88,6 +90,9 @@
   (flat-named-contract 'signature-key/c (or/c symbol? string? abi-signature?)))
 
 (define event-key/c (flat-named-contract 'event-key/c (or/c symbol? string? abi-event?)))
+
+(define (abi-parameter-components _p) (error 'abi-parameter-components "not implemented"))
+(define (abi-event-parameter-components _p) (error 'abi-event-parameter-components "not implemented"))
 
 (define (abi-parameter name type)
   (abi-parameter/who 'abi-parameter name type))

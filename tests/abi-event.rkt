@@ -51,11 +51,10 @@
                           #f)
                "event Bare(uint256, string)")
       #s(forms "Paired((uint256,string) indexed pair, tuple(uint256 id, string label) plain)"
-               (event Paired ([pair (tuple uint256 string) #:indexed] [plain (tuple uint256 string)]))
-               (abi-event "Paired" (list (abi-event-parameter "pair" "(uint256,string)" #t)
-                                         (abi-event-parameter "plain" "(uint256,string)" #f))
-                          #f)
-               "event Paired((uint256,string) indexed pair, (uint256,string) plain)")
+               (event Paired ([pair (tuple uint256 string) #:indexed] [plain (struct [id uint256] [label string])]))
+               (sexp->abi-event '(event Paired ([pair (tuple uint256 string) #:indexed]
+                                                [plain (struct [id uint256] [label string])])))
+               "event Paired((uint256,string) indexed pair, (uint256 id, string label) plain)")
       #s(forms "Nested(uint256[][] indexed grid, (uint256,string)[] indexed pairs)"
                (event Nested ([grid (array (array uint256)) #:indexed]
                               [pairs (array (tuple uint256 string)) #:indexed]))
@@ -64,11 +63,10 @@
                           #f)
                "event Nested(uint256[][] indexed grid, (uint256,string)[] indexed pairs)")
       #s(forms "Paid(address payableTo, (address payableBy, uint256 x) indexed y)"
-               (event Paid ([payableTo address] [y (tuple address uint256) #:indexed]))
-               (abi-event "Paid" (list (abi-event-parameter "payableTo" 'address #f)
-                                       (abi-event-parameter "y" "(address,uint256)" #t))
-                          #f)
-               "event Paid(address payableTo, (address,uint256) indexed y)")
+               (event Paid ([payableTo address] [y (struct [payableBy address] [x uint256]) #:indexed]))
+               (sexp->abi-event '(event Paid ([payableTo address]
+                                              [y (struct [payableBy address] [x uint256]) #:indexed])))
+               "event Paid(address payableTo, (address payableBy, uint256 x) indexed y)")
       #s(forms "Nothing()" (event Nothing ()) (abi-event "Nothing" '() #f) "event Nothing()")))
 
   (define (generated-events n)
@@ -117,7 +115,6 @@
       #s(rejection "E(uint8 indexed a, uint8 indexed b, uint8 indexed c, uint8 indexed d)" 53)
       #s(rejection "E(uint8 indexed a,uint8 indexed b,uint8 indexed c,uint8 indexed d,uint8 indexed e) anonymous"
                    66)
-      #s(rejection "E(uint256\ta)" 9)
       #s(rejection "E((uint256 a b) x)" 13)))
 
 

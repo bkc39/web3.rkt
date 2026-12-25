@@ -36,6 +36,7 @@
   [event-log-event (-> event-log? abi-event?)]
   [event-log-name (-> event-log? string?)]
   [event-log-arguments (-> event-log? list?)]
+  [event-log-ref/named (->i ([el event-log?] [key (el) (event-log-key/c el)]) [_ any/c])]
   [event-log-ref (->i ([el event-log?] [key (el) (event-log-key/c el)]) [_ any/c])]))
 
 (define topic-positions/c
@@ -178,6 +179,8 @@
 
 (define (event-log-name el)
   (abi-event-name (event-log-event el)))
+
+(define (event-log-ref/named _el _key) (error 'event-log-ref/named "not implemented"))
 
 (define (event-log-ref el key)
   (list-ref (event-log-arguments el) (parameter-index (event-log-event el) key)))

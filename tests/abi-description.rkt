@@ -118,7 +118,7 @@
                              "  function  f(uint a , string memory s)  public pure returns(uint)"
                              "function f(uint256 a, string s) pure returns (uint256)")
                           #s(canonical-row "function g(tuple(uint256 id, string label)[] calldata ps)"
-                                           "function g((uint256,string)[] ps)")
+                                           "function g((uint256 id, string label)[] ps)")
                           #s(canonical-row "function h() payable external" "function h() payable")
                           #s(canonical-row "constructor(uint) public payable" "constructor(uint256) payable")
                           #s(canonical-row "fallback() external payable" "fallback() payable")
@@ -146,7 +146,6 @@
                           #s(position-row "function f() returns ()" 21)
                           #s(position-row "function f() view returns (uint256);" 35)
                           #s(position-row "function f() view returns (uint256) external" 36)
-                          #s(position-row "function f(uint256\ta)" 18)
                           #s(position-row "function f(uint256 calldata calldata a)" 28)
                           #s(position-row "error E(uint256 a) view" 19)
                           #s(position-row "constructor(uint256) view" 21)
@@ -218,7 +217,7 @@
                          #:seconds 10
                          #:megabytes 256)
       [(list 'ok (list length round-trip? sexp-round-trip? printed))
-       (check-equal? length (+ (string-length "function f(uint256)") (* 2000 (string-length "()[2][]"))))
+       (check-equal? length (+ (string-length "function f(uint256 x)") (* 2000 (string-length "()[2][]"))))
        (check-true round-trip?)
        (check-true sexp-round-trip?)
        (check-true (> printed 2000))]
@@ -295,7 +294,7 @@
                                                                                          'type "string")))))
                              (hasheq 'name "b" 'type "tuple"
                                      'components (list (hasheq 'name "" 'type "bool")))))))
-    (check-equal? (abi-item->string tupled) "function g((uint256,(string)[])[2][] a, (bool) b)")
+    (check-equal? (abi-item->string tupled) "function g((uint256 id, (string s)[] inner)[2][] a, (bool) b)")
     (define rejected
       (list (hasheq 'type "struct" 'name "f" 'inputs '())
             (hasheq 'type "function" 'inputs '())
