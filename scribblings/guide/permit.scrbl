@@ -1,0 +1,248 @@
+#lang scribble/manual
+@(require "../utils.rkt")
+
+@title[#:tag "guide-permit"]{Permits}
+@(define ev (make-anvil-eval "guide-permit" #:directory permit-directory))
+
+A permit, @hyperlink["https://eips.ethereum.org/EIPS/eip-2612"]{ERC-2612}, is an allowance given by
+signature: the owner of some tokens signs who may spend how many of them, and until when.  Anyone
+can hand the signature to the token, so the owner sends no transaction and pays no fee.
+
+The examples run against a fresh anvil.  The token is web3's example
+@filepath{examples/contracts/Permit.sol}, and the code expects its artifact beside the program, as
+@filepath{Permit.json}.  The key is alice's, as in @secref["guide-keys"], and alice owns the
+token's supply.
+
+@examples[#:eval ev
+          #:label #f
+          (define-contract token #:file "Permit.json")
+          (define key
+            (hex-string->secret-key
+             "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"))
+          (define alice (secret-key->address key))
+          (match-define (list _ bob carol _ ...) (eth-accounts))
+          (define gold (token-deploy "Gold" 1000 #:from alice))]
+
+@section[#:tag "guide-permit-data"]{The Typed Data}
+
+What is signed is typed data: a message with named and typed fields.  ERC-2612 gives a permit's
+fields and their order.
+
+@examples[#:eval ev
+          #:label #f
+          (define permit-types
+            '((Permit [owner address]
+                      [spender address]
+                      [value uint256]
+                      [nonce uint256]
+                      [deadline uint256])))]
+
+A domain goes with the message and says which token on which chain it is for, so the signature is
+good nowhere else.  The nonce is the number of alice's permits the token has accepted, read from
+the token.  The deadline is in seconds since 1970, as a block's timestamp is; here it is an hour
+after the latest block.
+
+@examples[#:eval ev
+          #:label #f
+          (define deadline
+            (+ (block-timestamp (eth-get-block-by-number "latest")) 3600))
+          (define (alice-permit spender value)
+            (typed-data permit-types
+                        'Permit
+                        (hash 'name (token-name gold)
+                              'version "1"
+                              'chainId (eth-chain-id)
+                              'verifyingContract gold)
+                        (hash 'owner alice
+                              'spender spender
+                              'value value
+                              'nonce (token-nonces gold alice)
+                              'deadline deadline)))
+          (define permit (alice-permit bob 250))]
+
+A token gives the hash of its domain as @tt{DOMAIN_SEPARATOR}.  If the typed data's differs, a field
+of the domain is wrong, and the token would refuse the permit.
+
+@examples[#:eval ev
+          #:label #f
+          (equal? (typed-data-domain-separator permit)
+                  (token-domain-separator gold))]
+
+@section[#:tag "guide-permit-signing"]{Signing It}
+
+@racket[sign-typed-data] signs with a key what wallets sign: a hash of the domain and the message.
+
+@examples[#:eval ev
+          #:label #f
+          (bytes->hex-string (hash-typed-data permit))
+          (define sig (sign-typed-data key permit))]
+
+@racket[signer-sign-typed-data] signs with a signer.  Here the node signs, which holds alice's key
+too, and the signature is the same.
+
+@examples[#:eval ev
+          #:label #f
+          (equal? (signer-sign-typed-data (node-signer alice) permit) sig)]
+
+@racket[recover-typed-data-address] gives the address that signed this data.
+@racket[typed-data-signed-by?] checks for one address; alice signed nothing that gives bob 1000.
+
+@examples[#:eval ev
+          #:label #f
+          (recover-typed-data-address sig permit)
+          (typed-data-signed-by? sig permit alice)
+          (typed-data-signed-by? sig (alice-permit bob 1000) alice)]
+
+@section[#:tag "guide-permit-submitting"]{The Token Accepts It}
+
+The token's @tt{permit} takes the message's fields but the nonce, which it knows, and the
+signature as @tt{v}, @tt{r} and @tt{s}, the last two as 32 bytes each.  Bob submits the permit and
+pays the fee.
+
+@examples[#:eval ev
+          #:label #f
+          (define (submit data sig)
+            (define (field name)
+              (hash-ref (typed-data-message data) name))
+            (define rsv (signature->bytes sig))
+            (token-permit gold (field 'owner) (field 'spender)
+                          (field 'value) (field 'deadline)
+                          (signature-v sig)
+                          (subbytes rsv 0 32)
+                          (subbytes rsv 32 64)
+                          #:from bob))
+          (receipt-succeeded? (submit permit sig))
+          (token-allowance gold alice bob)
+          (token-nonces gold alice)]
+
+Now bob moves the tokens.
+
+@examples[#:eval ev
+          #:label #f
+          (receipt-succeeded?
+           (token-transfer-from gold alice bob 250 #:from bob))
+          (token-balance-of gold bob)]
+
+A permit is good once.  The token now expects a permit with nonce 1, and the signature is not
+alice's for that one.
+
+@examples[#:eval ev
+          #:label #f
+          (with-handlers ([exn:fail:web3:rpc:revert?
+                           (compose abi-revert-name exn->abi-revert)])
+            (submit permit sig))]
+
+@filepath{examples/18-permit.rkt} is the whole program.
+
+@section[#:tag "guide-permit-request"]{A Dapp's Request}
+
+A web page asks a wallet to sign with @tt{eth_signTypedData_v4}, whose typed data is JSON.
+@racket[jsexpr->typed-data] reads it once @racketmodname[json] has parsed the text.  This request
+would let carol spend all the gold alice will ever have.
+
+@examples[#:eval ev
+          #:label #f
+          (require json)
+          (define request
+            (jsexpr->string
+             (typed-data->jsexpr (alice-permit carol (sub1 (expt 2 256))))))
+          (define asked (jsexpr->typed-data (string->jsexpr request)))]
+
+web3 signs any typed data it is given, and compares the domain's @tt{chainId} with nothing.  So a
+program that signs what another one wrote first checks that it is what the program means to sign:
+a permit, for its token on its chain, with a spender and an amount it accepts.  Typed data holds
+addresses in checksum form, as @racket[eth-accounts] and the deployment gave them, so
+@racket[equal?] compares them.
+
+@examples[#:eval ev
+          #:label #f
+          (define (permit? data)
+            (and (eq? (typed-data-primary-type data) 'Permit)
+                 (equal? (encode-type (typed-data-types data) 'Permit)
+                         (encode-type permit-types 'Permit))))
+          (define (refusal data)
+            (define domain (typed-data-domain data))
+            (define message (typed-data-message data))
+            (cond
+              [(not (permit? data)) "not a permit"]
+              [(not (equal? (hash-ref domain 'verifyingContract #f) gold))
+               "another contract"]
+              [(not (equal? (hash-ref domain 'chainId #f) (eth-chain-id)))
+               "another chain"]
+              [(not (equal? (hash-ref message 'spender) bob))
+               "another spender"]
+              [(> (hash-ref message 'value) 250) "too much"]
+              [else #f]))
+          (refusal asked)
+          (refusal (alice-permit bob 1000))
+          (refusal (alice-permit bob 250))]
+
+@section[#:tag "guide-permit-usdc"]{USDC on a Copy of Mainnet}
+
+USDC takes permits too: its domain's name is @tt{USD Coin} and its version @tt{2}.  This program has
+it accept one on a local copy of mainnet, made as in @secref["guide-uniswap-swap"].
+@racket[permit-types] is as above.
+
+@racketblock[
+(define mainnet "https://ethereum-rpc.publicnode.com")
+(define usdc "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48")
+(define-contract usdc-token
+  "function nonces(address owner) view returns (uint256)"
+  "function allowance(address, address) view returns (uint256)"
+  "function DOMAIN_SEPARATOR() view returns (bytes32)"
+  (function permit ([owner address] [spender address]
+                    [value uint256] [deadline uint256]
+                    [v uint8] [r bytes32] [s bytes32])))
+(define key (generate-secret-key))
+(define owner (secret-key->address key))
+(define value (units->wei "1" 6))
+(with-anvil (#:args (list "--fork-url" mainnet))
+  (define spender (second (eth-accounts)))
+  (define deadline
+    (+ (block-timestamp (eth-get-block-by-number "latest")) 3600))
+  (define permit
+    (typed-data permit-types
+                'Permit
+                (hash 'name "USD Coin"
+                      'version "2"
+                      'chainId (eth-chain-id)
+                      'verifyingContract usdc)
+                (hash 'owner owner
+                      'spender spender
+                      'value value
+                      'nonce (usdc-token-nonces usdc owner)
+                      'deadline deadline)))
+  (define (print-state when)
+    (printf "~a: allowance ~a, nonce ~a\n" when
+            (usdc-token-allowance usdc owner spender)
+            (usdc-token-nonces usdc owner)))
+  (printf "chain ~a, the domain is USDC's: ~a\n" (eth-chain-id)
+          (equal? (typed-data-domain-separator permit)
+                  (usdc-token-domain-separator usdc)))
+  (print-state "before")
+  (define sig (sign-typed-data key permit))
+  (define rsv (signature->bytes sig))
+  (usdc-token-permit usdc owner spender value deadline
+                     (signature-v sig)
+                     (subbytes rsv 0 32)
+                     (subbytes rsv 32 64)
+                     #:from spender)
+  (print-state "after"))]
+
+It prints:
+
+@verbatim[#:indent 2]{
+chain 1, the domain is USDC's: #t
+before: allowance 0, nonce 0
+after: allowance 1000000, nonce 1
+}
+
+The owner is a new key, which can sign a permit because one needs no balance.  Alice's key would not
+do.  It is public, and on mainnet her account is delegated to a contract (EIP-7702), so it has code.
+USDC asks an owner with code whether a signature is good instead of recovering the signer, and
+refuses alice's.
+
+The copy keeps mainnet's chain id, so mainnet would accept this permit too, until its deadline.
+That does no harm here, as the owner holds nothing.
+
+@(close-eval ev)
