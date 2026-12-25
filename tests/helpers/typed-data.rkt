@@ -1,7 +1,8 @@
 #lang racket/base
 
 ;; Typed data (EIP-712): the EIP's example, USDC's permit, the recorded vectors, random documents,
-;; and the check of a refusal.  The generators know the declarations as s-expressions and never call web3/typed-data.
+;; and the check of a refusal.  The generators know the declarations as s-expressions and never call
+;; web3/typed-data.
 
 (require (only-in json string->jsexpr)
          racket/list

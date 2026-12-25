@@ -241,7 +241,15 @@
     (define over (types-of (+ 2 spare)))
     (check-over-limit 'hash-struct (lambda () (hash-struct over 'T '((7) 8))))
     (check-over-limit 'typed-data
-                      (lambda () (typed-data over 'T (hasheq 'name "D") '((7) 8)))))
+                      (lambda () (typed-data over 'T (hasheq 'name "D") '((7) 8))))
+    (define (with-domain types)
+      (cons '(EIP712Domain [name string]) types))
+    (check-equal? (hash-typed-data
+                   (typed-data (with-domain exact) 'T (hasheq 'name "D") '((7) 8)))
+                  (hash-typed-data td))
+    (check-over-limit 'typed-data
+                      (lambda ()
+                        (typed-data (with-domain over) 'T (hasheq 'name "D") '((7) 8)))))
 
   (test-case "encode-type has no limit"
     (define types (chain 2000))
@@ -255,8 +263,11 @@
   (test-case "struct types that the primary type does not reach do not count, and are kept"
     (define domain (hasheq 'name "D"))
     (define small '((T [a U]) (U [b uint8])))
-    (define td (typed-data (append (chain 2000) small) 'T domain '((1))))
+    (define (beside n)
+      (bounded (lambda () (typed-data (append (chain n) small) 'T domain '((1))))))
+    (define td (beside 2000))
     (check-equal? (hash-typed-data td) (hash-typed-data (typed-data small 'T domain '((1)))))
+    (check-equal? (hash-typed-data (beside 10000)) (hash-typed-data td))
     (define names (list* 'EIP712Domain 'T 'U (map car (chain 2000))))
     (check-equal? (map car (typed-data-types td)) (cons 'EIP712Domain (sort (cdr names) symbol<?)))
     (check-equal? (sort (hash-keys (hash-ref (typed-data->jsexpr td) 'types)) symbol<?)
@@ -264,7 +275,7 @@
     (check-equal? (jsexpr->typed-data (typed-data->jsexpr td)) td))
 
   (test-case "a struct type is hashed once, however many structs of it a message has"
-    (define long (string->symbol (make-string 20000 #\a)))
+    (define long (string->symbol (make-string 400000 #\a)))
     (check-pred bytes?
                 (bounded (lambda ()
                            (hash-typed-data
@@ -272,12 +283,13 @@
                                         (list (make-list 30000 '(1)))))))))
 
   (test-case "a struct type costs its own string, not the number of struct types"
-    (define leaves (for/list ([i (in-range 25000)]) (list (nth i))))
+    (define reached 25000)
+    (define leaves (for/list ([i (in-range (+ reached 100000))]) (list (nth i))))
     (define types
-      (cons (cons 'T (for/list ([leaf (in-list leaves)] [i (in-naturals)])
+      (cons (cons 'T (for/list ([leaf (in-list leaves)] [i (in-range reached)])
                        (list (string->symbol (format "f~a" i)) (car leaf))))
             leaves))
-    (check-pred bytes? (bounded (lambda () (hash-struct types 'T (map (lambda (_) #f) leaves))))))
+    (check-pred bytes? (bounded (lambda () (hash-struct types 'T (make-list reached #f))))))
 
   (test-case "the longest chain the limit takes is made and hashed, and one more is refused"
     ;; the declaration at i is in the type strings of the first i+1 struct types
