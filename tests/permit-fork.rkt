@@ -10,7 +10,8 @@
            racket/match
            rackunit
            web3
-           (only-in "canned-node.rkt" call-with-canned-node error-body result-body)
+           (only-in "canned-node.rkt"
+                    call-with-canned-node echo-id error-body requests-of result-body)
            (only-in "helpers/guide-program.rkt" guide-program-output substitute)
            (only-in "helpers/manual.rkt" manual-page-forms)
            (only-in "util.rkt" anvil-alice))
@@ -112,15 +113,34 @@
   (define usdc/weth "0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc")
   (define usdc "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48")
 
+  ;; A public node may answer the second read from a backend a few blocks behind the first one's.
   (define (latest-trade-block node)
-    (define head (eth-block-number #:provider node))
+    (define to (- (eth-block-number #:provider node) 5))
+    (define from (- to 99))
     (match (contract-logs usdc/weth pair-sync-event
-                          #:from-block (- head 99) #:to-block head #:provider node)
-      ['() head]
+                          #:from-block from #:to-block to #:provider node)
+      ['() (error 'latest-trade-block
+                  "the pair logged nothing in the 100 blocks from ~a to ~a: run the test again"
+                  from to)]
       [trades (log-block-number (last trades))]))
 
-  ;; anvil estimates at its clock's time, which starts at the forked block's.  Set back to it, the
-  ;; estimate is made at the time of the pair's trade however long the program took to get there.
+  (test-case "a range in which the pair logged nothing is an error, and ends before the head"
+    (call-with-canned-node
+     (list (echo-id "0x3e8") (echo-id '()))
+     (lambda (node seen)
+       (check-exn #rx"logged nothing in the 100 blocks from 896 to 995: run the test again"
+                  (lambda () (latest-trade-block node)))
+       (check-match (requests-of seen "eth_getLogs")
+                    (list (list (hash-table ('fromBlock "0x380") ('toBlock "0x3e3") _ ...)))))))
+
+  (test-case "replacing a form that the page does not have is an error that shows the form"
+    (check-equal? (substitute '((f (g 1)) (g 1)) '(g 1) '(h (g 1))) '((f (h (g 1))) (h (g 1))))
+    (check-exn #rx"the page no longer has \\(g 2\\)"
+               (lambda () (substitute '((f (g 1))) '(g 2) '(h)))))
+
+  ;; anvil estimates at its clock's time, which starts at the forked block's and runs on.  Set back
+  ;; once the program has read the block, it is nearly always still at the time of the pair's trade
+  ;; when the swap is estimated; a second later the estimate is enough.
   (define (started-at block forms)
     (substitute (substitute forms
                             '(list "--fork-url" mainnet)
@@ -139,7 +159,6 @@
     [(fork-problem fork-url) => fail]
     [else
      (define node (url->http-provider fork-url))
-     (define trade-block (latest-trade-block node))
      (define permit-program
        (cons (permit-types-definition) (manual-page-forms permit-page "racketblock")))
      (define swap-program
@@ -153,7 +172,8 @@
      (test-case "USDC accepts the permit and its spender moves the tokens, as the Guide shows"
        (check-equal? (fork-output permit-program) (shown-output)))
      (test-case "the permit's program prints the same from a block in which the pair traded"
-       (check-equal? (fork-output (started-at trade-block permit-program)) (shown-output)))
+       (check-equal? (fork-output (started-at (latest-trade-block node) permit-program))
+                     (shown-output)))
      (test-case "the permit's program prints the same when the buyer's code refuses ether"
        (define refuse-ether "0x5f5ffd")
        (check-equal? (fork-output (substitute permit-program
@@ -169,4 +189,5 @@
      (test-case "the Uniswap chapter's swap buys USDC on a fork"
        (check-swap-buys swap-program "latest"))
      (test-case "the Uniswap chapter's swap buys USDC from a block in which the pair traded"
-       (check-swap-buys (started-at trade-block swap-program) trade-block))]))
+       (define block (latest-trade-block node))
+       (check-swap-buys (started-at block swap-program) block))]))
