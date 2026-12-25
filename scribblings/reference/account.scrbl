@@ -144,11 +144,8 @@ accepted, as by @racket[recover-address].
 @tt{eth_signTypedData_v4}.  The JSON of a wallet's request is read with
 @racket[jsexpr->typed-data].
 
-Whatever @racket[data] says is signed, and a signature can be worth all of an account's tokens.
-Look at its @racket[typed-data-domain], its @racket[typed-data-primary-type] and its
-@racket[typed-data-message] when another program wrote it.  In particular its
-@racketresult[chainId], which wallets compare with the chain in use, is not compared with
-anything here.
+@racket[data] is signed as given.  Its @racketresult[chainId], which wallets compare with the chain
+in use, is not checked.
 
 @examples[#:eval account-eval
           (define vote
@@ -184,6 +181,7 @@ accepted, as by @racket[recover-address]; many contracts refuse one.
 Raised for a secret key that is zero or not less than @racket[secp256k1-order].}
 
 @defstruct*[(exn:fail:web3:signature exn:fail:web3) ()]{
-Raised for bytes that do not encode a signature, by @racket[sign-digest] for a signature
-whose recovery id Ethereum cannot encode, by @racket[signed-transaction], and by
-@racket[signer-sign-message] and @racket[signer-sign-typed-data] for a node's signature bytes.}
+Raised for bytes that do not encode a signature, by @racket[sign-digest],
+@racket[sign-message] and @racket[sign-typed-data] for a signature whose recovery id Ethereum
+cannot encode, by @racket[signed-transaction], and by @racket[signer-sign-message] and
+@racket[signer-sign-typed-data] for a node's signature bytes.}

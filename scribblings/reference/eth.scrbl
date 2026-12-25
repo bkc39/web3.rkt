@@ -261,8 +261,8 @@ that answers with an object gives its @racket['raw].  See @racket[transaction->j
                                  [#:provider provider (or/c #f provider?) (current-provider)])
          bytes?]{
 The node's EIP-712 signature of @racket[data], sent as @racket[typed-data->jsexpr] writes it, with
-an account it holds.  The node computes the digest: @racket[node-signer] requires 65 bytes and
-checks them against @racket[hash-typed-data].}
+an account it holds.  The node computes the digest: @racket[signer-sign-typed-data] with a
+@racket[node-signer] requires 65 bytes and checks them against @racket[hash-typed-data].}
 
 @defproc[(eth-get-transaction-by-hash
           [tx-hash #,hash-argument-contract]

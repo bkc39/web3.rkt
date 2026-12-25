@@ -62,8 +62,8 @@ does not hold, raise @racket[exn:fail:web3:rpc].
 
 A node computes the digest of typed data itself.  A signature of another digest than
 @racket[hash-typed-data]'s raises @racket[exn:fail:web3:signer], with the reason
-@racket['wrong-signer].  Anvil's is one when @racketresult[EIP712Domain] is declared in another
-order than the EIP's; a @racket[local-signer] signs such typed data.
+@racket['wrong-signer].  Anvil signs another digest when @racketresult[EIP712Domain] is declared in
+another order than the EIP's; a @racket[local-signer] signs such typed data.
 
 @examples[#:eval signer-eval
           (define node-account
