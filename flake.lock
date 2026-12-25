@@ -3,11 +3,11 @@
     "keccak-rkt": {
       "flake": false,
       "locked": {
-        "lastModified": 1753321502,
-        "narHash": "sha256-r3csAdIJGRYdcUniCtxYwcCgUOudnr6tEMa7mop6708=",
+        "lastModified": 1798155875,
+        "narHash": "sha256-qLdHZ7eAimvwXWGKHgVPCCaSWvn4eWIYz4w+qV2fygQ=",
         "owner": "bkc39",
         "repo": "keccak-rkt",
-        "rev": "b22d4297a62c06fcb3c8d2b6bb05f44e2ab353ce",
+        "rev": "f725ccb78cbd375e396d824fbebae12e04b913c1",
         "type": "github"
       },
       "original": {

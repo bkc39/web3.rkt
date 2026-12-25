@@ -38,10 +38,10 @@
           libsecp256k1-native = libsecp256k1-rkt.packages.${system}.native;
           libsecp256k1-file = "libsecp256k1${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
 
-          # casemate (ours) and crypto (keccak-rkt's build dep) with their
-          # non-distribution closure, as unpacked source trees so the
-          # sandboxed build installs them offline.  Bump outputHash when
-          # catalog versions or info.rkt deps change; the build prints it.
+          # casemate (ours) with its non-distribution closure, as unpacked
+          # source trees so the sandboxed build installs them offline.  Bump
+          # outputHash when catalog versions or info.rkt deps change; the
+          # build prints it.
           racket-deps = pkgs.stdenvNoCC.mkDerivation {
             name = "web3-racket-deps";
             dontUnpack = true;
@@ -53,7 +53,7 @@
               export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
               export GIT_SSL_CAINFO=$SSL_CERT_FILE
               mkdir -p "$PLTUSERHOME"
-              raco pkg install --batch --auto --no-setup --scope user casemate crypto
+              raco pkg install --batch --auto --no-setup --scope user casemate
               mapfile -t deps < <(racket -e \
                 '(require pkg/lib)(for ([p (installed-pkg-names #:scope (quote user))]) (displayln p))')
               raco pkg archive "$TMPDIR/archive" "''${deps[@]}"
@@ -68,10 +68,11 @@
             dontInstall = true;
             outputHashMode = "recursive";
             outputHashAlgo = "sha256";
-            outputHash = "sha256-G/zX3GNRH5RK7ROzmwqKIG7Lwx0R/NapfsvpkK+hpFQ=";
+            outputHash = "sha256-V93R1BmB1XdUsnM2MlT1XgjTiftKXLCHK0ZOhHKFUCM=";
           };
 
-          web3 = pkgs.stdenv.mkDerivation {
+          # No C compiler: nothing web3 installs builds one.
+          web3 = pkgs.stdenvNoCC.mkDerivation {
             pname = "web3";
             inherit version;
             src = pkgs.lib.cleanSource ./.;
@@ -82,7 +83,6 @@
               export PLTUSERHOME=$TMPDIR/racket-home
               mkdir -p "$HOME" "$PLTUSERHOME"
               raco pkg install --batch --copy --no-docs --no-setup --scope user ${racket-deps}/*/
-              # keccak-rkt compiles its C core at setup time.
               raco pkg install --batch --deps fail --no-setup --copy --scope user \
                 --name keccak ${keccak-rkt}
               raco pkg install --batch --deps fail --no-setup --copy --scope user \
@@ -93,7 +93,7 @@
               # Stages the Nix-built library; docs are built so web3's manual links resolve.
               LIBSECP256K1_NATIVE_LIB_PATH=${libsecp256k1-native} raco setup --pkgs libsecp256k1
               # Strict checks for web3 only, with its docs so their build deps
-              # count as used; keccak's doc-only deps look unused with --no-docs.
+              # count as used.
               raco setup --check-pkg-deps --unused-pkg-deps --pkgs web3
               runHook postBuild
             '';
