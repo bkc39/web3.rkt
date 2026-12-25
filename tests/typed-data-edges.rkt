@@ -144,9 +144,10 @@
                      (string-append "  given: " given)
                      "  at: domain")))
 
-  ;; Converting the digits is the yardstick, on any machine: a reader that converted them would
-  ;; take longer than that.
-  (test-case "a type with a million digits is refused without converting them"
+  ;; Converting the digits is the yardstick, on any machine.  What is ruled out is any walk over
+  ;; them: converting takes longer than that, and a pattern matched against each of them took
+  ;; about as long on Racket 8.8.
+  (test-case "a type with a million digits is refused without reading them"
     (define digits (make-string 1000000 #\7))
     (define converting (cpu-milliseconds (lambda () (string->number digits))))
     (for ([type (in-list (list (string-append "uint" digits)
@@ -157,8 +158,17 @@
          (lambda ()
            (check-pred exn:fail:web3:typed-data?
                        (raised (lambda () (jsexpr->typed-data (one type 1))))))))
-      (check-true (< (* 2 refusing) converting)
+      (check-true (< (* 20 refusing) converting)
                   (format "refusing ~a ms, converting ~a ms" refusing converting))))
+
+  (test-case "a size of more than 20 digits makes the string no type, whatever it names"
+    (for* ([name (in-list '("uint" "int" "uint8" "bool" "Nope"))]
+           [type (in-value (string-append name "[" (make-string 21 #\1) "]"))])
+      (check-refused (lambda () (jsexpr->typed-data (one type '())))
+                     '(types T 0)
+                     "jsexpr->typed-data: not a type"
+                     (format "  given: a string of ~a characters" (string-length type))
+                     "  at: types, T, field 0")))
 
   (test-case "time grows with the depth of an array's type, not with its square"
     (define (time-of n)

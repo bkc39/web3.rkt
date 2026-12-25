@@ -62,11 +62,19 @@
 
 (define array-length? (flat-contract-predicate abi-array-length/c))
 
-;; The end of the identifier that starts at index i of s, or #f.
+;; The end of the identifier that starts at index i of s, or #f.  A loop: Racket 8.8 takes
+;; seconds to match [A-Za-z0-9_$]* against a million characters.
 (define (identifier-end s i)
-  (match (regexp-match-positions #px"^[A-Za-z_$][A-Za-z0-9_$]*" s i)
-    [(list (cons _ end)) end]
-    [#f #f]))
+  (define n (string-length s))
+  (define (start? c)
+    (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (memv c '(#\_ #\$))))
+  (and (< i n)
+       (start? (string-ref s i))
+       (or (for/first ([j (in-range (add1 i) n)]
+                       #:unless (let ([c (string-ref s j)])
+                                  (or (start? c) (char<=? #\0 c #\9))))
+             j)
+           n)))
 
 (define abi-identifier/c
   (flat-named-contract 'abi-identifier/c

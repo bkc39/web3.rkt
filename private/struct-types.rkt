@@ -159,9 +159,11 @@
   (or (string=? s "")
       (and (regexp-match? #px"^[1-9][0-9]{0,19}$" s) (array-length? (string->number s)))))
 
+;; A name has at most 63 characters and a size at most 20 digits.  The pattern stops there, so a
+;; long string is refused without being walked.
 (define (string->type who s declared? rpath)
   (match s
-    [(pregexp #px"^([A-Za-z0-9_$:]*)((?:\\[[0-9]*\\])*)$" (list _ base suffixes))
+    [(pregexp #px"^([A-Za-z0-9_$:]{0,63})((?:\\[[0-9]{0,20}\\])*)$" (list _ base suffixes))
      (define texts (regexp-match* #rx"\\[([0-9]*)\\]" suffixes #:match-select cadr))
      (define sizes (and (andmap size-text? texts) (map string->number texts)))
      (named-type who base sizes declared? s rpath)]

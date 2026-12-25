@@ -27,6 +27,7 @@
                     address/c
                     argument-contract?
                     argument-list/c
+                    describe-value
                     hash-argument/c
                     one-or-more/c)
            web3/private/opaque
@@ -60,6 +61,16 @@
       (check-false (regexp-match? #rx"arguments[.][.][.]:" message) message)))
 
   (define one (wrap (opaque-> small/c any/c) (lambda (x) x)))
+
+  (test-case "a string has leading or trailing whitespace exactly when string-trim shortens it"
+    (for* ([k (in-range #x3100)]
+           #:unless (<= #xD800 k #xDFFF)
+           [c (in-value (integer->char k))]
+           [s (in-list (list (string c) (string c #\a) (string #\a c) (string #\a c #\a)))])
+      (check-equal? (string-suffix? (describe-value s) "whitespace")
+                    (not (equal? s (string-trim s)))
+                    (format "~s" s)))
+    (check-equal? (describe-value "") "a string of 0 characters"))
 
   (test-case "an opaque/c violation blames the caller and names only the kind of value"
     (for ([v (list "abc" " abc" "abc\n" #"abc" 5 'abc (integer->secret-key 7))]
