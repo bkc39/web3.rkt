@@ -51,7 +51,8 @@
          one-or-more/c
          ordinal
          raise-refusal
-         register-describer!)
+         register-describer!
+         shown)
 
 (define (describe-value v)
   (cond
