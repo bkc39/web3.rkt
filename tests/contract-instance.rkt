@@ -251,7 +251,7 @@
                         (refusal-row (lambda () (contract-logs instance 'Transfer
                                                                #:where (hasheq 'value 1)))
                                      (string-append "contract-logs: #:where names no indexed parameter"
-                                                    " of Transfer, or one twice: '#hasheq((value . 1))"))
+                                                    " of Transfer, or one twice: value"))
                         (refusal-row (lambda () (contract-logs instance 'Nope))
                                      "contract-logs: no event Nope in this ABI")))])
         (match-define (struct* refusal-row ([thunk thunk] [message message])) row)

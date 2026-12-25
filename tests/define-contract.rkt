@@ -288,7 +288,10 @@
                     "unknown modifier veiw; expected external, public, view, pure, payable or returns"
                     "veiw" 0)
       #s(syntax-row ("transfer(address,uint256)") "starts with function, event, error" "transfer" 0)
-      #s(syntax-row ("function f(uint256\ta)") "" "\"function f(uint256\\ta)\"" 0)
+      #s(syntax-row ("function f(uint7\ta)") "not an ABI type" "\"function f(uint7\\ta)\"" 0)
+      #s(syntax-row ("function f((uint256 id, uint7 x) p)") "not an ABI type" "uint7" 0)
+      #s(syntax-row ((function f ([p (struct [tuple uint256])]))) "not a parameter name" "tuple" 0)
+      #s(syntax-row ((function f ([p (struct [id uint7])]))) "not an ABI type" "uint7" 0)
       #s(syntax-row ((function f ([a uint7]))) "not an ABI type" "uint7" 0)
       #s(syntax-row ((function f () #:view #:pure)) "" "(function f () #:view #:pure)" 0)
       #s(syntax-row ((funktion f ())) "expected one of these literal symbols" "funktion" 0)
@@ -343,6 +346,9 @@ MESSAGE
     (define text
       (with-output-to-string
         (lambda () (pretty-write `(module m racket/base (require web3) ,@forms)))))
+    (expand-text text #:dir dir))
+
+  (define (expand-text text #:dir [dir #f])
     (define source (if dir (build-path dir "m.rkt") 'm))
     (when dir
       (call-with-output-file source #:exists 'truncate (lambda (out) (write-string text out))))
@@ -387,6 +393,12 @@ MESSAGE
                     (path->string (build-path dir "nope.json")))
       (define-values (e text) (expand-program '((define-contract "c" "function f()"))))
       (check-srcloc e text "\"c\"" 0 "expected identifier")))
+
+  (test-case "a mistake on a later line of a declaration is at its own line and column (#154)"
+    (define-values (e text)
+      (expand-text (string-append "(module m racket/base (require web3)\n  (define-contract c\n"
+                                  "    \"function f(\n       uint256 a,\n       uint7 b)\"))")))
+    (check-srcloc e text "uint7" 0 "define-contract: .*not an ABI type"))
 
   (test-case "misplaced, repeated and unknown clauses say what define-contract takes"
     (with-temporary-directory (dir)

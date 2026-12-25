@@ -12,9 +12,11 @@
          "abi/description.rkt"
          "abi/event-type.rkt"
          "abi/type.rkt"
+         (only-in (submod "abi/event-type.rkt" private) event-parameter-fields)
          (submod "abi/type.rkt" private)
          "address.rkt"
          "private/abi-decode.rkt"
+         (only-in "private/abi-item.rkt" abi-parameter-fields signature-fields)
          "private/exn.rkt"
          (only-in "private/hex.rkt" bytes->hex hex->bytes natural->bytes range->natural)
          "private/who.rkt")
@@ -30,6 +32,8 @@
           [abi-encode (-> (listof abi-type-spec/c) list? bytes?)]
           [abi-encode-packed (-> (listof abi-type-spec/c) list? bytes?)]
           [encode-call (->* (abi-signature-spec/c) #:rest list? bytes?)]
+          [abi-value->named (-> (or/c abi-parameter? abi-event-parameter?) any/c any/c)]
+          [abi-result->named (->* (abi-function?) #:rest list? any)]
           [abi-decode (-> (listof abi-type-spec/c) bytes? list?)]
           [decode-result (-> abi-signature-spec/c bytes? list?)]
           [decode-call (-> abi-signature-spec/c bytes? list?)]
@@ -107,16 +111,39 @@
           (values (cons encoded heads) tails offset))))
   (apply bytes-append (append (reverse heads) (reverse tails))))
 
-(define (encoding-failure ts vs)
-  (arguments-failure ts vs #:address-ok? address?))
+;; vs with every struct a list, or a mismatch.
+(define (encodable-values ts fieldss vs)
+  (positional-values ts fieldss vs #:address-ok? address?))
 
-(define (encode-arguments who ts vs)
-  (cond
-    [(encoding-failure ts vs) => (lambda (failure) (raise-abi-value-error who failure))]
-    [else (encode-sequence ts vs)]))
+(define (encodable-values/who who ts fieldss vs)
+  (match (encodable-values ts fieldss vs)
+    [(? mismatch? failure) (raise-abi-value-error who failure)]
+    [vs vs]))
 
 (define/who (abi-encode who types vs)
-  (encode-arguments who (types/who who types) vs))
+  (define ts (types/who who types))
+  (encode-sequence ts (encodable-values/who who ts (no-fields ts) vs)))
+
+;; vs as sig's inputs, whose structs may be by name when sig is an item.
+(define (encode-inputs who sig vs)
+  (define ts (abi-signature-inputs sig))
+  (encode-sequence ts (encodable-values/who who ts (signature-fields sig) vs)))
+
+(define (named-values/who who ts fieldss vs)
+  (map named-value ts fieldss (encodable-values/who who ts fieldss vs)))
+
+(define/who (abi-value->named who p v)
+  (define-values (t fields)
+    (if (abi-parameter? p)
+        (values (abi-parameter-type p) (abi-parameter-fields p))
+        (values (abi-event-parameter-type p) (event-parameter-fields p))))
+  (match-define (list named) (named-values/who who (list t) (list fields) (list v)))
+  named)
+
+(define/who (abi-result->named who f . vs)
+  (define ps (abi-function-returns f))
+  (apply values
+         (named-values/who who (map abi-parameter-type ps) (map abi-parameter-fields ps) vs)))
 
 (define (packable? t)
   (match t
@@ -139,18 +166,16 @@
 
 (define (abi-encode-packed types vs)
   (define ts (types/who 'abi-encode-packed types))
-  (cond
-    [(findf (negate packable?) ts)
-     => (lambda (t)
-          (raise-abi-type-error 'abi-encode-packed "not supported in packed encoding"
-                                (type->string t) #f))]
-    [(encoding-failure ts vs)
-     => (lambda (failure) (raise-abi-value-error 'abi-encode-packed failure))]
-    [else (apply bytes-append (map encode-packed ts vs))]))
+  (match (findf (negate packable?) ts)
+    [#f
+     (define checked (encodable-values/who 'abi-encode-packed ts (no-fields ts) vs))
+     (apply bytes-append (map encode-packed ts checked))]
+    [t (raise-abi-type-error 'abi-encode-packed "not supported in packed encoding"
+                             (type->string t) #f)]))
 
 (define/who (encode-call who signature . vs)
   (define sig (string->abi-signature/who who signature))
-  (bytes-append (signature-selector sig) (encode-arguments who (abi-signature-inputs sig) vs)))
+  (bytes-append (signature-selector sig) (encode-inputs who sig vs)))
 
 (define (string->abi-signature/who who signature)
   (if (string? signature) (string->signature who signature) signature))
@@ -191,8 +216,9 @@
   (cond
     [signature
      (define inputs (abi-signature-inputs signature))
-     (flat-named-contract `(arguments-of ,(abi-signature->string signature))
-                          (lambda (vs) (and (list? vs) (not (encoding-failure inputs vs)))))]
+     (define (inputs? vs)
+       (and (list? vs) (not (mismatch? (encodable-values inputs (no-fields inputs) vs)))))
+     (flat-named-contract `(arguments-of ,(abi-signature->string signature)) inputs?)]
     [else list?]))
 
 (define-module-boundary-contract checked-abi-revert raw-abi-revert
@@ -374,11 +400,13 @@
   (provide abi-decode/who
            abi-encode/who
            abi-value->display-string
+           abi-value->named/who
            check-error-signatures/who
            decode-result/who
+           encodable-values
            encode-call/who
+           encode-inputs
            encode-sequence
-           encoding-failure
            result-signature/who
            string->abi-signature/who))
 

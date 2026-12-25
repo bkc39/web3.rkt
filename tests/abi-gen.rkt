@@ -10,7 +10,8 @@
          (only-in web3/address address->checksum-string)
          "util.rkt")
 
-(provide noisy-jsexpr
+(provide name-fields
+         noisy-jsexpr
          random-abi-constructor
          random-abi-error
          random-abi-event
@@ -113,6 +114,32 @@
   '("a" "b" "c" "d" "e" "from" "to" "value" "owner" "spender" "id" "memo" "amount" "x_1" "Y"
     "payableTo" "indexedBy" "anonymousId" "eventId"))
 
+;; `array`, `struct` and `uint` prefixes are legal names that an s-expression
+;; or string reader could take for a type.
+(define field-names
+  '(id label fee tokenIn amountIn key array struct uint256Of to x_1 _y $z))
+
+(define (distinct-names prng n)
+  (for/fold ([names '()]) ([_ (in-range n)])
+    (cons (pick prng (filter (lambda (s) (not (memq s names))) field-names)) names)))
+
+;; type as an s-expression whose tuples have field names: all distinct when
+;; all? is true, otherwise sometimes none, some or repeated ones.
+(define (name-fields prng type #:all? [all? #f])
+  (let loop ([s (abi-type->sexp type)])
+    (match s
+      [(list-rest 'array e k) (list* 'array (loop e) k)]
+      [(cons 'tuple cs)
+       (define types (map loop cs))
+       (define names (distinct-names prng (length cs)))
+       (define (struct-of names) (cons 'struct (map list names types)))
+       (match (if all? 0 (random 6 prng))
+         [1 (cons 'tuple types)]
+         [2 (struct-of (cons (car names) (map (lambda (_) #f) (cdr names))))]
+         [3 (struct-of (map (lambda (_) (car names)) names))]
+         [_ (struct-of names)])]
+      [_ s])))
+
 ;; k distinct elements of xs, in their order in xs.
 (define (random-subset prng xs k)
   (let loop ([xs xs] [k k] [n (length xs)])
@@ -131,9 +158,13 @@
       (define free (filter (lambda (s) (not (member s names))) parameter-names))
       (cons (and (positive? (random 4 prng)) (pick prng free)) names)))
   (define indexed (random-subset prng types (random (add1 (min n (if anonymous? 4 3))) prng)))
-  (abi-event (random-identifier prng)
-             (map abi-event-parameter names types indexed)
-             anonymous?))
+  (sexp->abi-event
+   `(event ,(string->symbol (random-identifier prng))
+           ,(for/list ([name (in-list names)]
+                       [type (in-list types)]
+                       [indexed? (in-list indexed)])
+              `(,(and name (string->symbol name)) ,(name-fields prng type) ,@(if indexed? '(#:indexed) '())))
+           ,@(if anonymous? '(#:anonymous) '()))))
 
 (define name-starts '("get" "set" "balance" "safe" "transfer" "mint" "x" "on" "v2" "a" "uint256"))
 (define name-pieces '("Of" "URI" "For" "Token" "ERC20" "_init" "X" "2" "Max" "_" "Received" "b2"))
@@ -157,7 +188,7 @@
 (define (random-abi-parameter prng #:named? [named? #t] #:taken [taken '()] #:tuples? [tuples? #t])
   (define free (filter (lambda (s) (not (member s taken))) parameter-names))
   (abi-parameter (and named? (pair? free) (positive? (random 4 prng)) (pick prng free))
-                 (random-type prng tuples?)))
+                 (name-fields prng (random-type prng tuples?))))
 
 (define (random-parameters prng n taken tuples?)
   (for/fold ([ps '()] [taken taken] #:result (reverse ps))

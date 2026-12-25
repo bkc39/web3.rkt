@@ -59,6 +59,9 @@ transaction is mined.  Here alice sends bob 250.
 
 See @filepath{examples/08-contract-bindings.rkt}.
 
+A struct is given as a list of its fields or as a hash by field name, as @secref["abi-structs"] in
+the Reference shows.
+
 @section[#:tag "guide-reverts"]{Reverts}
 
 A contract that refuses a call reverts: it undoes its changes and gives back an error.  Before a

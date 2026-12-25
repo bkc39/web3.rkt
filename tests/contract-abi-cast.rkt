@@ -70,7 +70,7 @@
                                   (contract-abi-functions (random-contract-abi prng #:cast-safe? #t))))
                        200)))
        (for ([f (in-list functions)])
-         (check-equal? (run-cast "sig" "--" (abi-item->string f))
+         (check-equal? (run-cast "sig" "--" (abi-signature->string f))
                        (bytes->hex-string (function-selector f))
                        (abi-item->string f))))
 

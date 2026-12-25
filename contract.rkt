@@ -8,12 +8,13 @@
          syntax/parse/define
          "abi.rkt"
          (submod "abi/description.rkt" private)
-         (only-in (submod "abi/event.rkt" internal) event-where/c)
+         (only-in (submod "abi/event.rkt" internal) no-where/c where-failure)
          (only-in (submod "abi/event-type.rkt" private) spec->abi-event/who)
          "address.rkt"
          (only-in "private/address.rkt" digest->address)
          (only-in "eth/receipt.rkt" receipt?)
          "event.rkt"
+         (only-in (submod "event.rkt" internal) log-filter/who ordered-range?)
          (only-in "rlp.rkt" natural->rlp-scalar rlp-encode)
          "rpc.rkt"
          "private/abi-json.rkt"
@@ -64,6 +65,8 @@
                  #:to-block [to block-param/c]
                  #:chunk [chunk (or/c #f exact-positive-integer?)]
                  #:provider [provider provider/c])
+                #:pre/name (from to) "#:from-block is after #:to-block"
+                (ordered-range? from to)
                 [_ (listof log?)])]
           [deploy-contract-instance
            (->i ([d deployable-abi/c])
@@ -128,8 +131,6 @@
 
 (define (supplied? v)
   (not (unsupplied-arg? v)))
-
-(define no-where/c (flat-named-contract 'no-where/c (lambda (v) (and (hash? v) (hash-empty? v)))))
 
 (define (where/c event)
   (if (and (supplied? event) event) hash? no-where/c))
@@ -276,9 +277,9 @@
                            #:chunk [chunk #f]
                            #:provider [provider unset])
   (define e (and event (target-event who target event)))
-  (when (and e (not ((flat-contract-predicate (event-where/c who e)) where)))
-    (raise-abi-error who "#:where names no indexed parameter of ~a, or one twice: ~e"
-                     (abi-event-name e) where))
+  (define why (and e (where-failure e where)))
+  (when why
+    (raise-abi-error who "#:where ~a" why))
   (define-values (address events node)
     (match target
       [(struct* contract-instance-struct ([abi d] [address address] [provider p]))
@@ -286,7 +287,12 @@
                (if e (list e) (contract-abi-events d))
                (given provider (lambda () (or p (current-provider)))))]
       [_ (values target (if e (list e) '()) (given provider current-provider))]))
-  (get-logs (log-filter #:address address #:event e #:where where #:from-block from #:to-block to)
+  (get-logs (log-filter/who who
+                            #:address address
+                            #:event e
+                            #:where where
+                            #:from-block from
+                            #:to-block to)
             #:events events
             #:chunk chunk
             #:provider node))
