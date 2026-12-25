@@ -5,10 +5,11 @@
 
 (module+ test
   (require (only-in racket/list make-list)
-           (only-in racket/string string-append* string-prefix? string-split)
+           (only-in racket/string string-append* string-prefix?)
            rackunit
            web3
            (only-in "bounded.rkt" cpu-milliseconds)
+           (only-in "helpers/typed-data.rkt" check-refused)
            (only-in "util.rkt" raised))
 
   (define (field name type) (hasheq 'name name 'type type))
@@ -18,12 +19,6 @@
 
   (define (one type value)
     (document (hasheq 'T (list (field "x" type))) (hasheq 'x value)))
-
-  (define (check-refused thunk path . lines)
-    (define e (raised thunk))
-    (check-pred exn:fail:web3:typed-data? e (format "~s" lines))
-    (check-equal? (string-split (exn-message e) "\n") lines)
-    (check-equal? (exn:fail:web3:typed-data-path e) path))
 
   (test-case "of what is wrong with a type, the alias is said first, then the form, then the name"
     (define at "  at: types, T, field 0")

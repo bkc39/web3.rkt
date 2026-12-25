@@ -1,18 +1,23 @@
 #lang racket/base
 
-;; Typed data (EIP-712): the EIP's example, USDC's permit, the recorded vectors, and random
-;; documents.  The generators know the declarations as s-expressions and never call web3/typed-data.
+;; Typed data (EIP-712): the EIP's example, USDC's permit, the recorded vectors, random documents,
+;; and the check of a refusal.  The generators know the declarations as s-expressions and never call web3/typed-data.
 
 (require (only-in json string->jsexpr)
          racket/list
          racket/match
          racket/port
          racket/runtime-path
+         (only-in racket/string string-split)
+         rackunit
          (only-in web3/address address->checksum-string)
          (only-in web3/rpc bytes->hex-string)
+         (only-in web3/typed-data exn:fail:web3:typed-data-path exn:fail:web3:typed-data?)
          "../util.rkt")
 
 (provide (struct-out vector-row)
+         check-refused
+         json-of
          mail-domain
          mail-json
          mail-message
@@ -26,6 +31,20 @@
          vector-header
          vector-named
          vector-rows)
+
+;; thunk raises exn:fail:web3:typed-data with this path and these lines and no others.
+(define (check-refused thunk path . lines)
+  (define e (raised thunk))
+  (check-pred exn:fail:web3:typed-data? e (first lines))
+  (when (exn:fail:web3:typed-data? e)
+    (check-equal? (string-split (exn-message e) "\n") lines)
+    (check-equal? (exn:fail:web3:typed-data-path e) path (first lines))))
+
+(define (json-of type v #:types [types (hasheq)])
+  (hasheq 'types (hash-set types 'T (list (hasheq 'name "x" 'type type)))
+          'primaryType "T"
+          'domain (hasheq 'name "D")
+          'message (hasheq 'x v)))
 
 (define mail-types
   '((Mail [from Person] [to Person] [contents string])
