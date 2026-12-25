@@ -8,7 +8,6 @@
                      "binding-rules.rkt"
                      "define-contract.rkt")
          racket/contract/base
-         (only-in racket/match match)
          syntax/parse/define
          "../abi.rkt"
          (only-in (submod "../abi/description.rkt" private) bytecode/c)
@@ -92,11 +91,12 @@
                                 (current-continuation-marks))))
     (values kw v)))
 
-(define (function-procedure name d indices)
+(define (function-procedure name d indices #:call? call?)
   (define items (contract-abi-items d))
   (define functions (for/list ([k (in-list indices)]) (list-ref items k)))
   (define errors (contract-abi-errors d))
   (define what (abi-signature-name (car functions)))
+  (define keywords-of (if call? call-keywords function-keywords))
   (define (inputs f)
     (length (abi-signature-inputs f)))
   (define (run kws kw-args positional)
@@ -105,22 +105,22 @@
     (unless f
       (raise-arity name (arity-message what (map inputs functions) given)))
     (define mutability (abi-function-state-mutability f))
-    (define opts (options name what mutability (function-keywords mutability) kws kw-args))
+    (define opts (options name what mutability (keywords-of mutability) kws kw-args))
     (define (opt kw default)
       (hash-ref opts kw default))
     (define address (car positional))
     (define args (cdr positional))
     (define all-errors (append errors (opt '#:errors '())))
-    (match mutability
-      [(or 'view 'pure)
+    (cond
+      [(or call? (memq mutability '(view pure)))
        (call-function name address f args
                       #:from (opt '#:from current-account)
-                      #:value 0
+                      #:value (opt '#:value 0)
                       #:gas (opt '#:gas #f)
                       #:block (opt '#:block "latest")
                       #:errors all-errors
                       #:provider (opt '#:provider current-provider))]
-      [_
+      [else
        (send-function name address f args
                       #:from (opt '#:from current-account)
                       #:value (opt '#:value 0)
@@ -129,11 +129,6 @@
                       #:provider (opt '#:provider current-provider))]))
   (procedure-rename (make-keyword-procedure (lambda (kws kw-args . positional)
                                               (run kws kw-args positional)))
-                    name))
-
-(define (call-procedure name _d _indices)
-  (procedure-rename (make-keyword-procedure (lambda (_kws _kw-args . _positional)
-                                              (error name "not implemented")))
                     name))
 
 (define (deploy-procedure name d)
@@ -196,7 +191,7 @@
          (for/list ([f (in-list functions)])
            (overload (length (abi-function-parameters f)) (abi-function-state-mutability f))))
        (define call? (eq? (binding-kind b) 'call))
-       #`(define-bound #,id (#,(if call? #'call-procedure #'function-procedure) '#,id #,abi '#,indices)
+       #`(define-bound #,id (function-procedure '#,id #,abi '#,indices #:call? #,call?)
            #,(procedure-contract
               (function-keyword-union overloads (if call? call-keywords function-keywords)))
            #,(abi-signature-name (car functions)) #,overloads #,(binding-kind b))])))

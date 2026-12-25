@@ -375,6 +375,8 @@
 (define (binding-label b items)
   (match b
     [(struct* binding ([kind 'deploy])) "the deployment"]
+    [(struct* binding ([kind 'call] [indices (cons i _)]))
+     (format "~a's call procedure" (abi-signature-name (list-ref items i)))]
     [(struct* binding ([kind 'event] [indices i]))
      (format "event ~a" (abi-event-name (list-ref items i)))]
     [(struct* binding ([indices (cons i _)])) (abi-signature-name (list-ref items i))]))
@@ -481,9 +483,10 @@
      (arity-message what (map overload-arity overloads) given #:deploy? deploy?)
      #:do [(define mutability (overload-mutability chosen))
            (define allowed
-             (if deploy?
-                 (deploy-keywords (eq? mutability 'payable))
-                 (function-keywords mutability)))]
+             (case kind
+               [(deploy) (deploy-keywords (eq? mutability 'payable))]
+               [(call) (call-keywords mutability)]
+               [else (function-keywords mutability)]))]
      (for ([kw (in-list keywords)]
            #:unless (memq (syntax-e kw) allowed))
        (refuse kw (keyword-message (if deploy? "the constructor" what)
@@ -501,6 +504,5 @@
        (raise-syntax-error (bound-procedure-info-name self) "cannot mutate a bound procedure" stx)]
       [_:id reference]
       [(_ . args)
-       (unless (eq? (bound-procedure-info-kind self) 'call)
-         (check-application self stx))
+       (check-application self stx)
        (datum->syntax stx (cons reference #'args) stx stx)])))
