@@ -240,15 +240,23 @@
 
   ;; A quadratic part half as large as the linear part makes a shallow trip
   ;; cost 1.5 trips.  `depth-ratio` times as deep, that half is `depth-ratio`
-  ;; squared times as large.
+  ;; squared times as large.  The linear side is timed before and after the
+  ;; other and the least kept, so a change in the machine's load cannot
+  ;; lengthen it alone.
   (test-case "the comparison refuses work with a quadratic part half as large as its linear part"
     (match (call-bounded (lambda ()
-                           (list (cpu-milliseconds
-                                  (lambda () (round-trips shallow (* 3/2 depth-ratio))))
-                                 (cpu-milliseconds
-                                  (lambda ()
-                                    (round-trips deep 1)
-                                    (round-trips shallow (* 1/2 depth-ratio depth-ratio))))))
+                           (define (milliseconds thunk)
+                             (collect-garbage)
+                             (cpu-milliseconds thunk))
+                           (define (linear-side)
+                             (round-trips shallow (* 3/2 depth-ratio)))
+                           (define before (milliseconds linear-side))
+                           (define quadratic-side
+                             (milliseconds
+                              (lambda ()
+                                (round-trips deep 1)
+                                (round-trips shallow (* 1/2 depth-ratio depth-ratio)))))
+                           (list (min before (milliseconds linear-side)) quadratic-side))
                          #:seconds 30
                          #:megabytes 512)
       [(list 'ok (list shallow-trips one-deep))
