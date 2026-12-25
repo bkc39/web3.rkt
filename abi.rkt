@@ -14,10 +14,11 @@
          "abi/type.rkt"
          (only-in (submod "abi/event-type.rkt" private) event-parameter-fields)
          (submod "abi/type.rkt" private)
-         "address.rkt"
+         (only-in "address.rkt" address->checksum-string address?)
          "private/abi-decode.rkt"
          (only-in "private/abi-item.rkt" abi-parameter-fields signature-fields)
          (only-in "private/abi-word.rkt" atomic->word)
+         (only-in "private/address.rkt" address->bytes)
          "private/exn.rkt"
          (only-in "private/hex.rkt" bytes->hex hex->bytes natural->bytes range->natural)
          "private/who.rkt")
