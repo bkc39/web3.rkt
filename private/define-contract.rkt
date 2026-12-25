@@ -13,8 +13,8 @@
                   abi-event-parameter/fields parameters-failure)
          "../abi/type.rkt"
          (only-in (submod "../abi/type.rkt" private)
-                  array-length? elementary elementary-failure identifier-end string->signature
-                  tuple-fields)
+                  array-length? elementary elementary-failure identifier-end no-fields
+                  string->signature tuple-fields)
          (only-in "abi-item.rkt"
                   constructor-item duplicate-index error-item function-item identifier?
                   parameter-name? raw-abi-fallback raw-abi-parameter raw-abi-receive
@@ -68,8 +68,7 @@
            #:attr fields (attribute e.fields))
   (pattern ((~datum tuple) c:abi-type-sexp ...+)
            #:attr type (abi-tuple (attribute c.type))
-           #:attr fields (tuple-fields (map (lambda (_) #f) (attribute c.type))
-                                       (attribute c.fields)))
+           #:attr fields (tuple-fields (no-fields (attribute c.type)) (attribute c.fields)))
   (pattern ((~datum struct) f:struct-field ...+)
            #:attr type (abi-tuple (attribute f.type))
            #:attr fields (tuple-fields (attribute f.name) (attribute f.fields))))

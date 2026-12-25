@@ -38,12 +38,6 @@
 (define identifier? (flat-contract-predicate abi-identifier/c))
 (define parameter-name? (flat-contract-predicate abi-parameter-name/c))
 
-(define ((constructor-writer name fields) v port _mode)
-  (fprintf port "(~a" name)
-  (for ([field (in-list (fields v))])
-    (fprintf port " ~v" field))
-  (fprintf port ")"))
-
 ;; fields are the type's, as abi/type.rkt has them.
 (struct abi-parameter (name type fields) #:transparent
   #:name abi-parameter-struct
@@ -138,7 +132,7 @@
          (struct* abi-error-struct ([parameters ps]))
          (struct* abi-constructor-struct ([parameters ps])))
      (map abi-parameter-fields ps)]
-    [_ (map (lambda (_) #f) (abi-signature-inputs sig))]))
+    [_ (no-fields (abi-signature-inputs sig))]))
 
 (define (duplicate-index names)
   (let loop ([names names] [i 0] [seen '()])

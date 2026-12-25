@@ -170,7 +170,6 @@
     (raise-abi-type-error who reason j #f))
   (define (field h key)
     (hash-ref h key missing))
-  ;; The type of p and its fields.
   (define (json-type p)
     (define components (field p 'components))
     (match (field p 'type)

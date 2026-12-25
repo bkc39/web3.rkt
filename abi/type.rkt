@@ -1,7 +1,7 @@
 #lang racket/base
 
 (require racket/contract/base
-         (only-in racket/list check-duplicates index-of make-list range)
+         (only-in racket/list check-duplicates index-of make-list partition range)
          (only-in racket/match match match* match-define struct*)
          (only-in racket/string string-join)
          "../private/exn.rkt"
@@ -106,7 +106,9 @@
   (and (or (ormap values names) (ormap values fields))
        (map cons names fields)))
 
-;; The names and the fields of each of a tuple's n components.
+(define (no-fields ts)
+  (make-list (length ts) #f))
+
 (define (component-names fields n)
   (if fields (map car fields) (make-list n #f)))
 
@@ -123,38 +125,45 @@
 
 (define (field-name? key)
   (and (symbol? key)
+       (symbol-interned? key)
        (regexp-match? #px"^[A-Za-z_$][A-Za-z0-9_$]{0,62}$" (symbol->string key))))
 
-(define (counted n one more)
-  (if (= n 1) (format "1 ~a" one) (format "~a ~a" n more)))
+(define (names-text names)
+  (string-join (map symbol->string names) ", "))
 
 (define (listed what names)
-  (format "~a field~a: ~a" what (if (null? (cdr names)) "" "s")
-          (string-join (map symbol->string names) ", ")))
+  (format "~a field~a: ~a" what (if (null? (cdr names)) "" "s") (names-text names)))
 
-;; Why the keys of h are not exactly names, distinct symbols, or #f.  A key
-;; that is not a field name may be data, so it is counted and never shown.
+;; keys, a non-empty list, in words: the names, sorted, as shown writes them,
+;; and a count of the others.  A key that is not a name may be data, so it is
+;; never shown.
+(define (keys-text keys noun shown)
+  (define-values (names others) (partition field-name? keys))
+  (define counted
+    (match (length others)
+      [0 #f]
+      [1 (format "1 key that is not a ~a name" noun)]
+      [n (format "~a keys that are not ~a names" n noun)]))
+  (string-join
+   (filter values (list (and (pair? names) (shown (sort names symbol<?))) counted))
+   " and "))
+
+;; Why the keys of h are not exactly names, distinct symbols, or #f.
 (define (keys-failure names h)
   (define expected (for/hasheq ([name (in-list names)]) (values name #t)))
   (define missing (filter (lambda (name) (not (hash-has-key? h name))) names))
   (define extra (for/list ([key (in-hash-keys h)] #:unless (hash-ref expected key #f)) key))
-  (define unknown (sort (filter field-name? extra) symbol<?))
-  (define others (- (length extra) (length unknown)))
-  (define other-keys
-    (and (positive? others)
-         (counted others "key that is not a field name" "keys that are not field names")))
-  (define unknowns
-    (match* (unknown other-keys)
-      [('() _) other-keys]
-      [(_ #f) (listed "unknown" unknown)]
-      [(_ _) (format "~a and ~a" (listed "unknown" unknown) other-keys)]))
   (define parts
-    (filter values (list (and (pair? missing) (listed "missing" missing)) unknowns)))
+    (filter values
+            (list (and (pair? missing) (listed "missing" missing))
+                  (and (pair? extra)
+                       (keys-text extra "field" (lambda (names) (listed "unknown" names)))))))
   (and (pair? parts) (string-join parts "; ")))
 
 ;;;; errors
 
-;; Whether printing v would print a hash.
+;; Whether v is or holds a hash, whose values may be data: an error must not
+;; print it.
 (define (holds-hash? v)
   (define seen (make-hasheq))
   (define (new? v)
@@ -191,7 +200,7 @@
   (raise (exn:fail:web3:abi:value
           (string-append
            (format "~a: ~a\n  type: ~a" who reason (type-label type))
-           (if names (format "\n  fields: ~a" (string-join (map symbol->string names) ", ")) "")
+           (if names (format "\n  fields: ~a" (names-text names)) "")
            (if (holds-hash? value) "" (format "\n  value: ~e" value))
            (format "\n  at: ~a" (steps-label steps)))
           (current-continuation-marks)
@@ -369,7 +378,7 @@
       [(list 'tuple es ..1)
        (define-values (ts fieldss)
          (for/lists (ts fieldss) ([e (in-list es)]) (loop e)))
-       (values (abi-tuple ts) (tuple-fields (map (lambda (_) #f) ts) fieldss))]
+       (values (abi-tuple ts) (tuple-fields (no-fields ts) fieldss))]
       [(list 'struct fs ..1)
        #:when name?
        (define-values (names ts fieldss)
@@ -378,7 +387,6 @@
       [_ (fail "not an ABI type" v)]))
   (loop v))
 
-;; The type spec is or describes, and its fields.
 (define (type+fields who spec name?)
   (cond
     [(abi-type? spec) (values spec #f)]
@@ -504,7 +512,7 @@
     [((struct* abi-bytes ()) _) (and (not (bytes? v)) "expected a byte string")]
     [((struct* abi-string ()) _) (and (not (string? v)) "expected a string")]))
 
-(define (list-of n)
+(define (list-length-reason n)
   (format "expected a list of ~a values" n))
 
 ;; vs as values of ts with every struct a list, or the mismatch of the first
@@ -516,7 +524,7 @@
         (return (mismatch reason t v (reverse rsteps) names)))
       (define (elements e k)
         (unless (and (list? v) (or (not k) (= (length v) k)))
-          (fail (if k (list-of k) "expected a list")))
+          (fail (if k (list-length-reason k) "expected a list")))
         (for/list ([x (in-list v)] [i (in-naturals)])
           (value e fields x (cons i rsteps))))
       (define (components cs)
@@ -525,16 +533,15 @@
         (define-values (xs steps)
           (cond
             [(hash? v)
-             (define unusable (names-failure names))
-             (when unusable
-               (fail (format "~a: ~a" (list-of n) unusable)))
-             (define bad-keys (keys-failure names v))
-             (when bad-keys
-               (fail bad-keys #:names names))
-             (values (for/list ([name (in-list names)]) (hash-ref v name))
-                     (for/list ([name (in-list names)] [i (in-naturals)]) (cons i name)))]
+             (cond
+               [(names-failure names)
+                => (lambda (why) (fail (format "~a: ~a" (list-length-reason n) why)))]
+               [(keys-failure names v) => (lambda (why) (fail why #:names names))]
+               [else
+                (values (for/list ([name (in-list names)]) (hash-ref v name))
+                        (for/list ([name (in-list names)] [i (in-naturals)]) (cons i name)))])]
             [(and (list? v) (= (length v) n)) (values v (range n))]
-            [else (fail (list-of n))]))
+            [else (fail (list-length-reason n))]))
         (for/list ([c (in-list cs)]
                    [fields (in-list (component-fields fields n))]
                    [x (in-list xs)]
@@ -633,10 +640,13 @@
            holds-hash?
            identifier-end
            keys-failure
+           keys-text
            map-abi-value
            (struct-out mismatch)
            named-value
            names-failure
+           names-text
+           no-fields
            positional-values
            raise-abi-type-error
            raise-abi-value-error

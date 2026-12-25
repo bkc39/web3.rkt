@@ -15,7 +15,6 @@
          quote-arguments
          quote-call-data
          quote-struct
-         quoter-items
          random-call
          swap-key
          swap-key-names
@@ -24,14 +23,6 @@
 
 (define weth "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2")
 (define usdc "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48")
-
-;; Uniswap's V3 QuoterV2, on mainnet at 0x61fFE014bA17989E743c5F6cB21bF9697530B21e.
-(define quoter-items
-  '((function quoteExactInputSingle
-              ([params (struct [tokenIn address] [tokenOut address] [amountIn uint256]
-                               [fee uint24] [sqrtPriceLimitX96 uint160])])
-              #:returns ([amountOut uint256] [sqrtPriceX96After uint160]
-                         [initializedTicksCrossed uint32] [gasEstimate uint256]))))
 
 (define quote-arguments (list weth usdc (ether->wei 1) 500 0))
 (define quote-struct

@@ -44,16 +44,23 @@
 (struct abi-event-parameter (name type indexed?) #:transparent
   #:guard (lambda (name type indexed? who) (values name (abi-type/who who type) indexed?)))
 
+(define ((constructor-writer name fields) v port _mode)
+  (fprintf port "(~a" name)
+  (for ([field (in-list (fields v))])
+    (fprintf port " ~v" field))
+  (fprintf port ")"))
+
 ;; A parameter with named fields.  A subtype, so that struct*, struct-copy
 ;; and the constructor of the public struct keep their three fields.
 (struct named-event-parameter abi-event-parameter (fields) #:transparent
   #:property prop:custom-print-quotable 'never
   #:property prop:custom-write
-  (lambda (p port _mode)
-    (fprintf port "(abi-event-parameter ~v ~v ~v)"
-             (abi-event-parameter-name p)
-             (type->sexp (abi-event-parameter-type p) (named-event-parameter-fields p))
-             (abi-event-parameter-indexed? p))))
+  (constructor-writer 'abi-event-parameter
+                      (lambda (p)
+                        (define fields (named-event-parameter-fields p))
+                        (list (abi-event-parameter-name p)
+                              (type->sexp (abi-event-parameter-type p) fields)
+                              (abi-event-parameter-indexed? p)))))
 
 (define (abi-event-parameter/fields name type fields indexed?)
   (if fields
@@ -124,8 +131,8 @@
            [_ (fail "expected , or )" k)]))]))
   (define start (skip 0))
   (define keyword-end (word-end start "event"))
-  (define after-keyword (and keyword-end (skip keyword-end)))
-  (define name-start (if (and keyword-end (> after-keyword keyword-end)) after-keyword start))
+  (define name-start
+    (if (and keyword-end (> (skip keyword-end) keyword-end)) (skip keyword-end) start))
   (define name-end (identifier-end s name-start))
   (define open (and name-end (skip name-end)))
   (cond
@@ -228,6 +235,7 @@
 (module* private #f
   (provide abi-event-parameter/fields
            abi-parameter-name/c
+           constructor-writer
            event-parameter-fields
            parameters-failure
            same-event?

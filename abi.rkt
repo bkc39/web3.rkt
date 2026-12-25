@@ -120,13 +120,6 @@
     [(? mismatch? failure) (raise-abi-value-error who failure)]
     [vs vs]))
 
-(define (no-fields ts)
-  (map (lambda (_) #f) ts))
-
-(define (encoding-failure ts vs)
-  (define result (encodable-values ts (no-fields ts) vs))
-  (and (mismatch? result) result))
-
 (define/who (abi-encode who types vs)
   (define ts (types/who who types))
   (encode-sequence ts (encodable-values/who who ts (no-fields ts) vs)))
@@ -144,7 +137,8 @@
     (if (abi-parameter? p)
         (values (abi-parameter-type p) (abi-parameter-fields p))
         (values (abi-event-parameter-type p) (event-parameter-fields p))))
-  (car (named-values/who who (list t) (list fields) (list v))))
+  (match-define (list named) (named-values/who who (list t) (list fields) (list v)))
+  named)
 
 (define/who (abi-result->named who f . vs)
   (define ps (abi-function-returns f))
@@ -222,8 +216,9 @@
   (cond
     [signature
      (define inputs (abi-signature-inputs signature))
-     (flat-named-contract `(arguments-of ,(abi-signature->string signature))
-                          (lambda (vs) (and (list? vs) (not (encoding-failure inputs vs)))))]
+     (define (inputs? vs)
+       (and (list? vs) (not (mismatch? (encodable-values inputs (no-fields inputs) vs)))))
+     (flat-named-contract `(arguments-of ,(abi-signature->string signature)) inputs?)]
     [else list?]))
 
 (define-module-boundary-contract checked-abi-revert raw-abi-revert
