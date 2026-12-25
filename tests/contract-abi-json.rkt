@@ -17,7 +17,7 @@
            "helpers/temporary.rkt"
            "util.rkt")
 
-  (define fixtures '("Token" "Counter" "Events" "Swap"))
+  (define fixtures '("Token" "Counter" "Events" "Permit" "Swap"))
 
   ;; solc's ABI without the types it had in the source.
   (define (norm j)

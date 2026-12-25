@@ -1,0 +1,106 @@
+#lang racket/base
+
+;; examples/contracts/Permit.sol on anvil: what the token recovers from a permit's signature is
+;; what this library signed.  Skipped without anvil.
+
+(module+ test
+  (require rackunit
+           web3
+           (only-in "helpers/reverts.rkt" check-revert)
+           (only-in "helpers/signers.rkt" key0 key1)
+           (only-in "helpers/typed-data.rkt" permit-types)
+           (only-in "util.rkt" anvil-alice anvil-bob anvil-carol max-word raised))
+
+  (define-contract token #:file "../examples/contracts/out/Permit.sol/Permit.json")
+
+  (define value 250)
+
+  (define (domain at)
+    (hasheq 'name (token-name at) 'version "1" 'chainId (eth-chain-id) 'verifyingContract at))
+
+  (define (message at)
+    (hasheq 'owner anvil-alice
+            'spender anvil-bob
+            'value value
+            'nonce (token-nonces at anvil-alice)
+            'deadline max-word))
+
+  ;; The permit the token expects next, with some fields of the domain or the message replaced.
+  (define (permit at #:domain [domain-changes (hasheq)] #:message [message-changes (hasheq)])
+    (define (changed fields changes)
+      (for/fold ([fields fields]) ([(name v) (in-hash changes)])
+        (hash-set fields name v)))
+    (typed-data permit-types
+                'Permit
+                (changed (domain at) domain-changes)
+                (changed (message at) message-changes)))
+
+  (define (submit at sig #:deadline [deadline max-word])
+    (define rsv (signature->bytes sig))
+    (token-permit at anvil-alice anvil-bob value deadline
+                  (signature-v sig) (subbytes rsv 0 32) (subbytes rsv 32 64)
+                  #:from anvil-carol))
+
+  (define (state at)
+    (list (token-allowance at anvil-alice anvil-bob) (token-nonces at anvil-alice)))
+
+  (define (check-refused at sig name arguments #:deadline [deadline max-word])
+    (define before (state at))
+    (check-revert (raised (lambda () (submit at sig #:deadline deadline)))
+                  exn:fail:web3:rpc:revert? name arguments)
+    (check-equal? (state at) before))
+
+  (cond
+    [(not (current-anvil-path))
+     (displayln "skipping permit tests: anvil not found (set WEB3_ANVIL or use `nix develop`)")]
+    [else
+     (with-anvil ()
+       (define gold (token-deploy "Gold" 1000 #:from anvil-alice))
+       (define silver (token-deploy "Silver" 1000 #:from anvil-alice))
+
+       ;; The token gives the address it recovered, so a refusal shows that it hashed the permit
+       ;; it expected as this library does.
+       (define (check-wrong-signer sig)
+         (check-refused gold sig "WrongSigner"
+                        (list (recover-typed-data-address sig (permit gold)) anvil-alice)))
+
+       (test-case "the token's DOMAIN_SEPARATOR is the domain separator of the typed data"
+         (for ([at (in-list (list gold silver))])
+           (check-equal? (token-domain-separator at) (typed-data-domain-separator (permit at))))
+         (check-not-equal? (token-domain-separator gold) (token-domain-separator silver)))
+
+       (test-case "a permit signed for another field, token or chain, or by another key, is refused"
+         (define another
+           (list (permit gold #:message (hasheq 'spender anvil-carol))
+                 (permit gold #:message (hasheq 'value (add1 value)))
+                 (permit gold #:message (hasheq 'nonce (add1 (token-nonces gold anvil-alice))))
+                 (permit gold #:message (hasheq 'deadline (sub1 max-word)))
+                 (permit gold #:domain (hasheq 'chainId (add1 (eth-chain-id))))
+                 (permit gold #:domain (hasheq 'verifyingContract silver))
+                 (permit gold #:domain (hasheq 'version "2"))
+                 (permit silver)))
+         (for ([data (in-list another)])
+           (check-wrong-signer (sign-typed-data key0 data)))
+         (define bobs (sign-typed-data key1 (permit gold)))
+         (check-equal? (recover-typed-data-address bobs (permit gold)) anvil-bob)
+         (check-wrong-signer bobs))
+
+       (test-case "an expired permit is refused, and one is good at its deadline"
+         (define (signed deadline)
+           (sign-typed-data key0 (permit gold #:message (hasheq 'deadline deadline))))
+         (define next (+ (block-timestamp (eth-get-block-by-number "latest")) 1000))
+         (rpc-call "evm_setNextBlockTimestamp" (list next))
+         (check-true (receipt-succeeded? (submit gold (signed next) #:deadline next)))
+         (check-equal? (block-timestamp (eth-get-block-by-number "latest")) next)
+         (define past (sub1 next))
+         (check-refused gold (signed past) "ExpiredDeadline" (list past) #:deadline past))
+
+       (for ([signer (in-list (list (local-signer key0) (node-signer anvil-alice)))])
+         (test-case (format "~a's permit is accepted from another account, once" signer)
+           (define nonce (token-nonces silver anvil-alice))
+           (define sig (signer-sign-typed-data signer (permit silver)))
+           (check-equal? sig (sign-typed-data key0 (permit silver)))
+           (check-true (receipt-succeeded? (submit silver sig)))
+           (check-equal? (state silver) (list value (add1 nonce)))
+           (check-refused silver sig "WrongSigner"
+                          (list (recover-typed-data-address sig (permit silver)) anvil-alice)))))]))

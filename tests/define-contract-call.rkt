@@ -45,7 +45,7 @@
   ;;;; names
 
   (test-case "in every fixture, the functions solc calls nonpayable or payable have a call procedure"
-    (for ([contract (in-list '("Counter" "Events" "Mover" "Swap" "Token"))])
+    (for ([contract (in-list '("Counter" "Events" "Mover" "Permit" "Swap" "Token"))])
       (define expected
         (for/list ([item (in-list (hash-ref (artifact contract) 'abi))]
                    #:when (equal? (hash-ref item 'type) "function")
