@@ -193,32 +193,54 @@ expects and a deadline no later than its own.  Typed data holds addresses in che
 
 @section[#:tag "guide-permit-usdc"]{USDC on a Copy of Mainnet}
 
-USDC takes permits too: its domain's name is @tt{USD Coin} and its version @tt{2}.  This program has
-it accept one on a local copy of mainnet, made as in @secref["guide-uniswap-swap"].
-@racket[permit-types] is as above.
+USDC takes permits too.  This program buys 100 USDC for a new key, has USDC accept the key's permit
+and moves the tokens, on a local copy of mainnet made as in @secref["guide-uniswap-swap"].
+The router quotes their cost with @tt{getAmountsIn}, and @tt{swapETHForExactTokens} buys them for
+exactly that, its gas given for the reason in that section.  @racket[permit-types] is as above.
 
 @racketblock[
 (define mainnet "https://ethereum-rpc.publicnode.com")
+(define weth "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2")
 (define usdc "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48")
+(define uniswap-router "0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D")
+(define-contract router
+  "function getAmountsIn(uint256, address[]) view returns (uint256[])"
+  (function swapETHForExactTokens
+            ([amountOut uint256] [path (array address)]
+             [to address] [deadline uint256])
+            #:payable))
 (define-contract usdc-token
+  "function name() view returns (string)"
+  "function version() view returns (string)"
+  "function balanceOf(address) view returns (uint256)"
   "function nonces(address owner) view returns (uint256)"
   "function allowance(address, address) view returns (uint256)"
   "function DOMAIN_SEPARATOR() view returns (bytes32)"
-  (function permit ([owner address] [spender address]
-                    [value uint256] [deadline uint256]
-                    [v uint8] [r bytes32] [s bytes32])))
+  "function transferFrom(address, address, uint256) returns (bool)"
+  (function permit ([owner address] [spender address] [value uint256]
+                    [deadline uint256] [v uint8] [r bytes32] [s bytes32])))
 (define key (generate-secret-key))
 (define owner (secret-key->address key))
-(define value (units->wei "1" 6))
-(with-anvil (#:args (list "--fork-url" mainnet "--chain-id" "31337"))
-  (define spender (second (eth-accounts)))
+(define value (units->wei "100" 6))
+(with-anvil (#:args (list "--fork-url" mainnet))
+  (match-define (list buyer spender _ ...) (eth-accounts))
+  (define (print-state step)
+    (printf "~a: balance ~a, allowance ~a, nonce ~a\n" step
+            (wei->string (usdc-token-balance-of usdc owner) 6)
+            (wei->string (usdc-token-allowance usdc owner spender) 6)
+            (usdc-token-nonces usdc owner)))
   (define deadline
     (+ (block-timestamp (eth-get-block-by-number "latest")) 3600))
+  (define path (list weth usdc))
+  (define cost (first (router-get-amounts-in uniswap-router value path)))
+  (router-swap-eth-for-exact-tokens uniswap-router
+                                    value path owner deadline
+                                    #:from buyer #:value cost #:gas 300000)
   (define permit
     (typed-data permit-types
                 'Permit
-                (hash 'name "USD Coin"
-                      'version "2"
+                (hash 'name (usdc-token-name usdc)
+                      'version (usdc-token-version usdc)
                       'chainId (eth-chain-id)
                       'verifyingContract usdc)
                 (hash 'owner owner
@@ -226,33 +248,38 @@ it accept one on a local copy of mainnet, made as in @secref["guide-uniswap-swap
                       'value value
                       'nonce (usdc-token-nonces usdc owner)
                       'deadline deadline)))
-  (define (print-state when)
-    (printf "~a: allowance ~a, nonce ~a\n" when
-            (usdc-token-allowance usdc owner spender)
-            (usdc-token-nonces usdc owner)))
   (printf "chain ~a, the domain is USDC's: ~a\n" (eth-chain-id)
           (equal? (typed-data-domain-separator permit)
                   (usdc-token-domain-separator usdc)))
-  (print-state "before")
+  (print-state "bought")
   (define sig (sign-typed-data key permit))
   (usdc-token-permit usdc owner spender value deadline
                      (signature-v sig)
                      (word->bytes (signature-r sig))
                      (word->bytes (signature-s sig))
                      #:from spender)
-  (print-state "after"))]
+  (print-state "permitted")
+  (usdc-token-transfer-from usdc owner spender value #:from spender)
+  (print-state "moved"))]
 
-It prints:
+It prints the chain and whether the permit's domain is USDC's, then the owner's state after each
+step:
 
 @verbatim[#:indent 2]{
-chain 31337, the domain is USDC's: #t
-before: allowance 0, nonce 0
-after: allowance 1000000, nonce 1
+chain 1, the domain is USDC's: #t
+bought: balance 100, allowance 0, nonce 0
+permitted: balance 100, allowance 100, nonce 1
+moved: balance 0, allowance 0, nonce 1
 }
 
-The owner is a new key, which can sign a permit because one needs no balance.  Alice's key would not
-do.  It is public, and when this was written her account on mainnet was delegated to a contract
-(EIP-7702), so it had code.  USDC asks an owner with code whether a signature is good instead of
-recovering the signer, and refused alice's.
+The domain is read from USDC and the node, and the first line compares it with USDC's own
+@tt{DOMAIN_SEPARATOR}.  USDC answers a permit for a wrong domain only with @tt{invalid signature},
+which does not say that the domain is at fault.
+
+The owner holds no ether and sends nothing; the spender pays for the permit and the transfer.
+
+USDC on mainnet would accept this signature too, so the owner is a new key that holds nothing
+there.  anvil's accounts would not do: their keys are public, and when this was written they had
+code on mainnet (EIP-7702), so USDC asked that code about the signature.
 
 @(close-eval ev)

@@ -4,7 +4,8 @@
          (only-in "examples.rkt" module-output)
          (only-in "temporary.rkt" with-temporary-directory))
 
-(provide guide-program-output)
+(provide guide-program-output
+         substitute)
 
 (define public-node "https://ethereum-rpc.publicnode.com")
 
@@ -17,11 +18,20 @@
     [(pregexp #px"^https?://") (list form)]
     [_ '()]))
 
-(define (substitute form old new)
-  (match form
-    [(cons head tail) (cons (substitute head old new) (substitute tail old new))]
-    [(== old) new]
-    [_ form]))
+(define (has-form? forms wanted)
+  (match forms
+    [(== wanted) #t]
+    [(cons head tail) (or (has-form? head wanted) (has-form? tail wanted))]
+    [_ #f]))
+
+(define (substitute forms old new)
+  (unless (has-form? forms old)
+    (error 'substitute "the page no longer has ~s" old))
+  (let replace ([form forms])
+    (match form
+      [(== old) new]
+      [(cons head tail) (cons (replace head) (replace tail))]
+      [_ form])))
 
 ;; What a chapter's forms, typed as one module, print when they read from node-url instead of the
 ;; public node they name.

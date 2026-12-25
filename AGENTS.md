@@ -111,8 +111,10 @@ the `racket-deps` hash in `flake.nix` (the build prints the new one).
   `(current-anvil-path)` is `#f`: the package catalog's build server has no
   anvil.  Anything that can be tested without a node is.
 - No test reads a live network unless `WEB3_FORK_URL` names a mainnet node: `tests/permit-fork.rkt`
-  then runs the program of the Guide's section on USDC on an anvil that forks it, under a chain id
-  not mainnet's, and compares what it prints with the page.  Run it after changing that section
+  then runs two programs of the Guide on anvils that fork it and keep its chain id, 1: the section
+  on USDC, comparing what it prints with the page, and the Uniswap chapter's swap, checking that it
+  buys some USDC.  It runs each at the head and from a block in which the pair traded, where an
+  estimate of the swap's gas is too low.  Run it after changing either
   (`WEB3_FORK_URL=https://ethereum-rpc.publicnode.com`).
 - `tests/certs/` was made once with `openssl req -x509 -days 36500` (`ca.pem`, also in `ca-dir/` under its subject hash; its key not kept) and `openssl x509 -req -days 36500` with `subjectAltName=IP:127.0.0.1` (`node.pem`; `node-test-key.pem` is a test key only), and `openssl req -x509 -days 36500` with the same `subjectAltName` (`self-signed.pem`, signed by its own key; `self-signed-test-key.pem` is a test key only).
 - Fixture contracts live in `examples/contracts/`.  After editing a `.sol`,
