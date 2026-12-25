@@ -103,9 +103,6 @@
       [url url]))
 
   (define (fork-output forms)
-    (define problem (fork-problem fork-url))
-    (when problem
-      (fail problem))
     (guide-program-output forms fork-url))
 
   (define-contract pair
@@ -139,6 +136,7 @@
      (displayln "skipping the programs on a mainnet fork: WEB3_FORK_URL is not set")]
     [(not (current-anvil-path))
      (displayln "skipping the programs on a mainnet fork: anvil not found")]
+    [(fork-problem fork-url) => fail]
     [else
      (define node (url->http-provider fork-url))
      (define trade-block (latest-trade-block node))
