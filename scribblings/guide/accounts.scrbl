@@ -179,7 +179,8 @@ Some contracts, such as tokens with a @tt{permit} function, take a signature of 
 named and typed fields instead of text.  @racket[typed-data] builds one,
 @racket[signer-sign-typed-data] signs it as wallets do, and @racket[typed-data-signed-by?] checks a
 signature against it and an address.  Such a signature can spend the signer's tokens, so read what
-another program asks to have signed; see @secref["typed-data"] and @secref["account-typed-data"].
+another program asks to have signed.  @secref["guide-permit"] signs a permit and has a token accept
+it.
 
 @section[#:tag "guide-signers"]{Other Signers}
 

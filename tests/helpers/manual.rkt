@@ -15,7 +15,7 @@
 (provide check-manual-blocks
          check-manual-examples
          manual-evaluator-files
-         manual-page-examples
+         manual-page-forms
          manual-text
          rendered-page
          wide-example-lines)
@@ -159,9 +159,10 @@
     [`(eval:check ,inner ,_expected) inner]
     [_ form]))
 
-(define (manual-page-examples path)
+;; The forms, as shown, of a page's blocks of one kind, such as "examples" or "racketblock".
+(define (manual-page-forms path kind)
   (for*/list ([block (in-list (code-blocks path (file->string path)))]
-              #:when (equal? (code-block-kind block) "examples")
+              #:when (equal? (code-block-kind block) kind)
               [stx (in-list (code-block-forms block))])
     (syntax->datum (shown-form stx))))
 

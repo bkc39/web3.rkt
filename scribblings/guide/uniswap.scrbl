@@ -4,14 +4,14 @@
 @title[#:tag "guide-uniswap"]{Reading Uniswap}
 @(define ev (make-mainnet-eval))
 
-This chapter reads a Uniswap pair on mainnet with contracts bound by hand, then tries a swap on a
-local copy.
+This chapter reads a Uniswap pair on mainnet with contracts bound by hand, asks version 3 for a
+quote, then tries a swap on a local copy.
 
 @section[#:tag "guide-uniswap-contracts"]{The Contracts}
 
-Uniswap is an exchange made of contracts on mainnet.  In its version 2, which this chapter uses, a
-pair is a contract that holds two tokens and trades one for the other, at a price set by how much
-of each it holds.  The router is the contract a program asks for a price or a swap.
+Uniswap is an exchange made of contracts on mainnet.  In its version 2, which most of this chapter
+uses, a pair is a contract that holds two tokens and trades one for the other, at a price set by
+how much of each it holds.  The router is the contract a program asks for a price or a swap.
 
 A program needs only the functions it uses, written as Solidity declares them.  A token's
 @tt{balanceOf} reads an address's balance.
@@ -120,6 +120,44 @@ second.  @racket[pair-gain] is what the pair gained of one token: what came in l
 
 @filepath{examples/17-mainnet.rkt} is the whole program.  It reads from the node
 @envvar{ETH_RPC_URL} names, or from this public one when that is not set.
+
+@section[#:tag "guide-uniswap-v3"]{A Quote from Version 3}
+
+In version 3 two tokens have a pool for each fee, and the contract QuoterV2 quotes a trade.  Its
+@tt{quoteExactInputSingle} takes one struct, whose fields the binding names.
+
+@examples[#:eval ev
+          #:label #f
+          (define-contract quoter
+            (function quoteExactInputSingle
+                      ([params (struct [tokenIn address]
+                                       [tokenOut address]
+                                       [amountIn uint256]
+                                       [fee uint24]
+                                       [sqrtPriceLimitX96 uint160])])
+                      #:returns ([amountOut uint256]
+                                 [sqrtPriceX96After uint160]
+                                 [initializedTicksCrossed uint32]
+                                 [gasEstimate uint256])))
+          (define quoter-v2 "0x61fFE014bA17989E743c5F6cB21bF9697530B21e")]
+
+The function is not @tt{view}, so @racketidfont{quoter-quote-exact-input-single} sends a
+transaction, whose receipt holds no quote.  The same name followed by @racketidfont{/call} calls it
+and gives its results.  The struct is a hash by field name.  This is the trade quoted above, one
+WETH for USDC, in the pool whose fee is 500 millionths, 0.05%, with no limit on the price.
+
+@examples[#:eval ev
+          #:label #f
+          (define-values (bought price-after ticks-crossed gas)
+            (quoter-quote-exact-input-single/call
+             quoter-v2
+             (hash 'tokenIn weth
+                   'tokenOut usdc
+                   'amountIn (ether->wei 1)
+                   'fee 500
+                   'sqrtPriceLimitX96 0)
+             #:block head))
+          (wei->string bought 6)]
 
 @section[#:tag "guide-uniswap-swap"]{Trying a Swap}
 

@@ -5,7 +5,7 @@
 
 @defmodule[web3/typed-data]
 
-@guide-introduction["guide-messages"]
+@guide-introduction["guide-permit"]
 
 Typed data, @hyperlink["https://eips.ethereum.org/EIPS/eip-712"]{EIP-712}: a message with named
 and typed fields, and the 32-byte digest that is signed for it.  A digest covers a @deftech{domain},

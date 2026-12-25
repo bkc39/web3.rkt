@@ -110,6 +110,7 @@
          make-anvil-eval
          make-mainnet-eval
          module-example
+         permit-directory
          results-eval
          rlp-eval
          send-eval
@@ -218,6 +219,7 @@
   (para "For an introduction, see " (secref tag) " in the Guide."))
 
 (define-runtime-path token-directory "../examples/contracts/out/Token.sol")
+(define-runtime-path permit-directory "../examples/contracts/out/Permit.sol")
 
 ;; A fixed start time and one second between blocks make every recording the same.
 (define (live-anvil-eval directory)

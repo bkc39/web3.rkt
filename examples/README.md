@@ -28,6 +28,7 @@ racket examples/00-provider.rkt
 | `15-blocks.rkt` | a block of three kinds of transfer, its transactions, one rebuilt and its sender recovered, a fee history |
 | `16-raw-contract.rkt` | hand-assembled code with no ABI: deployed from a key, called with raw bytes, a revert's bytes, a halt as a symbol, a send's trace and its gas beside the estimate |
 | `17-mainnet.rkt` | Ethereum mainnet from a public node, or `ETH_RPC_URL`: a pair's balances, a quote and its last swaps, all read at one block |
+| `18-permit.rkt` | an ERC-2612 permit signed as typed data: another account submits it and moves the tokens, its signer sends nothing, and the token refuses it a second time |
 
 03, 04, 05 and 09 to 12 need no node.  17 reads mainnet and changes
 nothing; its test answers from recorded replies.  The others start their own
@@ -36,8 +37,8 @@ chain.  anvil must be on `PATH` or named by `WEB3_ANVIL`; `nix develop`
 provides it.
 
 `contracts/` holds the Solidity the examples deploy (`Token.sol`,
-`Counter.sol`, `Events.sol`); `contracts/out/` is its compiled form,
-committed.  After editing a `.sol`, run `racket tests/generate-contracts.rkt`
-in `nix develop`.
+`Counter.sol`, `Events.sol`, `Permit.sol`); `contracts/out/` is its
+compiled form, committed.  After editing a `.sol`, run
+`racket tests/generate-contracts.rkt` in `nix develop`.
 
 `tests/examples/NN-name.rkt` runs each program and checks what it prints.
