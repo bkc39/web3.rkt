@@ -57,12 +57,10 @@ transaction is mined.  Here alice sends bob 250.
           (token-balance-of gold alice)
           (token-balance-of gold bob)]
 
-A function that takes a struct takes a list of its fields in order or, where the ABI names them, a
-hash by field name, such as @racket[(hasheq 'id 7 'label "gold")]; the hash cannot put two
-addresses the wrong way round.  A struct comes back as a list, which @racket[abi-result->named]
-reads by name.  See @secref["abi-structs"] in the Reference.
-
 See @filepath{examples/08-contract-bindings.rkt}.
+
+A struct is given as a list of its fields or as a hash by field name, as @secref["abi-structs"] in
+the Reference shows.
 
 @section[#:tag "guide-reverts"]{Reverts}
 

@@ -87,7 +87,7 @@ The type @racket[spec] denotes.
 
 @deftogether[(@defproc[(string->abi-type [s string?]) abi-type?]
               @defproc[(sexp->abi-type [v (or/c symbol? pair?)]) abi-type?])]{
-Parse one form.  Spaces are allowed next to parentheses and commas, but
+Parse one form.  White space, newlines included, is allowed next to parentheses and commas, but
 not before @litchar{[};
 @tt{uint} and @tt{int} mean @tt{uint256} and @tt{int256};
 @tt{tuple(...)} means @tt{(...)}.}
@@ -153,7 +153,9 @@ Like @racketmodname[web3/abi/type], usable at phase 1.
             #:transparent]{
 One parameter of an event.  @racket[name] is @racket[#f] when unnamed,
 and is not a keyword or a type name.  The constructor converts
-@racket[type] with @racket[abi-type].}
+@racket[type] with @racket[abi-type], so it takes no field names (@secref["abi-structs"]): only
+an event read from a string, an s-expression or JSON has them, and @racket[struct-copy] drops
+them.}
 
 @defstruct*[abi-event ([name (and/c string? #px"^[A-Za-z_$][A-Za-z0-9_$]*$")]
                        [parameters (listof abi-event-parameter?)]
@@ -251,12 +253,17 @@ order is always accepted, and the two forms mix at any depth.
                           (hasheq 'tokenIn weth 'tokenOut usdc 'amountIn 1 'fees 500)))]
 
 A hash that lacks a field or has another key, and a hash where the fields have no names or two
-have the same one, raise @racket[exn:fail:web3:abi:value]; the message names the fields and shows
-no value.  The names come from an item or an event: @racket[encode-call],
-@racket[contract-call], @racket[contract-send], @racket[contract-estimate-gas] and
-@racket[deploy-contract] given an item, everything a @racket[contract-instance] or
-@racket[define-contract] calls, and the indexed parameters of @racket[event-topics],
-@racket[log-filter] and @racket[contract-logs].  A type or a signature string has none.
+have the same one, raise @racket[exn:fail:web3:abi:value].  For missing and other keys the message
+lists the fields; no message shows the hash.
+
+The names are those of the item given to @racket[encode-call], @racket[contract-call],
+@racket[contract-send], @racket[contract-estimate-gas] or @racket[deploy-contract], of the event
+given to @racket[event-topics], @racket[log-filter] or @racket[contract-logs], and of the ABI that
+@racket[define-contract] binds or @racket[deploy-contract-instance] deploys.  A
+@racket[contract-instance] looks up a name, a string or an @racket[abi-event] in its ABI and takes
+the names there, whatever names the string or event has; an @racket[abi-function] given to it keeps
+its own.  A type or a signature string has none, and neither has a field that a string or JSON
+names with a keyword or a type, such as @tt{tuple}: its struct is always a list.
 
 Results are lists.
 
@@ -778,7 +785,9 @@ signature; @racket[abi-signature->string] writes the types alone.
 @deftogether[(@defproc[(jsexpr->abi-item [v any/c]) abi-item?]
               @defproc[(abi-item->jsexpr [i abi-item-spec/c]) hash?])]{
 An item of a Solidity JSON ABI.  @tt{internalType} is not kept; the legacy @tt{constant} and
-@tt{payable} keys are read.  Anything else raises @racket[exn:fail:web3:abi:type].
+@tt{payable} keys are read.  A component whose name is not a parameter name, such as
+@racket["tuple"], @racket[42] or @racket["a b"], has no name, so its struct takes only a list.
+Anything else raises @racket[exn:fail:web3:abi:type].
 
 @examples[#:eval description-eval
  (abi-item->jsexpr "error InsufficientBalance(uint256 have, uint256 want)")]}

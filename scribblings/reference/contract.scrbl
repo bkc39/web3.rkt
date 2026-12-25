@@ -244,7 +244,8 @@ latest block only, as @racket[get-logs] gives them:
 @racket[event]'s, filtered by @racket[where], or all of them, decoded with
 an instance's events.  A name is allowed only with an instance, and
 @racket[where] only with an @racket[event]; anything else is a contract
-violation.  A name the instance's ABI does not hold, and a @racket[where]
+violation.  An instance looks up @racket[event], a string or an @racket[abi-event] too, in its
+ABI, whose field names a struct in @racket[where] takes.  A name the instance's ABI does not hold, and a @racket[where]
 that names no indexed parameter of @racket[event], raise
 @racket[exn:fail:web3:abi].}
 

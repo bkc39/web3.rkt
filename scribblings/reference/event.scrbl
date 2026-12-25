@@ -123,7 +123,8 @@ data.
 Each log decoded as the one event in @racket[events] with its topic 0
 and number of topics, or returned unchanged when there is none or it
 does not decode.  Two events that cannot be told apart raise
-@racket[exn:fail:web3:abi:type].}
+@racket[exn:fail:web3:abi:type]; of events that differ only in the names of struct fields, the
+first is used.}
 
 @defproc[(event-log? [v any/c]) boolean?]{
 A decoded log; also a @racket[log?].}
