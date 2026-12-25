@@ -57,6 +57,20 @@
     (check-equal? (abi-event-parameter-components (second (abi-event-parameters filled))) '())
     (check-equal? (map abi-parameter-name (abi-event-parameter-components copied)) '(#f #f)))
 
+  (test-case "an event parameter takes field names from what an event is read from, never its constructor"
+    (define event '(event E ([p (struct [a uint256]) #:indexed])))
+    (define (names p)
+      (map abi-parameter-name (abi-event-parameter-components p)))
+    (for ([e (in-list (list (string->abi-event "event E((uint256 a) indexed p)")
+                            (sexp->abi-event event)
+                            (jsexpr->abi-item (abi-item->jsexpr event))))])
+      (define p (first (abi-event-parameters e)))
+      (check-equal? (names p) '("a"))
+      (check-equal? (names (struct-copy abi-event-parameter p)) '(#f)))
+    (check-equal? (names (abi-event-parameter "p" '(tuple uint256) #t)) '(#f))
+    (for ([type (in-list '((struct [a uint256]) "(uint256 a)"))])
+      (check-exn exn:fail:web3:abi:type? (lambda () (abi-event-parameter "p" type #t)))))
+
   (test-case "a component name in JSON that is no parameter name is no name"
     (for ([name (in-list '("" 42 null "a b" "tuple" "uint8"))])
       (define item
@@ -119,7 +133,8 @@
     (check-equal? (error-of "\"function f(\n uint256 a,\n   uint7 b)\"") '(5 3 "uint7"))
     (check-equal? (error-of "\"function f(\r\n uint256 a,\r\n   uint7 b)\"") '(5 3 "uint7"))
     (check-equal? (error-of "\"function f(uint256 a, uint7 b)\"") '(3 27 "uint7"))
-    (check-equal? (error-of "\"function f(\n uint256 a\"") '(4 10 "\"")))
+    (check-equal? (error-of "\"function f(\n uint256 a\"") '(4 10 "\""))
+    (check-equal? (error-of "\"error E(\n uint256 a,\n   uint7 b)\"") '(5 3 "uint7")))
 
   (test-case "a string written with escapes is blamed whole"
     (check-equal? (error-of "\"function f(\\n uint7 b)\"") '(3 4 "\"function f(\\n uint7 b)\""))))
