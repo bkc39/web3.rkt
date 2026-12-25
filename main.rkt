@@ -10,7 +10,7 @@
 ;;   web3/abi/description ABI items and contract descriptions from strings, s-expressions and JSON
 ;;   web3/halt            exceptional halts as symbols, from a node's or a tracer's words
 ;;   web3/address         EIP-55 checksums; addresses as bytes and integers
-;;   web3/account         secret keys, addresses, signing digests and EIP-191 messages,
+;;   web3/account         secret keys, addresses, signing digests, EIP-191 messages and typed data,
 ;;                        recovering signers
 ;;   web3/rlp             Recursive Length Prefix: encoding, strict decoding, scalars
 ;;   web3/units           amounts in wei, gwei, ether or a token's decimals, from and to

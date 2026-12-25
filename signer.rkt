@@ -20,7 +20,8 @@
          (only-in "rpc.rkt" current-provider provider?)
          "transaction.rkt"
          (only-in (submod "transaction.rkt" internal)
-                  bytes->signed-transaction/who transaction/c transaction-difference))
+                  bytes->signed-transaction/who transaction/c transaction-difference)
+         (only-in (submod "typed-data.rkt" internal) typed-data/c))
 
 (define signer/c (opaque/c 'signer? "a signer" signer?))
 (define provider/c (or/c #f provider?))
@@ -33,6 +34,7 @@
           [signer-sign-digest (opaque-> signer/c digest/c signature?)]
           [signer-sign-message (opaque-> signer/c message/c signature?)]
           [signer-sign-transaction (opaque-> signer/c transaction/c signed-transaction?)]
+          [signer-sign-typed-data (opaque-> signer/c typed-data/c signature?)]
           [local-signer (opaque-> secret-key/c local-signer?)]
           [local-signer? (opaque-> any/c boolean?)]
           [node-signer (opaque-> address/c [#:provider provider/c] node-signer?)]
@@ -170,6 +172,9 @@
     [by-message (signed-digest who signer by-message body digest (signer-address/who who signer))]
     [by-digest (signed-digest who signer by-digest digest digest (signer-address/who who signer))]
     [else (raise-signer who 'unsupported "the signer signs neither messages nor digests")]))
+
+(define (signer-sign-typed-data signer data)
+  (error 'signer-sign-typed-data "not implemented"))
 
 (define (signed-transaction-by-digest who signer by-digest tx)
   (define digest (bytes->immutable-bytes (transaction-signing-hash tx)))

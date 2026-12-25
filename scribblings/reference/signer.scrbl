@@ -28,12 +28,15 @@ digests, such as a node signer.}
 @defproc[(signer-sign-transaction [signer signer?] [tx transaction?]) signed-transaction?]{
 @racket[tx] signed by @racket[signer].}
 
+@defproc[(signer-sign-typed-data [signer signer?] [data typed-data?]) signature?]{
+@racket[data] signed as wallets sign typed data, EIP-712; see @racket[sign-typed-data].}
+
 @section[#:tag "signer-local"]{Local Signers}
 
 @defproc[(local-signer [key secret-key?]) local-signer?]{
-A signer holding @racket[key].  It signs as @racket[sign-digest], @racket[sign-message] and
-@racket[sign-transaction] do, and prints as its address.  The key below is the published key of
-anvil's first account, for test chains only.
+A signer holding @racket[key].  It signs as @racket[sign-digest], @racket[sign-message],
+@racket[sign-transaction] and @racket[sign-typed-data] do, and prints as its address.  The key
+below is the published key of anvil's first account, for test chains only.
 
 @examples[#:eval signer-eval
           (define key
@@ -53,8 +56,14 @@ Whether @racket[v] is a signer made by @racket[local-signer].}
          node-signer?]{
 A signer for an account the node behind @racket[provider], or @racket[(current-provider)] when it
 is @racket[#f], holds: messages through @racket[eth-sign], transactions through
-@racket[eth-sign-transaction].  It sends nothing until it signs, and cannot sign a digest.  The
-node's errors, such as for an account it does not hold, raise @racket[exn:fail:web3:rpc].
+@racket[eth-sign-transaction], typed data through @racket[eth-sign-typed-data-v4].  It sends
+nothing until it signs, and cannot sign a digest.  The node's errors, such as for an account it
+does not hold, raise @racket[exn:fail:web3:rpc].
+
+A node computes the digest of typed data itself.  A signature of another digest than
+@racket[hash-typed-data]'s raises @racket[exn:fail:web3:signer], with the reason
+@racket['wrong-signer].  Anvil's is one when @racketresult[EIP712Domain] is declared in another
+order than the EIP's; a @racket[local-signer] signs such typed data.
 
 @examples[#:eval signer-eval
           (define node-account
@@ -69,10 +78,12 @@ Whether @racket[v] is a signer made by @racket[node-signer].}
 
 @defthing[gen:signer any/c]{
 A generic interface.  An implementation defines @racket[signer-address] and at least one of
-@racket[signer-sign-digest], @racket[signer-sign-message] and @racket[signer-sign-transaction];
-messages and transactions are signed through @racket[signer-sign-digest] when their own method is
-not defined.  A method receives a fresh mutable copy of the digest or of the message's bytes;
-changing it changes neither the caller's bytes nor what the result is checked against.
+@racket[signer-sign-digest], @racket[signer-sign-message], @racket[signer-sign-transaction] and
+@racket[signer-sign-typed-data]; messages, transactions and typed data are signed through
+@racket[signer-sign-digest] when their own method is not defined.  A method receives a fresh
+mutable copy of the digest or of the message's bytes; changing it changes neither the caller's
+bytes nor what the result is checked against.  Typed data is immutable, and a method receives it as
+it is.
 
 @examples[#:eval signer-eval
           (struct liar (key)
