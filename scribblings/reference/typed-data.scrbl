@@ -10,6 +10,8 @@
 Typed data, @hyperlink["https://eips.ethereum.org/EIPS/eip-712"]{EIP-712}: a message with named
 and typed fields, and the 32-byte digest that is signed for it.  A digest covers a @deftech{domain},
 which says which contract on which chain the message is for, and the message.
+@racket[sign-typed-data] signs it and @racket[typed-data-signed-by?] checks a signature of it; see
+@secref["account-typed-data"].
 
 @deftech{Struct types} are a list of declarations, each a name and its fields in order.
 
@@ -100,7 +102,7 @@ immutable hashes by field name, and addresses are in their EIP-55 form.
           (hash-ref (typed-data-message permit) 'value)]}
 
 @defproc[(hash-typed-data [data typed-data?]) digest/c]{
-The digest that is signed: the keccak-256 hash of @racketvalfont{#"\x19\x01"},
+The digest that @racket[sign-typed-data] signs: the keccak-256 hash of @racketvalfont{#"\x19\x01"},
 @racket[(typed-data-domain-separator data)] and the message's @racket[hash-struct].
 
 @examples[#:eval typed-data-eval

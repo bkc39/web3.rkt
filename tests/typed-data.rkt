@@ -11,10 +11,9 @@
            racket/string
            rackunit
            web3
-           (only-in (submod web3/typed-data internal) jsexpr->typed-data/who)
            "bounded.rkt"
            "helpers/secrets.rkt"
-           "helpers/typed-data.rkt"
+           (except-in "helpers/typed-data.rkt" permit)
            (only-in "modules.rkt" collection exported-names import-closure module-name)
            "util.rkt")
 
@@ -409,8 +408,7 @@
                                                "web3/private/argument" "web3/private/equality"
                                                "web3/private/exn" "web3/private/field-contracts"
                                                "web3/private/hex" "web3/private/signature"
-                                               "web3/private/signer" "web3/private/struct-types"
-                                               "web3/private/who")
+                                               "web3/private/signer" "web3/private/struct-types")
                            own)
                   '()))
 
@@ -430,9 +428,4 @@
     (define e (raised (lambda () (jsexpr->typed-data 1))))
     (check-pred exn:fail:web3:typed-data? e)
     (check-pred exn:fail:web3? e)
-    (check-false (exn:fail:web3:abi? e)))
-
-  (test-case "the internal reader refuses under its caller's name, and takes what the public one does"
-    (check-refused (lambda () (jsexpr->typed-data/who 'sign-it 1)) '()
-                   "sign-it: expected an object" "  given: an exact integer" "  at: the document")
-    (check-equal? (jsexpr->typed-data/who 'sign-it mail-json) (mail))))
+    (check-false (exn:fail:web3:abi? e))))

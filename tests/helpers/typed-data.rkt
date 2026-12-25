@@ -1,8 +1,8 @@
 #lang racket/base
 
 ;; Typed data (EIP-712): the EIP's example, USDC's permit, the recorded vectors, random documents,
-;; and the check of a refusal.  The generators know the declarations as s-expressions and never call
-;; web3/typed-data.
+;; and the check of a refusal.  random-typed-data knows the declarations as s-expressions and never
+;; calls web3/typed-data.
 
 (require (only-in json string->jsexpr)
          racket/list
@@ -13,7 +13,7 @@
          rackunit
          (only-in web3/address address->checksum-string)
          (only-in web3/rpc bytes->hex-string)
-         (only-in web3/typed-data exn:fail:web3:typed-data-path exn:fail:web3:typed-data?)
+         (only-in web3/typed-data exn:fail:web3:typed-data-path exn:fail:web3:typed-data? typed-data)
          "../util.rkt")
 
 (provide (struct-out vector-row)
@@ -23,12 +23,15 @@
          mail-json
          mail-message
          mail-types
+         permit
          permit-domain
          permit-json
          permit-message
+         permit-signature
          permit-types
          positional
          random-typed-data
+         random-value
          vector-header
          vector-named
          vector-rows)
@@ -73,6 +76,12 @@
           'verifyingContract "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"))
 (define permit-message
   (hasheq 'owner anvil-alice 'spender anvil-bob 'value 1000000 'nonce 0 'deadline max-word))
+(define permit (typed-data permit-types 'Permit permit-domain permit-message))
+
+;; anvil-alice's, by eth-account 0.13.7 and anvil 1.8.4
+(define permit-signature
+  (string-append "0xed2fd9816e5e1eb4dc1cf3707249e8bd2b1f8214347f1604eb60f1103c3938ac"
+                 "6eccd219926b2b1b3cb87f838b551731ffcb9fa425535e7c3700af10219918d21c"))
 
 ;;;; recorded vectors
 
@@ -160,6 +169,11 @@
           (first names)
           (for/hasheq ([name (in-list chosen)]) (values name (hash-ref domain-values name)))
           (struct-of (first names) 0)))
+
+(define (random-value prng #:recursive? [recursive? #t])
+  (define-values (types primary-type domain message)
+    (random-typed-data prng #:recursive? recursive?))
+  (typed-data types primary-type domain message))
 
 (define (shuffle/seeded prng xs)
   (map cdr (sort (map (lambda (x) (cons (random 1000000 prng) x)) xs) < #:key car)))
