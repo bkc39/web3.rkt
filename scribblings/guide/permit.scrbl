@@ -262,7 +262,8 @@ exactly that, its gas given for the reason in that section.  @racket[permit-type
   (usdc-token-transfer-from usdc owner spender value #:from spender)
   (print-state "moved"))]
 
-It prints the owner's state after each step:
+It prints the chain and whether the permit's domain is USDC's, then the owner's state after each
+step:
 
 @verbatim[#:indent 2]{
 chain 1, the domain is USDC's: #t
@@ -271,15 +272,14 @@ permitted: balance 100, allowance 100, nonce 1
 moved: balance 0, allowance 0, nonce 1
 }
 
-The domain is read from USDC and the node.  Compare it with @tt{DOMAIN_SEPARATOR} before signing: a
-token answers a permit for a wrong domain only with @tt{invalid signature}.
+The domain is read from USDC and the node, and the first line compares it with USDC's own
+@tt{DOMAIN_SEPARATOR}.  USDC answers a permit for a wrong domain only with @tt{invalid signature},
+which does not say that the domain is at fault.
 
 The owner holds no ether and sends nothing; the spender pays for the permit and the transfer.
 
-The copy keeps mainnet's chain id, and the contract and the nonce are mainnet's too, so USDC on
-mainnet would accept this signature as well.  That is harmless for a key that holds nothing there,
-and the reason to make one for the run instead of signing with a key that holds funds.  Nor would
-anvil's accounts do as owners: their keys are public, and when this was written their accounts on
-mainnet had code (EIP-7702), which USDC asks about a signature instead of recovering the signer.
+USDC on mainnet would accept this signature too, so the owner is a new key that holds nothing
+there.  anvil's accounts would not do: their keys are public, and when this was written they had
+code on mainnet (EIP-7702), so USDC asked that code about the signature.
 
 @(close-eval ev)

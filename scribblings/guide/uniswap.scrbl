@@ -167,7 +167,7 @@ its own changes to itself.  Its accounts hold test ether, so a send costs nothin
 
 The copy keeps mainnet's chain id, 1, so what is signed for it is valid on mainnet too.  The sends
 here are from anvil's accounts, whose keys are public anyway.  A program that signs with a key of
-its own gives anvil @DFlag{chain-id} and another id, or uses a key that holds nothing on mainnet.
+its own passes anvil another @DFlag{chain-id}, or uses a key that holds nothing on mainnet.
 
 @tt{swapExactETHForTokens} pays the ether sent with it into the path's first pair, as WETH, and
 sends what it buys to an address.  The swap reverts if it would buy less than its minimum, as when

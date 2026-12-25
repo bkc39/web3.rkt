@@ -164,6 +164,10 @@
                                                  (anvil-set-code (first accounts) ,refuse-ether)
                                                  accounts)))
                      (shown-output)))
+     (test-case "USDC answers a permit for a wrong domain with invalid signature"
+       (check-exn #rx"invalid signature"
+                  (lambda ()
+                    (fork-output (substitute permit-program '(usdc-token-version usdc) "1")))))
      (test-case "the Uniswap chapter's swap buys USDC on a fork"
        (check-swap-buys swap-program "latest"))
      (test-case "the Uniswap chapter's swap buys USDC from a block in which the pair traded"
