@@ -85,7 +85,7 @@
   (check-error-signatures/who who errors)
   (define data
     (bytes-append (init-code->bytes init-code)
-                  (abi-encode/who who (abi-signature-inputs sig) args)))
+                  (encode-inputs who sig args)))
   (define-values (_tx-hash receipt)
     (submit who (required-sender who from)
             #:to #f #:data data #:value value #:gas gas #:errors errors #:provider provider))

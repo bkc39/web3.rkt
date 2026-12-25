@@ -22,7 +22,7 @@
         "aarch64-darwin"
       ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
-      version = "0.5.1";
+      version = "0.6";
       # solc 0.8.33 does not build on x86_64-darwin; the fixture tests that
       # need it skip there.
       solcFor = pkgs:

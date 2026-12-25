@@ -10,6 +10,7 @@
 @include-section["guide/contracts.scrbl"]
 @include-section["guide/events.scrbl"]
 @include-section["guide/accounts.scrbl"]
+@include-section["guide/permit.scrbl"]
 @include-section["guide/anvil.scrbl"]
 @include-section["guide/mainnet.scrbl"]
 @include-section["guide/uniswap.scrbl"]

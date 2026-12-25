@@ -2,8 +2,8 @@
 
 (require racket/contract/base
          (only-in keccak keccak256)
-         (only-in racket/list check-duplicates count dropf-right filter-not remove-duplicates)
-         (only-in racket/match == match match* match-define struct*)
+         (only-in racket/list append* count dropf-right filter-not group-by remove-duplicates)
+         (only-in racket/match match match* match-define struct*)
          (only-in racket/string string-join)
          "../abi.rkt"
          (submod "../abi.rkt" internal)
@@ -14,7 +14,7 @@
          (only-in (submod "../eth/log.rkt" internal) log->list log-struct log-tail)
          (only-in "../private/abi-decode.rkt" raise-abi-decode-error)
          "../private/exn.rkt"
-         (only-in "../private/argument.rkt" argument-list/c hash-argument/c one-or-more/c)
+         (only-in "../private/argument.rkt" argument-list/c argument/c hash-argument/c one-or-more/c)
          (only-in "../private/field-contracts.rkt" hash-string/c)
          (only-in "../private/hex.rkt" bytes->hex hex->bytes)
          "../private/who.rkt")
@@ -36,6 +36,7 @@
   [event-log-event (-> event-log? abi-event?)]
   [event-log-name (-> event-log? string?)]
   [event-log-arguments (-> event-log? list?)]
+  [event-log-ref/named (->i ([el event-log?] [key (el) (event-log-key/c el)]) [_ any/c])]
   [event-log-ref (->i ([el event-log?] [key (el) (event-log-key/c el)]) [_ any/c])]))
 
 (define topic-positions/c
@@ -57,21 +58,36 @@
        i)]
     [else #f]))
 
-(define (where-indices event where)
-  (for/list ([key (in-hash-keys where)])
-    (parameter-index event key)))
-
-(define (indexed-indices? event indices)
+;; Why the keys of where, a hash, do not each name another indexed parameter
+;; of event, or #f.
+(define (where-failure event where)
   (define ps (abi-event-parameters event))
-  (and (andmap (lambda (i) (and i (abi-event-parameter-indexed? (list-ref ps i)))) indices)
-       (not (check-duplicates indices))))
+  (define (indexed-index key)
+    (define i (parameter-index event key))
+    (and i (abi-event-parameter-indexed? (list-ref ps i)) i))
+  (define keys-by-index (group-by indexed-index (hash-keys where)))
+  (define (wrong? keys)
+    (match keys
+      [(list key) (not (indexed-index key))]
+      [_ #t]))
+  (define wrong (append* (filter wrong? keys-by-index)))
+  (and (pair? wrong)
+       (format "names no indexed parameter of ~a, or one twice: ~a"
+               (abi-event-name event)
+               (keys-text wrong "parameter" names-text))))
 
 (define (event-where/c who spec)
   (define event (spec->abi-event/who who spec))
-  (flat-named-contract
-   `(event-where/c ,(string->symbol (abi-event-name event)))
-   (lambda (where)
-     (and (hash? where) (indexed-indices? event (where-indices event where))))))
+  (argument/c `(event-where/c ,(string->symbol (abi-event-name event)))
+              "a hash by indexed parameter"
+              (lambda (where) (and (hash? where) (not (where-failure event where))))
+              (lambda (where) (if (hash? where) (where-failure event where) "not a hash"))))
+
+(define no-where/c
+  (argument/c 'no-where/c
+              "an empty hash"
+              (lambda (where) (and (hash? where) (hash-empty? where)))
+              (lambda (where) (if (hash? where) "there is no event for its keys" "not a hash"))))
 
 (define (event-log-key/c el)
   (define event (event-log-event el))
@@ -108,17 +124,17 @@
 
 ;; The topic of v as an indexed value of t, with value errors reported at
 ;; argument index.
-(define (value->topic who t v index)
-  (match (encoding-failure (list t) (list v))
-    [#f
+(define (value->topic who t fields v index)
+  (match (encodable-values (list t) (list fields) (list v))
+    [(and failure (struct* mismatch ([steps (cons _ steps)])))
+     (raise-abi-value-error who (struct-copy mismatch failure [steps (cons index steps)]))]
+    [(and vs (list v))
      (bytes->hex (if (elementary? t)
-                     (encode-sequence (list t) (list v))
-                     (keccak256 (in-place t v))))]
-    [(list reason type value (cons _ path))
-     (raise-abi-value-error who (list reason type value (cons index path)))]))
+                     (encode-sequence (list t) vs)
+                     (keccak256 (in-place t v))))]))
 
 (define/who (abi-value->topic who type v)
-  (value->topic who (abi-type/who who type) v 0))
+  (value->topic who (abi-type/who who type) #f v 0))
 
 (struct any-of (values)
   #:constructor-name new-any-of
@@ -134,7 +150,7 @@
   (define t (abi-event-parameter-type p))
   (cond
     [(and (indexed-hash? v) (not (elementary? t))) (indexed-hash-topic v)]
-    [else (value->topic who t v index)]))
+    [else (value->topic who t (event-parameter-fields p) v index)]))
 
 (define (position who p index v)
   (match v
@@ -181,6 +197,12 @@
 
 (define (event-log-ref el key)
   (list-ref (event-log-arguments el) (parameter-index (event-log-event el) key)))
+
+(define/who (event-log-ref/named who el key)
+  (define event (event-log-event el))
+  (define v (event-log-ref el key))
+  (define p (list-ref (abi-event-parameters event) (parameter-index event key)))
+  (if (indexed-hash? v) v (abi-value->named/who who p v)))
 
 (define (interleave ps indexed plain)
   (match* (ps indexed plain)
@@ -238,7 +260,7 @@
     (define key (event-key event))
     (match (hash-ref table key #f)
       [#f (hash-set table key event)]
-      [(== event) table]
+      [other #:when (same-event? other event) table]
       [other
        (raise-abi-type-error
         who
@@ -276,4 +298,6 @@
   (provide event-topics/who
            event-where/c
            logs-decoder
-           topic-positions/c))
+           no-where/c
+           topic-positions/c
+           where-failure))

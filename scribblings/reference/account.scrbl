@@ -7,9 +7,9 @@
 
 @guide-introduction["guide-keys"]
 
-Secret keys, their addresses, and signatures of 32-byte digests, computed locally with
-@racketmodname[libsecp256k1], which reads keys from bytes and integers.  No procedure here shows
-an argument in an error.
+Secret keys, their addresses, and signatures of 32-byte digests, messages and typed data,
+computed locally with @racketmodname[libsecp256k1], which reads keys from bytes and integers.  No
+procedure here shows an argument in an error.
 
 Re-exports @racket[secret-key?], @racket[generate-secret-key], @racket[secret-key->public-key],
 @racket[public-key?] and @racket[secp256k1-order] from @racketmodname[libsecp256k1].
@@ -137,12 +137,51 @@ accepted, as by @racket[recover-address].
           (message-signed-by? (sign-message key "hello") "hello"
                               "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266")]}
 
+@section[#:tag "account-typed-data"]{Signing Typed Data}
+
+@defproc[(sign-typed-data [key secret-key?] [data typed-data?]) signature?]{
+@racket[(sign-digest key (hash-typed-data data))]: what wallets sign for
+@tt{eth_signTypedData_v4}.  The JSON of a wallet's request is read with
+@racket[jsexpr->typed-data].
+
+@racket[data] is signed as given.  Its @racketresult[chainId], which wallets compare with the chain
+in use, is not checked.
+
+@examples[#:eval account-eval
+          (define vote
+            (typed-data '((Vote [id uint256] [support bool]))
+                        'Vote
+                        (hash 'name "Board" 'chainId 1)
+                        (hash 'id 42 'support #t)))
+          (define vote-sig (sign-typed-data key vote))
+          (recover-typed-data-address vote-sig vote)]}
+
+@defproc[(recover-typed-data-address [sig signature?] [data typed-data?])
+         (or/c #f checksum-address?)]{
+@racket[(recover-address sig (hash-typed-data data))].}
+
+@defproc[(typed-data-signed-by? [sig signature?] [data typed-data?] [address address?])
+         boolean?]{
+Whether @racket[sig] is @racket[address]'s signature of @racket[data].  A high @racket[s] is
+accepted, as by @racket[recover-address]; many contracts refuse one.
+
+@examples[#:eval account-eval
+          (define alice "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
+          (typed-data-signed-by? vote-sig vote alice)
+          (define other-vote
+            (typed-data (typed-data-types vote)
+                        'Vote
+                        (typed-data-domain vote)
+                        (hash 'id 42 'support #f)))
+          (typed-data-signed-by? vote-sig other-vote alice)]}
+
 @section[#:tag "account-errors"]{Errors}
 
 @defstruct*[(exn:fail:web3:key exn:fail:web3) ()]{
 Raised for a secret key that is zero or not less than @racket[secp256k1-order].}
 
 @defstruct*[(exn:fail:web3:signature exn:fail:web3) ()]{
-Raised for bytes that do not encode a signature, by @racket[sign-digest] for a signature
-whose recovery id Ethereum cannot encode, by @racket[signed-transaction], and by
-@racket[signer-sign-message] for a node's signature bytes.}
+Raised for bytes that do not encode a signature, by @racket[sign-digest],
+@racket[sign-message] and @racket[sign-typed-data] for a signature whose recovery id Ethereum
+cannot encode, by @racket[signed-transaction], and by @racket[signer-sign-message] and
+@racket[signer-sign-typed-data] for a node's signature bytes.}

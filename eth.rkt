@@ -43,7 +43,9 @@
                   record-field
                   word-field)
          "private/who.rkt"
-         "rpc.rkt")
+         "rpc.rkt"
+         (only-in "typed-data.rkt" typed-data->jsexpr)
+         (only-in (submod "typed-data.rkt" internal) typed-data/c))
 
 (provide (all-from-out "eth/block.rkt"
                        "eth/log.rkt"
@@ -90,6 +92,7 @@
          eth-send-raw-transaction
          eth-sign
          eth-sign-transaction
+         eth-sign-typed-data-v4
          eth-get-transaction-by-hash
          eth-get-transaction-receipt
          eth-get-raw-transaction-by-hash
@@ -239,6 +242,9 @@
 (define-jsonrpc-endpoint eth_signTransaction
   (-> [transaction-object/c transaction-object->jsexpr] bytes?)
   #:result-reader read-signed-transaction)
+(define-jsonrpc-endpoint eth_signTypedData_v4
+  (-> address/c [typed-data/c typed-data->jsexpr] bytes?)
+  #:result-reader (field-reader data-field "signature"))
 (define-jsonrpc-endpoint eth_getTransactionByHash (-> hash-argument/c (or/c #f transaction-info?))
   #:result-reader (nullable jsexpr->transaction-info-of hash?))
 (define-jsonrpc-endpoint eth_getTransactionReceipt (-> hash-argument/c (or/c #f receipt?))

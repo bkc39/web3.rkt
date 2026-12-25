@@ -12,7 +12,8 @@
 Deploying contracts and calling their functions from accounts the node
 manages or from signers.  Signatures are written as for @racket[encode-call]; a call's
 outputs follow its inputs, as in @racket["balanceOf(address)(uint256)"].
-Arguments and results are as in @secref["abi-values"].  A revert raises
+Arguments and results are as in @secref["abi-values"], and an argument that is a struct may be
+given by field name (@secref["abi-structs"]).  A revert raises
 @racket[exn:fail:web3:rpc:revert], decoded against @racket[errors] and the
 built-in @tt{Error} and @tt{Panic}.
 
@@ -243,7 +244,8 @@ latest block only, as @racket[get-logs] gives them:
 @racket[event]'s, filtered by @racket[where], or all of them, decoded with
 an instance's events.  A name is allowed only with an instance, and
 @racket[where] only with an @racket[event]; anything else is a contract
-violation.  A name the instance's ABI does not hold, and a @racket[where]
+violation.  An instance looks up @racket[event], a string or an @racket[abi-event] too, in its
+ABI, whose field names a struct in @racket[where] takes.  A name the instance's ABI does not hold, and a @racket[where]
 that names no indexed parameter of @racket[event], raise
 @racket[exn:fail:web3:abi].}
 
@@ -284,7 +286,9 @@ Binds @racket[id] to a @racket[contract-abi], read from the JSON ABI or
 artifact @racket[path-string] (relative to the enclosing file) when the
 module is compiled, or written as @tech{items}.  It also binds, for each
 function, a procedure named @racket[id] followed by the function's name in
-the table below; for each event, that name followed by
+the table below; for each function that is not @tt{view} or @tt{pure}, that name
+followed by @racketidfont{/call}, a procedure that calls the function and sends nothing; for each
+event, that name followed by
 @racketidfont{-event}, bound to the @racket[abi-event]; and, when the
 bytecode is known, @racket[id]@racketidfont{-deploy}, which deploys it
 with the constructor's inputs and returns the address.  There is one
@@ -297,11 +301,19 @@ A function procedure takes the contract's address and the function's
 inputs: a @tt{view} or @tt{pure} function is a @racket[contract-call],
 any other a @racket[contract-send], with their keywords (@racket[#:from] may be a signer;
 @racket[#:value]
-only for a @tt{payable} function) and the ABI's errors.  Overloads with
-different numbers of inputs share one procedure; @racket[#:rename] gives a
+only for a @tt{payable} function) and the ABI's errors.
+A @racketidfont{/call} procedure takes the same address and inputs and is a
+@racket[contract-call], with its keywords (@racket[#:value] again only for a @tt{payable}
+function): it returns the function's outputs or raises its revert.
+A struct is a list of its fields or, when the item names them, a hash by field name; field names
+change no binding.  Overloads with
+different numbers of inputs share one procedure and, when any of them is not @tt{view} or
+@tt{pure}, one @racketidfont{/call} procedure, which takes the @tt{view} ones too;
+@racket[#:rename] gives a
 function (@racket["name"]), an overload (@racket["name(T,...)"]) or an
 event (@racket["event Name"], or @racket["event Name(T,...)"] when the name
-is overloaded) another name.  Arity and keywords are checked where a
+is overloaded) another name, which @racketidfont{/call} then follows.
+Arity and keywords are checked where a
 procedure is applied, and mistakes in the items are syntax errors at the
 item.  Two events with one signature, which a @racket[contract-abi] allows
 when they index different numbers of parameters, cannot be bound.
@@ -316,6 +328,7 @@ when they index different numbers of parameters, cannot be bound.
                (list @tt{v2Swap} @racketidfont{token-v2-swap})
                (list @tt{__ERC20_init} @racketidfont{token-erc20-init})
                (list @tt{balanceOf$} @racketidfont{token-balance-of$})
+               (list @elem{a call of @tt{transfer}} @racketidfont{token-transfer/call})
                (list @elem{event @tt{Transfer}} @racketidfont{token-transfer-event})
                (list "the bytecode" @racketidfont{token-deploy}))]
 
@@ -337,7 +350,10 @@ and a name with no words, such as @tt{_}, needs @racket[#:rename].
  (erc20-balance-of token "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
                    #:provider node)
  (eval:error (erc20-transfer token token 5 #:from token #:provider refusing))
- (eval:error (erc20-balance-of token))]
+ (eval:error (erc20-balance-of token))
+ (define-contract quoter
+   "function quote(uint256 amountIn) returns (uint256 amountOut)")
+ (quoter-quote/call token 5 #:provider node)]
 
 @racketblock[
 (define-contract token #:file "contracts/out/Token.sol/Token.json")

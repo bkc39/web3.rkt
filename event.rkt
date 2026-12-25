@@ -15,6 +15,7 @@
          (only-in (submod "eth/receipt.rkt" internal) receipt-log-list)
          (only-in "private/argument.rkt" address/c hash-argument/c one-or-more/c)
          (only-in "private/node.rkt" raise-node-malformed)
+         "private/who.rkt"
          "rpc.rkt")
 
 (provide
@@ -48,8 +49,6 @@
 (define address-filter/c
   (or/c #f (one-or-more/c address/c "an address or a non-empty list of addresses")))
 
-(define no-where/c (flat-named-contract 'no-where/c (lambda (v) (and (hash? v) (hash-empty? v)))))
-
 (define (supplied? v)
   (not (unsupplied-arg? v)))
 
@@ -78,16 +77,17 @@
   #:property prop:custom-write write-log-filter
   #:property prop:custom-print-quotable 'never)
 
-(define (log-filter #:address [address #f]
-                    #:from-block [from "latest"]
-                    #:to-block [to "latest"]
-                    #:block-hash [block-hash #f]
-                    #:topics [topics '()]
-                    #:event [event-spec #f]
-                    #:where [where (hasheq)])
-  (define event (and event-spec (spec->abi-event/who 'log-filter event-spec)))
+(define/who (log-filter who
+                        #:address [address #f]
+                        #:from-block [from "latest"]
+                        #:to-block [to "latest"]
+                        #:block-hash [block-hash #f]
+                        #:topics [topics '()]
+                        #:event [event-spec #f]
+                        #:where [where (hasheq)])
+  (define event (and event-spec (spec->abi-event/who who event-spec)))
   (new-log-filter address from to block-hash
-                  (if event (event-topics/who 'log-filter event where) topics)
+                  (if event (event-topics/who who event where) topics)
                   event))
 
 (define (log-filter->jsexpr f)
@@ -202,6 +202,7 @@
   ((logs-decoder 'receipt-logs events) (receipt-log-list receipt)))
 
 (module* internal #f
-  (provide event-where/c
-           fetch-logs
-           log-limit-error?))
+  (provide fetch-logs
+           log-filter/who
+           log-limit-error?
+           ordered-range?))

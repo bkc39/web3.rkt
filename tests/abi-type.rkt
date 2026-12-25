@@ -9,6 +9,8 @@
            web3/abi/type
            (only-in web3/rpc exn:fail:web3?)
            "abi-gen.rkt"
+           (only-in (submod web3/abi/type private) identifier-end)
+           (only-in "bounded.rkt" cpu-milliseconds least-cpu-milliseconds)
            "modules.rkt"
            "util.rkt"
            (for-syntax racket/base
@@ -96,6 +98,35 @@
       (match-define (list s position) row)
       (check-raises-type s position (string->abi-type s))
       (check-raises-type s position (abi-type s))))
+
+  ;; Converting the digits is the yardstick, on any machine: a reader that converted them would
+  ;; take longer than that, and so did Racket 8.8 to match [A-Za-z0-9_$]* against them.
+  (test-case "a type named with a million digits is refused without converting them"
+    (define digits (make-string 1000000 #\7))
+    (define converting (cpu-milliseconds (lambda () (string->number digits))))
+    (for ([name (in-list '("uint" "int" "bytes"))])
+      (define type (string-append name digits))
+      (define refusing
+        (least-cpu-milliseconds
+         (lambda ()
+           (check-pred exn:fail:web3:abi:type? (raised (lambda () (string->abi-type type)))))))
+      (check-true (< (* 2 refusing) converting)
+                  (format "~a: refusing ~a ms, converting ~a ms" name refusing converting))))
+
+  (test-case "an identifier ends where the pattern [A-Za-z_$][A-Za-z0-9_$]* stops matching"
+    (define alphabet "aZ_$09 [(,:-\u00E9\n")
+    (parameterize ([current-pseudo-random-generator (seeded 1 9 0 1 7 6)])
+      (for* ([_ (in-range 5000)]
+             [s (in-value (build-string (random 9)
+                                        (lambda (_)
+                                          (string-ref alphabet
+                                                      (random (string-length alphabet))))))]
+             [i (in-range (add1 (string-length s)))])
+        (check-equal? (identifier-end s i)
+                      (match (regexp-match-positions #px"^[A-Za-z_$][A-Za-z0-9_$]*" s i)
+                        [(list (cons _ end)) end]
+                        [#f #f])
+                      (format "~s at ~a" s i)))))
 
   (test-case "type error messages"
     (check-exn #rx"^abi-type: not an ABI type: \"uint7\"\n  at: position 0$"

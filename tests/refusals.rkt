@@ -332,6 +332,23 @@
           (lambda () (log-filter #:topics 'topics))
           '("log-filter: not a list of topic positions: not a list"
             "argument: #:topics" "given: a symbol"))
+     (row "a key under a wrong name in a filter's #:where"
+          (lambda () (log-filter #:event "event E(bytes32 indexed id)" #:where (hasheq 'kee key-text)))
+          '("log-filter: not a hash by indexed parameter: names no indexed parameter of E, or one twice: kee"
+            "argument: #:where" "given: a hash table"))
+     (row "a key as a key of event-topics' hash"
+          (lambda () (event-topics "event E(bytes32 indexed id)" (hash key-text 1 'id #f 0 #f)))
+          `(,(string-append "event-topics: not a hash by indexed parameter: names no indexed parameter"
+                            " of E, or one twice: id and 2 keys that are not parameter names")
+            "argument: 2nd" "given: a hash table"))
+     (row "a key where event-topics' hash goes"
+          (lambda () (event-topics "event E(bytes32 indexed id)" key-text))
+          '("event-topics: not a hash by indexed parameter: not a hash"
+            "argument: 2nd" "given: a string of 66 characters"))
+     (row "a key in a filter's #:where without an event"
+          (lambda () (log-filter #:where (hasheq 'id key-text)))
+          '("log-filter: not an empty hash: there is no event for its keys"
+            "argument: #:where" "given: a hash table"))
      (row "five topic positions"
           (lambda () (log-filter #:topics (make-list 5 #f)))
           '("log-filter: not a list of topic positions: more than 4 elements"

@@ -15,6 +15,7 @@
          counted
          decoded-arguments
          deposit
+         filled
          flags
          four
          hashed-type?
@@ -40,6 +41,9 @@
 (define lists "Lists(uint256[] indexed ids, string[] indexed names, uint8[2] indexed pair)")
 (define nested "Nested(uint256[][] indexed grid, (uint256,string)[] indexed pairs)")
 (define paired "Paired((uint256,string) indexed pair, (uint256,string) plain)")
+(define filled
+  (string-append "Filled((address,address,uint24,int24,address) indexed key,"
+                 " ((address,address,uint24,int24,address),(bool,int256,uint160),string) fill)"))
 (define flags "Flags(bool indexed flag, int8 indexed delta, bytes3 indexed code)")
 (define bare "Bare(uint256, string)")
 (define counted "Counted(uint256 indexed i)")
@@ -62,6 +66,7 @@
     #s(known-topic ,lists "0x58f467372b4f54586d5c6e4a656fbfad514cc4c491b6570c229b2cc8502b99f1")
     #s(known-topic ,nested "0x7d18048971f2ec5a741a98089e81f036a07f92da1a4321c2dc35c6ce55f89155")
     #s(known-topic ,paired "0xec4f9132e752f135bc5fbb7e34044b5354ead3c3ca29ec16ce7be28d53fdc414")
+    #s(known-topic ,filled "0x5130022fe7575c746215e073b8ef193a83bdaa8cb7e3b9ec40df1dd7a0a97c8c")
     #s(known-topic ,flags "0xb2e3cf2c1dd3a68f5412a6eba0b8dbfce1d0e75c8fe697a8a410e1b19d17b37b")
     #s(known-topic ,bare "0x8cccb0c5b28f620a5e57ab28294c9328b43da0c2b64b1c4c4680b4f8a3d42d3c")
     #s(known-topic ,counted "0x15df0a6785153dfd625c8af51397704c7ddaff0690e5076243b5e52f4a0d5409")
