@@ -12,12 +12,10 @@
            web3
            (only-in web3/private/define-contract solidity-name->racket-name)
            "../examples/common.rkt"
+           "helpers/define-contract.rkt"
            "helpers/mock.rkt"
            "helpers/struct-fields.rkt"
-           (only-in "modules.rkt" exported-names)
            "util.rkt")
-
-  (define-namespace-anchor anchor)
 
   (define-contract gold #:file "../examples/contracts/out/Token.sol/Token.json")
   (define-contract swap #:file "../examples/contracts/out/Swap.sol/Swap.json")
@@ -27,30 +25,15 @@
     "function peek(uint256 a) view returns (uint256)"
     "function mix(uint256 a) view returns (uint256)"
     "function mix(uint256 a, uint256 b) returns (uint256)"
-    "function mix(uint256 a, uint256 b, uint256 c) payable returns (uint256)")
-
-  (define (fresh-namespace)
-    (define ns (make-base-namespace))
-    (namespace-attach-module (namespace-anchor->namespace anchor) 'web3 ns)
-    (parameterize ([current-namespace ns])
-      (namespace-require 'web3))
-    ns)
-
-  (define (module-names form)
-    (parameterize ([current-namespace (fresh-namespace)])
-      (eval form)
-      (sort (exported-names `',(second form)) symbol<?)))
+    "function mix(uint256 a, uint256 b, uint256 c) payable returns (uint256)"
+    "function fee(uint256 a) pure returns (uint256)"
+    "function fee(uint256 a, uint256 b) payable returns (uint256)")
 
   (define (contract-names . clauses)
-    (module-names `(module m racket/base
-                     (require web3)
-                     (provide (contract-bindings-out c))
-                     (define-contract c ,@clauses))))
-
-  (define (syntax-error-of ns form)
-    (with-handlers ([exn:fail:syntax? values])
-      (eval form ns)
-      #f))
+    (module-exports `(module m racket/base
+                       (require web3)
+                       (provide (contract-bindings-out c))
+                       (define-contract c ,@clauses))))
 
   (define (check-syntax-error e message at)
     (check-pred exn:fail:syntax? e message)
@@ -84,10 +67,10 @@
     (define expected '(c c-f c-f/call c-g c-g/call c-v))
     (define items '("function f()" "function g() payable" "function v() view"))
     (check-equal? (apply contract-names items) expected)
-    (check-equal? (module-names `(module m racket/base
-                                   (require web3)
-                                   (provide (all-defined-out))
-                                   (define-contract c ,@items)))
+    (check-equal? (module-exports `(module m racket/base
+                                     (require web3)
+                                     (provide (all-defined-out))
+                                     (define-contract c ,@items)))
                   expected))
 
   (test-case "a renamed function's call procedure is the new name followed by /call"
@@ -110,7 +93,6 @@
 
   ;;;; what it takes, sends and returns: contract-call's, on an instance of the same contract
 
-  ;; A contract of random functions, with the positional arguments and results of each.
   (struct sample (mutability inputs arguments outputs results))
 
   (define (random-sample prng mutability)
@@ -242,8 +224,8 @@
 
   (define (selector-asked thunk)
     (define-values (_result calls) (run-mock (hash "eth_call" (hex-word 1)) thunk))
-    (check-equal? (method-names calls) '("eth_call"))
-    (substring (hash-ref (second (first calls)) 'data) 0 10))
+    (match calls
+      [(list (list "eth_call" object "latest")) (substring (hash-ref object 'data) 0 10)]))
 
   (test-case "overloads share a call procedure, which calls every one of them, a view one too"
     (for ([entry (in-list `(("mix(uint256)" ,(lambda () (vault-mix/call token 1)))
@@ -276,7 +258,6 @@
       #s(collision ("function f()" "function f(uint256)" #:rename (["f()" h] ["f(uint256)" h/call]))
                    "define-contract: two bindings are named h/call: f's call procedure and f; use #:rename"
                    "function f(uint256)")
-      ;; the names themselves come before their call procedures'
       #s(collision ("function burn()" "function _burn()")
                    "define-contract: two bindings are named c-burn: burn and _burn; use #:rename"
                    "function _burn()")))
@@ -299,6 +280,17 @@
       (when e
         (check-regexp-match #rx"identifier already defined\n *at: c-f/call\n" (exn-message e)))))
 
+  (test-case "a call procedure's name is located at the contract's, or at the new name after #:rename"
+    (define (check-located text needle nth name)
+      (define-values (e _text) (expand-text text))
+      (check-srcloc e text needle nth (format "identifier already defined\n *at: ~a\n" name)))
+    (check-located (string-append "(module m racket/base (require web3)\n  (define silver-f/call 1)\n"
+                                  "  (define-contract silver \"function f()\"))")
+                   "silver" 1 "silver-f/call")
+    (check-located (string-append "(module m racket/base (require web3)\n  (define moved/call 1)\n"
+                                  "  (define-contract c \"function f()\"\n    #:rename ([\"f\" moved])))")
+                   "moved" 1 "moved/call"))
+
 
   ;;;; refusals
 
@@ -315,6 +307,8 @@
        "vault-mix/call: mix is view; #:value is not allowed" #:value)
       ((vault-mix/call ,token 1 2 #:value 1)
        "vault-mix/call: mix is nonpayable; #:value is not allowed" #:value)
+      ((vault-fee/call ,token 1 #:value 1)
+       "vault-fee/call: fee is pure; #:value is not allowed" #:value)
       ((vault-take/call ,token 1 #:nonce 1)
        "vault-take/call: unknown keyword #:nonce; allowed: #:from #:block #:gas #:errors #:provider"
        #:nonce)
@@ -325,7 +319,6 @@
        "vault-take/call: bad syntax")
       ((set! vault-take/call 5)
        "vault-take/call: cannot mutate a bound procedure")
-      ;; the procedure that sends refuses a block, as before
       ((vault-take ,token 1 #:block 5)
        "vault-take: take is nonpayable; #:block is not allowed" #:block)))
 
@@ -348,10 +341,12 @@
     (check-pred exn:fail:contract:arity? arity)
     (check-equal? (exn-message arity)
                   "vault-take/call: take takes 1 argument after the address; given 0")
-    (define view-value
-      (refused (lambda () (keyword-apply vault-mix/call '(#:value) '(4) (list token 1)))))
-    (check-pred exn:fail:contract? view-value)
-    (check-equal? (exn-message view-value) "vault-mix/call: mix is view; #:value is not allowed")
+    (for ([procedure (in-list (list vault-mix/call vault-fee/call))]
+          [message (in-list '("vault-mix/call: mix is view; #:value is not allowed"
+                              "vault-fee/call: fee is pure; #:value is not allowed"))])
+      (define value (refused (lambda () (keyword-apply procedure '(#:value) '(4) (list token 1)))))
+      (check-pred exn:fail:contract? value message)
+      (check-equal? (exn-message value) message))
     (for ([procedure (in-list (list vault-take/call vault-put/call))])
       (define nonce (refused (lambda () (keyword-apply procedure '(#:nonce) '(4) (list token 1)))))
       (check-pred exn:fail:contract? nonce)

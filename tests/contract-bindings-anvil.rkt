@@ -9,6 +9,7 @@
            racket/runtime-path
            rackunit
            web3
+           "helpers/reverts.rkt"
            "util.rkt")
 
   (define-runtime-path token-file "../examples/contracts/out/Token.sol/Token.json")
@@ -29,13 +30,6 @@
     '((function balanceOf ([#f address]) #:view #:returns ([#f uint256]))
       (function transfer ([#f address] [#f uint256]) #:returns ([#f bool]))
       (error BezzleError ([#f uint256]))))
-
-  (define (check-reverts thunk pred name arguments)
-    (define e (raised thunk))
-    (check-pred pred e)
-    (when (pred e)
-      (check-equal? (abi-revert-name (exn->abi-revert e)) name)
-      (check-equal? (abi-revert-arguments (exn->abi-revert e)) arguments)))
 
   (define (nonce account)
     (eth-get-transaction-count account "latest"))
@@ -89,20 +83,20 @@
 
          (test-case "custom errors decode by name with no #:errors"
            (define carol-nonce (nonce anvil-carol))
-           (check-reverts (lambda () (token-transfer gold anvil-alice 1 #:from anvil-carol))
-                          exn:fail:web3:rpc:revert? "InsufficientBalance" '(0 1))
+           (check-revert (raised (lambda () (token-transfer gold anvil-alice 1 #:from anvil-carol)))
+                         exn:fail:web3:rpc:revert? "InsufficientBalance" '(0 1))
            (check-equal? (nonce anvil-carol) carol-nonce)
-           (check-reverts (lambda () (token-transfer gold anvil-alice 1 #:from anvil-carol #:gas 100000))
-                          exn:fail:web3:transaction? "InsufficientBalance" '(0 1))
-           (check-reverts (lambda () (token-mint gold anvil-carol 5 #:from anvil-bob))
-                          exn:fail:web3:rpc:revert? "Unauthorized" (list anvil-bob))
+           (check-revert (raised (lambda () (token-transfer gold anvil-alice 1 #:from anvil-carol #:gas 100000)))
+                         exn:fail:web3:transaction? "InsufficientBalance" '(0 1))
+           (check-revert (raised (lambda () (token-mint gold anvil-carol 5 #:from anvil-bob)))
+                         exn:fail:web3:rpc:revert? "Unauthorized" (list anvil-bob))
            (define panic (raised (lambda () (token-burn gold 1 #:from anvil-carol))))
            (check-equal? (abi-revert->string (exn->abi-revert panic)) "Panic(0x11): arithmetic underflow or overflow"))
 
          (test-case "an inline binding works against the same contract"
            (check-equal? (erc20-balance-of gold anvil-bob) 250)
-           (check-reverts (lambda () (erc20-transfer gold anvil-alice 1 #:from anvil-carol))
-                          exn:fail:web3:rpc:revert? "InsufficientBalance" '(0 1)))
+           (check-revert (raised (lambda () (erc20-transfer gold anvil-alice 1 #:from anvil-carol)))
+                         exn:fail:web3:rpc:revert? "InsufficientBalance" '(0 1)))
 
          (test-case "descriptions and instances at run time agree with the binding"
            (check-equal? (file->contract-abi token-file) token)

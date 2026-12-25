@@ -8,6 +8,7 @@
            rackunit
            syntax/parse/define
            web3
+           "helpers/reverts.rkt"
            "helpers/struct-fields.rkt"
            "util.rkt")
 
@@ -25,17 +26,11 @@
   (define-syntax-parse-rule (values-of expr)
     (call-with-values (lambda () expr) list))
 
-  ;; All of the chain that a transaction from these accounts would move.
   (define (chain-state)
     (cons (eth-block-number)
           (for*/list ([account (in-list (list anvil-alice anvil-bob anvil-carol))]
                       [read (in-list (list eth-get-transaction-count eth-get-balance))])
             (read account "latest"))))
-
-  (define (check-revert e name arguments)
-    (check-pred exn:fail:web3:rpc:revert? e)
-    (check-equal? (abi-revert-name (exn->abi-revert e)) name)
-    (check-equal? (abi-revert-arguments (exn->abi-revert e)) arguments))
 
   (cond
     [(not (current-anvil-path))
@@ -58,7 +53,7 @@
            (check-equal? (swap-quotes at) 0)
            (check-equal? (chain-state) before))
 
-         (test-case "beside it, the procedure that sends changes the count, and the next call sees it"
+         (test-case "the procedure without /call sends, and the next call sees the count"
            (define nonce (eth-get-transaction-count anvil-alice "latest"))
            (check-true (receipt-succeeded? (swap-quote-exact-input-single at quote-struct)))
            (check-equal? (eth-get-transaction-count anvil-alice "latest") (add1 nonce))
@@ -80,10 +75,11 @@
            (define refused (hash-set params 'amountSpecified 0))
            (define called (raised (lambda () (swap-swap/call at swap-key refused #""))))
            (define sent (raised (lambda () (swap-swap at swap-key refused #""))))
-           (check-revert called "Refused" '((#t 0 7)))
+           (check-revert called exn:fail:web3:rpc:revert? "Refused" '((#t 0 7)))
            (check-equal? (exn:fail:web3:rpc:revert-revert called)
                          (exn:fail:web3:rpc:revert-revert sent))
-           (check-revert (raised (lambda () (gold-deposit/call token "hi"))) "Error" '("no value"))
+           (check-revert (raised (lambda () (gold-deposit/call token "hi")))
+                         exn:fail:web3:rpc:revert? "Error" '("no value"))
            (check-equal? (chain-state) before))
 
          (test-case "the caller and the value are the call's own"
@@ -96,7 +92,7 @@
              (check-equal? (values-of (context-context/call at)) (list zero-address 0)))
            (check-equal? (gold-transfer/call token anvil-bob 1000) #t)
            (check-revert (raised (lambda () (gold-transfer/call token anvil-alice 1 #:from anvil-carol)))
-                         "InsufficientBalance" '(0 1))
+                         exn:fail:web3:rpc:revert? "InsufficientBalance" '(0 1))
            (check-equal? (values-of (gold-deposit/call token "hi" #:value 7)) '())
            (check-equal? (gold-balance-of token anvil-bob) 0)
            (check-equal? (gold-deposits token anvil-alice) 0)

@@ -17,12 +17,11 @@
            (only-in web3/private/define-contract solidity-name->racket-name syntax->abi-item)
            "../examples/common.rkt"
            "abi-gen.rkt"
+           "helpers/define-contract.rkt"
            (rename-in "helpers/mock.rkt" [token token-address])
            "modules.rkt"
            "helpers/temporary.rkt"
            "util.rkt")
-
-  (define-namespace-anchor anchor)
 
   (define-contract token #:file "../examples/contracts/out/Token.sol/Token.json")
   (define-contract counter #:file "../examples/contracts/out/Counter.sol/Counter.json")
@@ -39,33 +38,6 @@
   (define token-path (simplify-path (path->complete-path (artifact-path "Token"))))
   (define token-errors (contract-abi-errors token))
   (define created (hash-set mined 'contractAddress (string-downcase token-address)))
-
-  (define (fresh-namespace)
-    (define ns (make-base-namespace))
-    (namespace-attach-module (namespace-anchor->namespace anchor) 'web3 ns)
-    (parameterize ([current-namespace ns])
-      (namespace-require 'web3))
-    ns)
-
-  (define (syntax-error-of ns . forms)
-    (with-handlers ([exn:fail:syntax? values])
-      (for ([form (in-list forms)])
-        (eval form ns))
-      #f))
-
-  (define (exports-of module-name)
-    (define-values (variables syntaxes) (module->exports module-name))
-    (sort (for*/list ([phase+names (in-list (append variables syntaxes))]
-                      #:when (eqv? (car phase+names) 0)
-                      [name (in-list (cdr phase+names))])
-            (car name))
-          symbol<?))
-
-  (define (module-exports datum)
-    (define ns (fresh-namespace))
-    (parameterize ([current-namespace ns])
-      (eval datum)
-      (exports-of `',(cadr datum))))
 
   (define token-names
     '(token token-balance-of token-balances-of token-burn token-burn/call token-decimals token-deploy
@@ -348,36 +320,6 @@ MESSAGE
       (with-output-to-string
         (lambda () (pretty-write `(module m racket/base (require web3) ,@forms)))))
     (expand-text text #:dir dir))
-
-  (define (expand-text text #:dir [dir #f])
-    (define source (if dir (build-path dir "m.rkt") 'm))
-    (when dir
-      (call-with-output-file source #:exists 'truncate (lambda (out) (write-string text out))))
-    (define in (open-input-string text))
-    (port-count-lines! in)
-    (define stx (read-syntax source in))
-    (define e
-      (with-handlers ([exn:fail:syntax? values])
-        (parameterize ([current-namespace (fresh-namespace)])
-          (expand stx))
-        #f))
-    (values e text))
-
-  (define (check-srcloc e text needle nth message)
-    (define label (format "~a ~s" needle message))
-    (check-pred exn:fail:syntax? e label)
-    (when e
-      (check-regexp-match (regexp message) (exn-message e) label)
-      (define start (car (list-ref (regexp-match-positions* (regexp-quote needle) text) nth)))
-      (define before (substring text 0 start))
-      (define line (add1 (length (regexp-match-positions* #rx"\n" before))))
-      (define column (- start (match (regexp-match-positions* #rx"\n" before)
-                                ['() 0]
-                                [newlines (cdr (last newlines))])))
-      (match-define (list stx _ ...) (exn:fail:syntax-exprs e))
-      (check-equal? (list (syntax-position stx) (syntax-line stx) (syntax-column stx) (syntax-span stx))
-                    (list (add1 start) line column (string-length needle))
-                    label)))
 
   (test-case "mistakes in a definition are syntax errors at the offending syntax"
     (with-temporary-directory (dir)
