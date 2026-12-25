@@ -175,6 +175,10 @@ the price has moved before it is mined; here the minimum is 1% under the quote. 
 after its deadline, a time in seconds since 1970 as a block's timestamp is; here ten minutes after
 the latest block.
 
+The swap is given its gas, not an estimate.  A pair does more work in its first trade at a new time
+than in the next at the same time, so an estimate made at the time of a block in which the pair
+traded is too low for a swap in a later one.  Gas that is not used is not paid for.
+
 @racketblock[
 (with-anvil (#:args (list "--fork-url" mainnet))
   (define alice (first (eth-accounts)))
@@ -186,7 +190,8 @@ the latest block.
     (+ (block-timestamp (eth-get-block-by-number "latest")) 600))
   (router-swap-exact-eth-for-tokens uniswap-router
                                     minimum path alice deadline
-                                    #:from alice #:value (ether->wei 1))
+                                    #:from alice #:value (ether->wei 1)
+                                    #:gas 300000)
   (wei->string (token-balance-of usdc alice) 6))]
 
 @exec{anvil --help} lists its other options.

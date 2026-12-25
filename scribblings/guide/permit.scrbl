@@ -195,8 +195,8 @@ expects and a deadline no later than its own.  Typed data holds addresses in che
 
 USDC takes permits too.  This program buys 100 USDC for a new key, has USDC accept the key's permit
 and moves the tokens, on a local copy of mainnet made as in @secref["guide-uniswap-swap"].
-@tt{swapETHForExactTokens} buys exactly the amount asked for, whatever its price.
-@racket[permit-types] is as above.
+The router quotes their cost with @tt{getAmountsIn}, and @tt{swapETHForExactTokens} buys them for
+exactly that, its gas given for the reason in that section.  @racket[permit-types] is as above.
 
 @racketblock[
 (define mainnet "https://ethereum-rpc.publicnode.com")
@@ -204,6 +204,7 @@ and moves the tokens, on a local copy of mainnet made as in @secref["guide-unisw
 (define usdc "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48")
 (define uniswap-router "0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D")
 (define-contract router
+  "function getAmountsIn(uint256, address[]) view returns (uint256[])"
   (function swapETHForExactTokens
             ([amountOut uint256] [path (array address)]
              [to address] [deadline uint256])
@@ -223,16 +224,18 @@ and moves the tokens, on a local copy of mainnet made as in @secref["guide-unisw
 (define value (units->wei "100" 6))
 (with-anvil (#:args (list "--fork-url" mainnet))
   (match-define (list buyer spender _ ...) (eth-accounts))
-  (define (print-state when)
-    (printf "~a: balance ~a, allowance ~a, nonce ~a\n" when
+  (define (print-state step)
+    (printf "~a: balance ~a, allowance ~a, nonce ~a\n" step
             (wei->string (usdc-token-balance-of usdc owner) 6)
             (wei->string (usdc-token-allowance usdc owner spender) 6)
             (usdc-token-nonces usdc owner)))
   (define deadline
     (+ (block-timestamp (eth-get-block-by-number "latest")) 3600))
+  (define path (list weth usdc))
+  (define cost (first (router-get-amounts-in uniswap-router value path)))
   (router-swap-eth-for-exact-tokens uniswap-router
-                                    value (list weth usdc) owner deadline
-                                    #:from buyer #:value (ether->wei 1))
+                                    value path owner deadline
+                                    #:from buyer #:value cost #:gas 300000)
   (define permit
     (typed-data permit-types
                 'Permit

@@ -4,7 +4,8 @@
          (only-in "examples.rkt" module-output)
          (only-in "temporary.rkt" with-temporary-directory))
 
-(provide guide-program-output)
+(provide guide-program-output
+         substitute)
 
 (define public-node "https://ethereum-rpc.publicnode.com")
 
@@ -19,8 +20,8 @@
 
 (define (substitute form old new)
   (match form
-    [(cons head tail) (cons (substitute head old new) (substitute tail old new))]
     [(== old) new]
+    [(cons head tail) (cons (substitute head old new) (substitute tail old new))]
     [_ form]))
 
 ;; What a chapter's forms, typed as one module, print when they read from node-url instead of the
