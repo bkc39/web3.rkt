@@ -1,7 +1,8 @@
 #lang racket/base
 
-;; The Guide's program that has USDC accept a permit, on a fork of the mainnet node that
-;; WEB3_FORK_URL names.  The run is skipped without the variable or without anvil.
+;; The Guide's programs that run on a copy of mainnet: a permit USDC accepts and a swap on Uniswap.
+;; Each runs on a fork of the mainnet node that WEB3_FORK_URL names, and is skipped without the
+;; variable or without anvil.
 
 (module+ test
   (require (only-in racket/file file->string)
@@ -12,24 +13,38 @@
            (only-in "helpers/guide-program.rkt" guide-program-output)
            (only-in "helpers/manual.rkt" manual-page-forms))
 
-  (define page (collection-file-path "permit.scrbl" "web3" "scribblings" "guide"))
+  (define (guide-page name)
+    (collection-file-path name "web3" "scribblings" "guide"))
+  (define permit-page (guide-page "permit.scrbl"))
+  (define uniswap-page (guide-page "uniswap.scrbl"))
 
   (define (permit-types-definition)
     (findf (match-lambda
              [`(define permit-types ,_) #t]
              [_ #f])
-           (manual-page-forms page "examples")))
+           (manual-page-forms permit-page "examples")))
+
+  ;; The chapter's bindings and addresses, without the forms that read from the node.
+  (define (uniswap-definitions)
+    (filter (match-lambda
+              [(or `(define-contract ,_ ...) `(define ,_ ,(? string?))) #t]
+              [_ #f])
+            (manual-page-forms uniswap-page "examples")))
 
   (define (shown-output)
-    (match (regexp-match* #px"@verbatim\\[#:indent 2\\]\\{\n(.*?)\\}" (file->string page)
+    (match (regexp-match* #px"@verbatim\\[#:indent 2\\]\\{\n(.*?)\\}" (file->string permit-page)
                           #:match-select cadr)
       [(list output) output]))
 
-  ;; A fork keeps mainnet's chain id unless anvil is given another.
-  (define (program-chain-id)
+  (define (anvil-arguments page)
     (match (manual-page-forms page "racketblock")
-      [(list _ ... `(with-anvil (#:args (list ,_ ... "--chain-id" ,id)) ,_ ...)) id]
-      [_ "1"]))
+      [(list _ ... `(with-anvil (#:args ,arguments) ,_ ...)) arguments]))
+
+  (define (typed-data-domains form)
+    (match form
+      [`(typed-data ,_types ,_primary-type ,domain ,_message) (list domain)]
+      [(cons head tail) (append (typed-data-domains head) (typed-data-domains tail))]
+      [_ '()]))
 
   (define (fork-problem url)
     (define id
@@ -44,9 +59,17 @@
     (call-with-canned-node (list reply)
                            (lambda (node _seen) (fork-problem (http-provider-url node)))))
 
-  (test-case "the Guide's program does not keep mainnet's chain id, and the Guide shows its own"
-    (check-not-equal? (program-chain-id) "1")
-    (check-regexp-match (format "^chain ~a," (program-chain-id)) (shown-output)))
+  (test-case "the Guide's copies of mainnet keep its chain id, and the permit's output shows it"
+    (for ([page (in-list (list permit-page uniswap-page))])
+      (check-equal? (anvil-arguments page) '(list "--fork-url" mainnet)))
+    (check-regexp-match #rx"^chain 1," (shown-output)))
+
+  (test-case "the program reads the name, version and chain id of the permit's domain"
+    (check-match (typed-data-domains (manual-page-forms permit-page "racketblock"))
+                 (list `(hash 'name (,_ ...)
+                              'version (,_ ...)
+                              'chainId (,_ ...)
+                              'verifyingContract usdc))))
 
   (test-case "a node that is not mainnet's is refused by its chain id, and its URL is not shown"
     (define (answers id)
@@ -63,17 +86,25 @@
       [(or #f "") #f]
       [url url]))
 
+  (define (fork-output forms)
+    (define problem (fork-problem fork-url))
+    (when problem
+      (fail problem))
+    (guide-program-output forms fork-url))
+
   (cond
     [(not fork-url)
-     (displayln "skipping the permit on a mainnet fork: WEB3_FORK_URL is not set")]
+     (displayln "skipping the programs on a mainnet fork: WEB3_FORK_URL is not set")]
     [(not (current-anvil-path))
-     (displayln "skipping the permit on a mainnet fork: anvil not found")]
+     (displayln "skipping the programs on a mainnet fork: anvil not found")]
     [else
-     (test-case "USDC accepts a permit signed here: the Guide's program prints what the Guide shows"
-       (define problem (fork-problem fork-url))
-       (when problem
-         (fail problem))
-       (check-equal? (guide-program-output (cons (permit-types-definition)
-                                                 (manual-page-forms page "racketblock"))
-                                           fork-url)
-                     (shown-output)))]))
+     (test-case "USDC accepts the permit and its spender moves the tokens, as the Guide shows"
+       (check-equal? (fork-output (cons (permit-types-definition)
+                                        (manual-page-forms permit-page "racketblock")))
+                     (shown-output)))
+     (test-case "the Uniswap chapter's swap buys USDC on a fork"
+       (define output
+         (fork-output (append (uniswap-definitions)
+                              (manual-page-forms uniswap-page "racketblock"))))
+       (check-regexp-match #px"^\"[0-9]+(\\.[0-9]+)?\"\n$" output)
+       (check-regexp-match #px"[1-9]" output))]))
