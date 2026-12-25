@@ -400,7 +400,7 @@
 (define (sends? b items)
   (and (eq? (binding-kind b) 'function)
        (for/or ([i (in-list (binding-indices b))])
-         (not (memq (abi-function-state-mutability (list-ref items i)) '(view pure))))))
+         (not (calls? 'function (abi-function-state-mutability (list-ref items i)))))))
 
 (define (call-binding b)
   (define id (binding-id b))
@@ -482,11 +482,7 @@
      #:fail-unless chosen
      (arity-message what (map overload-arity overloads) given #:deploy? deploy?)
      #:do [(define mutability (overload-mutability chosen))
-           (define allowed
-             (case kind
-               [(deploy) (deploy-keywords (eq? mutability 'payable))]
-               [(call) (call-keywords mutability)]
-               [else (function-keywords mutability)]))]
+           (define allowed (keywords-of kind mutability))]
      (for ([kw (in-list keywords)]
            #:unless (memq (syntax-e kw) allowed))
        (refuse kw (keyword-message (if deploy? "the constructor" what)

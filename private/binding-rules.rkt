@@ -6,33 +6,24 @@
 
 (provide all-keywords
          arity-message
-         call-keywords
+         calls?
          count-of
-         deploy-keywords
-         function-keywords
          keyword-message
+         keywords-of
          or-list)
 
 (define all-keywords '(#:from #:value #:block #:gas #:errors #:provider))
 
-(define (in-order keywords)
-  (filter (lambda (kw) (memq kw keywords)) all-keywords))
+(define (calls? kind mutability)
+  (or (eq? kind 'call) (and (memq mutability '(view pure)) #t)))
 
-(define (function-keywords mutability)
-  (in-order (case mutability
-              [(view pure) '(#:from #:block #:gas #:errors #:provider)]
-              [(payable) '(#:from #:value #:gas #:errors #:provider)]
-              [else '(#:from #:gas #:errors #:provider)])))
-
-(define (call-keywords mutability)
-  (in-order (if (eq? mutability 'payable)
-                all-keywords
-                (function-keywords 'view))))
-
-(define (deploy-keywords payable?)
-  (in-order (if payable?
-                '(#:from #:value #:gas #:errors #:provider)
-                '(#:from #:gas #:errors #:provider))))
+(define (keywords-of kind mutability)
+  (filter (lambda (kw)
+            (case kw
+              [(#:value) (eq? mutability 'payable)]
+              [(#:block) (calls? kind mutability)]
+              [else #t]))
+          all-keywords))
 
 (define (count-of n what)
   (format "~a ~a~a" n what (if (= n 1) "" "s")))

@@ -91,12 +91,11 @@
                                 (current-continuation-marks))))
     (values kw v)))
 
-(define (function-procedure name d indices #:call? call?)
+(define (function-procedure name d indices kind)
   (define items (contract-abi-items d))
   (define functions (for/list ([k (in-list indices)]) (list-ref items k)))
   (define errors (contract-abi-errors d))
   (define what (abi-signature-name (car functions)))
-  (define keywords-of (if call? call-keywords function-keywords))
   (define (inputs f)
     (length (abi-signature-inputs f)))
   (define (run kws kw-args positional)
@@ -105,14 +104,14 @@
     (unless f
       (raise-arity name (arity-message what (map inputs functions) given)))
     (define mutability (abi-function-state-mutability f))
-    (define opts (options name what mutability (keywords-of mutability) kws kw-args))
+    (define opts (options name what mutability (keywords-of kind mutability) kws kw-args))
     (define (opt kw default)
       (hash-ref opts kw default))
     (define address (car positional))
     (define args (cdr positional))
     (define all-errors (append errors (opt '#:errors '())))
     (cond
-      [(or call? (memq mutability '(view pure)))
+      [(calls? kind mutability)
        (call-function name address f args
                       #:from (opt '#:from current-account)
                       #:value (opt '#:value 0)
@@ -134,7 +133,8 @@
 (define (deploy-procedure name d)
   (define constructor (contract-abi-constructor d))
   (define arity (if constructor (length (abi-signature-inputs constructor)) 0))
-  (define payable? (and constructor (eq? (abi-constructor-state-mutability constructor) 'payable)))
+  (define mutability
+    (if constructor (abi-constructor-state-mutability constructor) 'nonpayable))
   (define errors (contract-abi-errors d))
   (define bytecode (contract-abi-bytecode d))
   (define (run kws kw-args args)
@@ -143,7 +143,7 @@
     (unless (= (length args) arity)
       (raise-arity name (arity-message "the constructor" (list arity) (length args) #:deploy? #t)))
     (define opts
-      (options name "the constructor" "not payable" (deploy-keywords payable?) kws kw-args))
+      (options name "the constructor" "not payable" (keywords-of 'deploy mutability) kws kw-args))
     (define (opt kw default)
       (hash-ref opts kw default))
     (define-values (address _receipt)
@@ -160,15 +160,15 @@
 (begin-for-syntax
   (define (procedure-contract keywords)
     (cond
-      [(equal? keywords (function-keywords 'view)) #'view-procedure/c]
-      [(equal? keywords (function-keywords 'nonpayable)) #'nonpayable-procedure/c]
-      [(equal? keywords (function-keywords 'payable)) #'payable-procedure/c]
+      [(equal? keywords (keywords-of 'function 'view)) #'view-procedure/c]
+      [(equal? keywords (keywords-of 'function 'nonpayable)) #'nonpayable-procedure/c]
+      [(equal? keywords (keywords-of 'function 'payable)) #'payable-procedure/c]
       [else #'any-procedure/c]))
 
-  (define (function-keyword-union overloads keywords-of)
+  (define (keyword-union kind overloads)
     (filter (lambda (kw)
               (for/or ([o (in-list overloads)])
-                (memq kw (keywords-of (overload-mutability o)))))
+                (memq kw (keywords-of kind (overload-mutability o)))))
             all-keywords))
 
   (define (binding-definition b d abi)
@@ -190,11 +190,10 @@
        (define overloads
          (for/list ([f (in-list functions)])
            (overload (length (abi-function-parameters f)) (abi-function-state-mutability f))))
-       (define call? (eq? (binding-kind b) 'call))
-       #`(define-bound #,id (function-procedure '#,id #,abi '#,indices #:call? #,call?)
-           #,(procedure-contract
-              (function-keyword-union overloads (if call? call-keywords function-keywords)))
-           #,(abi-signature-name (car functions)) #,overloads #,(binding-kind b))])))
+       (define kind (binding-kind b))
+       #`(define-bound #,id (function-procedure '#,id #,abi '#,indices '#,kind)
+           #,(procedure-contract (keyword-union kind overloads))
+           #,(abi-signature-name (car functions)) #,overloads #,kind)])))
 
 (define-syntax (define-contract stx)
   (syntax-parse stx
