@@ -16,8 +16,7 @@
          "private/exn.rkt"
          (only-in "private/field-contracts.rkt" bytes32/c)
          (only-in "private/hex.rkt" bytes->hex hex->bytes hex-data-string?)
-         "private/struct-types.rkt"
-         "private/who.rkt")
+         "private/struct-types.rkt")
 
 (define struct-types/c
   (argument/c 'list? "a list of struct types" list? (lambda (_) "not a list")))
@@ -48,10 +47,8 @@
           [jsexpr->typed-data (closed-call/c (-> any/c typed-data?))]
           [typed-data->jsexpr (closed-call/c (-> typed-data/c hash?))]))
 
-;; For signing: the contract of typed data, and the reader under its caller's who.
 (module* internal #f
-  (provide jsexpr->typed-data/who
-           typed-data/c))
+  (provide typed-data/c))
 
 ;; type-hashes holds those of the domain, the primary type and every struct it reaches.
 (struct typed-data (struct-types type-hashes primary-type domain message)
@@ -199,18 +196,19 @@
 
 (define members '(types primaryType domain message))
 
-(define/who (jsexpr->typed-data who j)
+(define (jsexpr->typed-data j)
   (unless (hash? j)
-    (refuse who "expected an object" '() #:given (given-text j)))
+    (refuse 'jsexpr->typed-data "expected an object" '() #:given (given-text j)))
   (define present (for/hasheq ([m (in-list members)] #:when (hash-has-key? j m)) (values m #t)))
   (define why (keys-failure members present))
   (when why
-    (refuse who why '()))
-  (define types (jsexpr->struct-types who (hash-ref j 'types)))
+    (refuse 'jsexpr->typed-data why '()))
+  (define types (jsexpr->struct-types 'jsexpr->typed-data (hash-ref j 'types)))
   (define primary-type (hash-ref j 'primaryType))
   (unless (string? primary-type)
-    (refuse who "expected a string" '(primaryType) #:given (given-text primary-type)))
-  (read-typed-data who types (string->symbol primary-type) primary-type
+    (refuse 'jsexpr->typed-data "expected a string" '(primaryType)
+            #:given (given-text primary-type)))
+  (read-typed-data 'jsexpr->typed-data types (string->symbol primary-type) primary-type
                    (hash-ref j 'domain) (hash-ref j 'message) #:json? #t))
 
 ;;;; writing values
