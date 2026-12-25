@@ -4,12 +4,13 @@
 ;; what this library signed.  Skipped without anvil.
 
 (module+ test
-  (require rackunit
+  (require (only-in racket/hash hash-union)
+           rackunit
            web3
            (only-in "helpers/reverts.rkt" check-revert)
            (only-in "helpers/signers.rkt" key0 key1)
            (only-in "helpers/typed-data.rkt" permit-types)
-           (only-in "util.rkt" anvil-alice anvil-bob anvil-carol max-word raised))
+           (only-in "util.rkt" anvil-alice anvil-bob anvil-carol max-word raised zero-address))
 
   (define-contract token #:file "../examples/contracts/out/Permit.sol/Permit.json")
 
@@ -25,30 +26,28 @@
             'nonce (token-nonces at anvil-alice)
             'deadline max-word))
 
-  ;; The permit the token expects next, with some fields of the domain or the message replaced.
   (define (permit at #:domain [domain-changes (hasheq)] #:message [message-changes (hasheq)])
     (define (changed fields changes)
-      (for/fold ([fields fields]) ([(name v) (in-hash changes)])
-        (hash-set fields name v)))
+      (hash-union fields changes #:combine (lambda (_ change) change)))
     (typed-data permit-types
                 'Permit
                 (changed (domain at) domain-changes)
                 (changed (message at) message-changes)))
 
-  (define (submit at sig #:deadline [deadline max-word])
-    (define rsv (signature->bytes sig))
-    (token-permit at anvil-alice anvil-bob value deadline
-                  (signature-v sig) (subbytes rsv 0 32) (subbytes rsv 32 64)
+  (define (submit at sig #:owner [owner anvil-alice] #:deadline [deadline max-word])
+    (token-permit at owner anvil-bob value deadline
+                  (signature-v sig) (word->bytes (signature-r sig)) (word->bytes (signature-s sig))
                   #:from anvil-carol))
 
-  (define (state at)
-    (list (token-allowance at anvil-alice anvil-bob) (token-nonces at anvil-alice)))
+  (define (state at [owner anvil-alice])
+    (list (token-allowance at owner anvil-bob) (token-nonces at owner)))
 
-  (define (check-refused at sig name arguments #:deadline [deadline max-word])
-    (define before (state at))
-    (check-revert (raised (lambda () (submit at sig #:deadline deadline)))
+  (define (check-refused at sig name arguments
+                         #:owner [owner anvil-alice] #:deadline [deadline max-word])
+    (define before (state at owner))
+    (check-revert (raised (lambda () (submit at sig #:owner owner #:deadline deadline)))
                   exn:fail:web3:rpc:revert? name arguments)
-    (check-equal? (state at) before))
+    (check-equal? (state at owner) before))
 
   (cond
     [(not (current-anvil-path))
@@ -85,6 +84,12 @@
          (check-equal? (recover-typed-data-address bobs (permit gold)) anvil-bob)
          (check-wrong-signer bobs))
 
+       (test-case "a signature that recovers no address is refused, for the zero address too"
+         (define no-one (signature 5 1 0))
+         (check-false (recover-typed-data-address no-one (permit gold)))
+         (for ([owner (in-list (list anvil-alice zero-address))])
+           (check-refused gold no-one "WrongSigner" (list zero-address owner) #:owner owner)))
+
        (test-case "an expired permit is refused, and one is good at its deadline"
          (define (signed deadline)
            (sign-typed-data key0 (permit gold #:message (hasheq 'deadline deadline))))
@@ -100,7 +105,26 @@
            (define nonce (token-nonces silver anvil-alice))
            (define sig (signer-sign-typed-data signer (permit silver)))
            (check-equal? sig (sign-typed-data key0 (permit silver)))
-           (check-true (receipt-succeeded? (submit silver sig)))
+           (define receipt (submit silver sig))
+           (check-true (receipt-succeeded? receipt))
+           (check-equal? (map event-log-arguments
+                              (receipt-logs receipt #:events (list token-approval-event)))
+                         (list (list anvil-alice anvil-bob value)))
            (check-equal? (state silver) (list value (add1 nonce)))
            (check-refused silver sig "WrongSigner"
-                          (list (recover-typed-data-address sig (permit silver)) anvil-alice)))))]))
+                          (list (recover-typed-data-address sig (permit silver)) anvil-alice))))
+
+       (test-case "a spender moves what a permit allows, no more, and the allowance falls by it"
+         (define copper (token-deploy "Copper" 1000 #:from anvil-alice))
+         (define (move amount)
+           (token-transfer-from copper anvil-alice anvil-carol amount #:from anvil-bob))
+         (define (check-too-much amount allowed)
+           (check-revert (raised (lambda () (move amount)))
+                         exn:fail:web3:rpc:revert? "InsufficientAllowance" (list allowed amount)))
+         (submit copper (sign-typed-data key0 (permit copper)))
+         (check-too-much (add1 value) value)
+         (check-true (receipt-succeeded? (move 100)))
+         (define left (- value 100))
+         (check-equal? (token-allowance copper anvil-alice anvil-bob) left)
+         (check-equal? (token-balance-of copper anvil-carol) 100)
+         (check-too-much value left)))]))
