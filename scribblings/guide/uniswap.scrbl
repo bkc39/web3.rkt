@@ -4,8 +4,8 @@
 @title[#:tag "guide-uniswap"]{Reading Uniswap}
 @(define ev (make-mainnet-eval))
 
-This chapter reads a Uniswap pair on mainnet with contracts bound by hand, then tries a swap on a
-local copy.
+This chapter reads a Uniswap pair on mainnet with contracts bound by hand, asks version 3 for a
+quote, then tries a swap on a local copy.
 
 @section[#:tag "guide-uniswap-contracts"]{The Contracts}
 

@@ -24,7 +24,7 @@
  (values "")
  ""
  "")
-((define (alice-permit spender value)
+((define (alice-permit spender value (until deadline))
    (typed-data
     permit-types
     'Permit
@@ -47,7 +47,7 @@
      'nonce
      (token-nonces gold alice)
      'deadline
-     deadline)))
+     until)))
  (values "")
  ""
  "")
@@ -77,7 +77,6 @@
  "")
 ((define (submit data sig)
    (define (field name) (hash-ref (typed-data-message data) name))
-   (define rsv (signature->bytes sig))
    (token-permit
     gold
     (field 'owner)
@@ -85,8 +84,8 @@
     (field 'value)
     (field 'deadline)
     (signature-v sig)
-    (subbytes rsv 0 32)
-    (subbytes rsv 32 64)
+    (word->bytes (signature-r sig))
+    (word->bytes (signature-s sig))
     #:from
     bob))
  (values "")
@@ -95,6 +94,7 @@
 ((receipt-succeeded? (submit permit sig)) (values "#t\n") "" "")
 ((token-allowance gold alice bob) (values "250\n") "" "")
 ((token-nonces gold alice) (values "1\n") "" "")
+((eth-get-transaction-count alice) (values "1\n") "" "")
 ((receipt-succeeded? (token-transfer-from gold alice bob 250 #:from bob))
  (values "#t\n")
  ""
@@ -136,10 +136,18 @@
      "another chain")
     ((not (equal? (hash-ref message 'spender) bob)) "another spender")
     ((> (hash-ref message 'value) 250) "too much")
+    ((not (= (hash-ref message 'nonce) (token-nonces gold alice)))
+     "another nonce")
+    ((> (hash-ref message 'deadline) deadline) "too late")
     (else #f)))
  (values "")
  ""
  "")
 ((refusal asked) (values "\"another spender\"\n") "" "")
 ((refusal (alice-permit bob 1000)) (values "\"too much\"\n") "" "")
+((refusal permit) (values "\"another nonce\"\n") "" "")
+((refusal (alice-permit bob 250 (sub1 (expt 2 256))))
+ (values "\"too late\"\n")
+ ""
+ "")
 ((refusal (alice-permit bob 250)) (values "#f\n") "" "")
