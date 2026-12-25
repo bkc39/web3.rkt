@@ -27,6 +27,7 @@
          "private/opaque.rkt"
          (rename-in "private/signature.rkt" [signature raw-signature])
          "private/who.rkt"
+         (only-in "typed-data.rkt" hash-typed-data)
          (only-in (submod "typed-data.rkt" internal) typed-data/c))
 
 (define (scalar? v)
@@ -156,13 +157,13 @@
   (equal? (recover-message-address sig message) (address->checksum-string address)))
 
 (define (sign-typed-data key data)
-  (error 'sign-typed-data "not implemented"))
+  (sign-digest/who 'sign-typed-data key (hash-typed-data data)))
 
 (define (recover-typed-data-address sig data)
-  (error 'recover-typed-data-address "not implemented"))
+  (recover-address sig (hash-typed-data data)))
 
 (define (typed-data-signed-by? sig data address)
-  (error 'typed-data-signed-by? "not implemented"))
+  (equal? (recover-typed-data-address sig data) (address->checksum-string address)))
 
 (define (raise-key-error fmt . args)
   (raise (exn:fail:web3:key (apply format fmt args) (current-continuation-marks))))

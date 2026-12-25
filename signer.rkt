@@ -9,7 +9,7 @@
                   sign-digest/who)
          (only-in "address.rkt" checksum-address?)
          (only-in "private/address.rkt" address->checksum-string)
-         (only-in "eth.rkt" eth-sign eth-sign-transaction)
+         (only-in "eth.rkt" eth-sign eth-sign-transaction eth-sign-typed-data-v4)
          "private/exn.rkt"
          (only-in "private/hex.rkt" address-hex-string?)
          (only-in "private/argument.rkt" address/c)
@@ -21,6 +21,7 @@
          "transaction.rkt"
          (only-in (submod "transaction.rkt" internal)
                   bytes->signed-transaction/who transaction/c transaction-difference)
+         (only-in "typed-data.rkt" hash-typed-data)
          (only-in (submod "typed-data.rkt" internal) typed-data/c))
 
 (define signer/c (opaque/c 'signer? "a signer" signer?))
@@ -95,7 +96,16 @@
   (or (node-signer-provider signer) (current-provider)))
 
 (define (node-sign-message who signer message)
-  (define answer (eth-sign (node-signer-address signer) message #:provider (node-provider signer)))
+  (node-bytes->signature
+   who
+   (eth-sign (node-signer-address signer) message #:provider (node-provider signer))))
+
+(define (node-sign-typed-data who signer data)
+  (node-bytes->signature
+   who
+   (eth-sign-typed-data-v4 (node-signer-address signer) data #:provider (node-provider signer))))
+
+(define (node-bytes->signature who answer)
   (if (= (bytes-length answer) 65)
       (bytes->signature/who who answer)
       (raise-signer who 'malformed "the node returned ~a, not a 65-byte signature"
@@ -111,7 +121,8 @@
   `((signer-sign-digest ,generic-signer-sign-digest ,local-signer? ,local-sign-digest)
     (signer-sign-message ,generic-signer-sign-message ,node-signer? ,node-sign-message)
     (signer-sign-transaction ,generic-signer-sign-transaction ,node-signer?
-                             ,node-sign-transaction)))
+                             ,node-sign-transaction)
+    (signer-sign-typed-data ,generic-signer-sign-typed-data ,node-signer? ,node-sign-typed-data)))
 
 (define (find-method who signer name)
   (match-define (list _ generic built-in? built-in) (assq name methods))
@@ -127,7 +138,7 @@
       (raise-signer who 'malformed "the signer's address is ~a, not an address"
                     (describe-kind address))))
 
-(define (check-signature who sig digest address)
+(define (check-signature who sig digest address #:hashed-by-signer? [hashed-by-signer? #f])
   (cond
     [(not (signature? sig))
      (raise-signer who 'malformed "the signer returned ~a, not a signature" (describe-kind sig))]
@@ -136,8 +147,10 @@
     [(equal? (recover-address sig digest) address) sig]
     [(recover-address sig digest)
      => (lambda (recovered)
-          (raise-signer who 'wrong-signer "the signature recovers ~a, not the signer's address ~a"
-                        recovered address))]
+          (raise-signer who 'wrong-signer "the signature recovers ~a, not the signer's address ~a~a"
+                        recovered
+                        address
+                        (if hashed-by-signer? "; it may be a signature of another digest" "")))]
     [else (raise-signer who 'wrong-signer "the signature recovers no address")]))
 
 (define (check-signed-transaction who stx tx address)
@@ -173,8 +186,16 @@
     [by-digest (signed-digest who signer by-digest digest digest (signer-address/who who signer))]
     [else (raise-signer who 'unsupported "the signer signs neither messages nor digests")]))
 
-(define (signer-sign-typed-data signer data)
-  (error 'signer-sign-typed-data "not implemented"))
+(define/who (signer-sign-typed-data who signer data)
+  (define digest (hash-typed-data data))
+  (define by-typed-data (find-method who signer 'signer-sign-typed-data))
+  (define by-digest (find-method who signer 'signer-sign-digest))
+  (cond
+    [by-typed-data
+     (define address (signer-address/who who signer))
+     (check-signature who (by-typed-data signer data) digest address #:hashed-by-signer? #t)]
+    [by-digest (signed-digest who signer by-digest digest digest (signer-address/who who signer))]
+    [else (raise-signer who 'unsupported "the signer signs neither typed data nor digests")]))
 
 (define (signed-transaction-by-digest who signer by-digest tx)
   (define digest (bytes->immutable-bytes (transaction-signing-hash tx)))

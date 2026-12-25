@@ -44,6 +44,7 @@
                   word-field)
          "private/who.rkt"
          "rpc.rkt"
+         (only-in "typed-data.rkt" typed-data->jsexpr)
          (only-in (submod "typed-data.rkt" internal) typed-data/c))
 
 (provide (all-from-out "eth/block.rkt"
@@ -241,11 +242,8 @@
 (define-jsonrpc-endpoint eth_signTransaction
   (-> [transaction-object/c transaction-object->jsexpr] bytes?)
   #:result-reader read-signed-transaction)
-;; Not implemented: the conversion is typed-data->jsexpr.
 (define-jsonrpc-endpoint eth_signTypedData_v4
-  (-> address/c
-      [typed-data/c (lambda (_data) (error 'eth-sign-typed-data-v4 "not implemented"))]
-      bytes?)
+  (-> address/c [typed-data/c typed-data->jsexpr] bytes?)
   #:result-reader (field-reader data-field "signature"))
 (define-jsonrpc-endpoint eth_getTransactionByHash (-> hash-argument/c (or/c #f transaction-info?))
   #:result-reader (nullable jsexpr->transaction-info-of hash?))
