@@ -71,7 +71,7 @@
 (define (given-text v)
   (if (eq? v 'null) "null" (shown v)))
 
-(define (path->string path)
+(define (path->text path)
   (define (step->string step)
     (format (if (symbol? step) "field ~a" "index ~a") step))
   (match path
@@ -87,7 +87,7 @@
           (and type (format "  type: ~a" type))
           (and names (format "  fields: ~a" (names-text names)))
           (and given (format "  given: ~a" given))
-          (format "  at: ~a" (path->string path))))
+          (format "  at: ~a" (path->text path))))
   (raise (exn:fail:web3:typed-data (string-join (map clipped (filter values lines)) "\n")
                                    (current-continuation-marks)
                                    path)))
@@ -100,9 +100,13 @@
 (define (identifier-with-colons? v)
   (matches? v #px"^[A-Za-z_$][A-Za-z0-9_$:]*$"))
 
+;; The names of Solidity's types, and what looks like one.
+(define built-in-pattern
+  (pregexp (string-append "^(?:address|bool|string|function|bytes[0-9]*|u?int[0-9]*"
+                          "|u?fixed(?:[0-9]+x[0-9]+)?)$")))
+
 (define (built-in? name)
-  (matches? name (pregexp (string-append "^(?:address|bool|string|function|bytes[0-9]*|u?int[0-9]*"
-                                         "|u?fixed(?:[0-9]+x[0-9]+)?)$"))))
+  (matches? name built-in-pattern))
 
 (define (struct-name? v)
   (and (identifier-with-colons? v) (not (built-in? v))))
@@ -160,8 +164,8 @@
 
 (define (string->type who s declared? rpath)
   (match s
-    [(pregexp #px"^([^][]*)(?:\\[(.*)\\])?$" (list _ base suffixes))
-     (define texts (if suffixes (regexp-split #rx"\\]\\[" suffixes) '()))
+    [(pregexp #px"^([A-Za-z0-9_$:]*)((?:\\[[0-9]*\\])*)$" (list _ base suffixes))
+     (define texts (regexp-match* #rx"\\[([0-9]*)\\]" suffixes #:match-select cadr))
      (define sizes (and (andmap size-text? texts) (map string->number texts)))
      (named-type who base sizes declared? s rpath)]
     [_ (refuse who "not a type" rpath #:given (given-text s))]))

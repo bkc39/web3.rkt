@@ -9,6 +9,7 @@
            web3/abi/type
            (only-in web3/rpc exn:fail:web3?)
            "abi-gen.rkt"
+           (only-in "bounded.rkt" cpu-milliseconds)
            "modules.rkt"
            "util.rkt"
            (for-syntax racket/base
@@ -96,6 +97,17 @@
       (match-define (list s position) row)
       (check-raises-type s position (string->abi-type s))
       (check-raises-type s position (abi-type s))))
+
+  (test-case "a type named with millions of digits is refused without converting them"
+    (define digits (make-string 3000000 #\7))
+    (for ([name (in-list '("uint" "int" "bytes"))])
+      (check-true (< (cpu-milliseconds
+                      (lambda ()
+                        (check-pred exn:fail:web3:abi:type?
+                                    (raised (lambda () (string->abi-type
+                                                        (string-append name digits)))))))
+                     2000)
+                  name)))
 
   (test-case "type error messages"
     (check-exn #rx"^abi-type: not an ABI type: \"uint7\"\n  at: position 0$"
