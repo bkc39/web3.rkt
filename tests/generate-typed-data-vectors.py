@@ -1,8 +1,14 @@
 """Writes tests/vectors/typed-data.rktd: typed data, as JSON, and the hashes eth-account gives it.
 
-    python3 -I tests/generate-typed-data-vectors.py path/to/cast > tests/vectors/typed-data.rktd
+From the repository's root, with the dev shell's cast and the eth-account 0.13.7 of the nixpkgs
+that flake.lock names:
 
-needs eth-account 0.13.7 and foundry's cast.  Each row is
+    nix develop -c nix shell --impure --expr '
+      with (builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+      python3.withPackages (q: [ q.eth-account ])
+    ' -c python3 -I tests/generate-typed-data-vectors.py
+
+A run that fails leaves the old file.  Each row is
 
     (name (oracle ...) json type-string domain-separator struct-hash digest)
 
@@ -11,11 +17,11 @@ An oracle is one of
   hash_struct         its internals do, since the public function refuses the document;
   cast                `cast wallet sign --data` signs that same digest.
 """
-import copy
+import contextlib
 import json
 import random
 import subprocess
-import sys
+from pathlib import Path
 
 import eth_account
 from eth_account import Account
@@ -23,7 +29,7 @@ from eth_account._utils.encode_typed_data.encoding_and_hashing import encode_typ
 from eth_account.messages import encode_typed_data
 from eth_utils import ValidationError, keccak, to_checksum_address
 
-CAST = sys.argv[1]
+VECTORS = Path(__file__).resolve().parent / "vectors" / "typed-data.rktd"
 KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"  # anvil's first
 DOMAIN = [("name", "string"), ("version", "string"), ("chainId", "uint256"),
           ("verifyingContract", "address"), ("salt", "bytes32")]
@@ -45,7 +51,7 @@ def document(types, primary, message, domain=("name", "version", "chainId", "ver
 
 
 def cast_signature(text):
-    done = subprocess.run([CAST, "wallet", "sign", "--private-key", KEY, "--data", text],
+    done = subprocess.run(["cast", "wallet", "sign", "--private-key", KEY, "--data", text],
                           capture_output=True, text=True)
     return done.stdout.strip() if done.returncode == 0 else None
 
@@ -137,7 +143,7 @@ def permit(deadline):
 
 
 def main():
-    version = subprocess.run([CAST, "--version"], capture_output=True, text=True).stdout.split()[2]
+    version = subprocess.run(["cast", "--version"], capture_output=True, text=True).stdout.split()[2]
     print(f'(source (eth-account "{eth_account.__version__}") (cast "{version}")'
           ' (generated-by "python3 -I tests/generate-typed-data-vectors.py"))')
     row("mail", document(MAIL, "Mail", MESSAGE))
@@ -200,4 +206,10 @@ def main():
         row(f"random-{i}", random_document(rng))
 
 
-main()
+partial = VECTORS.with_name(VECTORS.name + ".partial")
+try:
+    with open(partial, "w", encoding="utf-8") as out, contextlib.redirect_stdout(out):
+        main()
+    partial.replace(VECTORS)
+finally:
+    partial.unlink(missing_ok=True)
