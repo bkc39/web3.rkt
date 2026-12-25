@@ -100,7 +100,7 @@ immutable hashes by field name, and addresses are in their EIP-55 form.
           (hash-ref (typed-data-message permit) 'value)]}
 
 @defproc[(hash-typed-data [data typed-data?]) digest/c]{
-The digest that is signed: the keccak-256 hash of @racket[#"\x19\x01"],
+The digest that is signed: the keccak-256 hash of @racketvalfont{#"\x19\x01"},
 @racket[(typed-data-domain-separator data)] and the message's @racket[hash-struct].
 
 @examples[#:eval typed-data-eval

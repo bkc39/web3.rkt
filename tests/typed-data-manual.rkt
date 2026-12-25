@@ -2,7 +2,7 @@
 
 (module+ test
   (require rackunit
-           (only-in "helpers/manual.rkt" check-manual-examples))
+           (only-in "helpers/manual.rkt" check-manual-examples rendered-page))
 
   ;; the digest and the struct hash are eth-account 0.13.7's
   (test-case "M1: the manual's typed data examples give what the manual shows"
@@ -35,4 +35,8 @@
                        (nonce . 0)
                        (deadline . 1767225600))))
        ((void)
-        (value (message id)))))))
+        (value (message id))))))
+
+  (test-case "a reader sees the digest's prefix in hex, as the EIP writes it"
+    (check-regexp-match (regexp-quote "the keccak-256 hash of #\"\\x19\\x01\", (typed-data-")
+                        (rendered-page "reference/typed-data.scrbl"))))
