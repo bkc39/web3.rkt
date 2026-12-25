@@ -165,8 +165,9 @@ A send on mainnet costs real ether.  anvil started with @DFlag{fork-url} and a n
 local copy of mainnet instead: it fetches mainnet's state from the node as it needs it, and keeps
 its own changes to itself.  Its accounts hold test ether, so a send costs nothing.
 
-Give it @DFlag{chain-id} @tt{31337} as well: a fork keeps mainnet's chain id, 1, and a transaction
-signed for chain 1 is valid on mainnet too.
+The copy keeps mainnet's chain id, 1, so what is signed for it is valid on mainnet too.  The sends
+here are from anvil's accounts, whose keys are public anyway.  A program that signs with a key of
+its own gives anvil @DFlag{chain-id} and another id, or uses a key that holds nothing on mainnet.
 
 @tt{swapExactETHForTokens} pays the ether sent with it into the path's first pair, as WETH, and
 sends what it buys to an address.  The swap reverts if it would buy less than its minimum, as when
@@ -175,7 +176,7 @@ after its deadline, a time in seconds since 1970 as a block's timestamp is; here
 the latest block.
 
 @racketblock[
-(with-anvil (#:args (list "--fork-url" mainnet "--chain-id" "31337"))
+(with-anvil (#:args (list "--fork-url" mainnet))
   (define alice (first (eth-accounts)))
   (define path (list weth usdc))
   (define quoted
