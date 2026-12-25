@@ -18,7 +18,7 @@ racket examples/00-provider.rkt
 | `05-abi-decode.rkt` | a result with two outputs, call data back into its arguments, `Error`, `Panic` and custom reverts, truncated data refused |
 | `06-deploy-and-call.rkt` | deploying a token, a call, a send, a send refused with its custom error |
 | `07-events.rkt` | a receipt's transfer decoded, `get-logs` for every transfer and filtered by recipient |
-| `08-contract-bindings.rkt` | `define-contract` from an artifact: deploy, calls, sends, an error and events by name |
+| `08-contract-bindings.rkt` | `define-contract` from an artifact: deploy, calls, a send tried as a call, sends, an error and events by name |
 | `09-accounts.rkt` | a random key, its address, signing a digest, recovering the signer |
 | `10-rlp.rkt` | encoding and decoding RLP, scalars, the RLP behind CREATE addresses, refusing non-canonical input |
 | `11-units.rkt` | wei, gwei and ether amounts from decimal strings and back, a token's decimals, refused amounts |

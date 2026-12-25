@@ -375,6 +375,8 @@
 (define (binding-label b items)
   (match b
     [(struct* binding ([kind 'deploy])) "the deployment"]
+    [(struct* binding ([kind 'call] [indices (cons i _)]))
+     (format "~a's call procedure" (abi-signature-name (list-ref items i)))]
     [(struct* binding ([kind 'event] [indices i]))
      (format "event ~a" (abi-event-name (list-ref items i)))]
     [(struct* binding ([indices (cons i _)])) (abi-signature-name (list-ref items i))]))
@@ -394,6 +396,17 @@
        (fail form (if (eq? (binding-kind b) 'deploy) (binding-at other) (binding-at b))
              (format "two bindings are named ~a: ~a and ~a; use #:rename"
                      key (binding-label other items) (binding-label b items)))])))
+
+(define (sends? b items)
+  (and (eq? (binding-kind b) 'function)
+       (for/or ([i (in-list (binding-indices b))])
+         (not (calls? 'function (abi-function-state-mutability (list-ref items i)))))))
+
+(define (call-binding b)
+  (define id (binding-id b))
+  (struct-copy binding b
+               [id (datum->syntax id (string->symbol (format "~a/call" (syntax-e id))) id)]
+               [kind 'call]))
 
 (define (description-bindings form name d where renames deploy?)
   (define items (contract-abi-items d))
@@ -417,14 +430,19 @@
   (for ([group (in-list (append groups (map cdr renamed)))]
         #:unless (abi-event? (car group)))
     (check-arities form where group))
-  (define bindings
+  (define procedures
     (append (for/list ([group (in-list groups)])
               (binding-of (named (racket-name (car group))) group))
+            (for/list ([r (in-list renamed)])
+              (binding-of (car r) (cdr r)))))
+  (define bindings
+    (append procedures
+            (for/list ([b (in-list procedures)]
+                       #:when (sends? b items))
+              (call-binding b))
             (for/list ([e (in-list (contract-abi-events d))]
                        #:unless (memq e taken))
               (binding-of (named (format "~a-event" (racket-name e))) (list e)))
-            (for/list ([r (in-list renamed)])
-              (binding-of (car r) (cdr r)))
             (if deploy? (list (binding (named "deploy") 'deploy '() form)) '())))
   (check-collisions form bindings items)
   bindings)
@@ -446,8 +464,9 @@
 
 (define (check-application self stx)
   (match-define (struct* bound-procedure-info ([name name] [solidity what] [overloads overloads]
-                                               [deploy? deploy?]))
+                                               [kind kind]))
     self)
+  (define deploy? (eq? kind 'deploy))
   (define (refuse at message)
     (raise-syntax-error name message stx at))
   (syntax-parse stx
@@ -463,10 +482,7 @@
      #:fail-unless chosen
      (arity-message what (map overload-arity overloads) given #:deploy? deploy?)
      #:do [(define mutability (overload-mutability chosen))
-           (define allowed
-             (if deploy?
-                 (deploy-keywords (eq? mutability 'payable))
-                 (function-keywords mutability)))]
+           (define allowed (keywords-of kind mutability))]
      (for ([kw (in-list keywords)]
            #:unless (memq (syntax-e kw) allowed))
        (refuse kw (keyword-message (if deploy? "the constructor" what)
@@ -474,7 +490,7 @@
                                    (syntax-e kw)
                                    allowed)))]))
 
-(struct bound-procedure-info (reference name solidity overloads deploy?)
+(struct bound-procedure-info (reference name solidity overloads kind)
   #:property prop:set!-transformer
   (lambda (self stx)
     (define reference (bound-procedure-info-reference self))

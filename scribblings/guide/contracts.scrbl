@@ -57,6 +57,15 @@ transaction is mined.  Here alice sends bob 250.
           (token-balance-of gold alice)
           (token-balance-of gold bob)]
 
+A receipt does not hold what the function returned.  The same name followed by
+@racketidfont{/call} is a procedure that calls the function instead: the node runs it, returns its
+result and changes nothing.  Here the transfer would succeed, and bob still holds 250.
+
+@examples[#:eval ev
+          #:label #f
+          (token-transfer/call gold bob 250)
+          (token-balance-of gold bob)]
+
 See @filepath{examples/08-contract-bindings.rkt}.
 
 A struct is given as a list of its fields or as a hash by field name, as @secref["abi-structs"] in

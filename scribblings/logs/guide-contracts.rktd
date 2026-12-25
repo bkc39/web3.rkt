@@ -11,6 +11,8 @@
 ((receipt-succeeded? receipt) (values "#t\n") "" "")
 ((token-balance-of gold alice) (values "750\n") "" "")
 ((token-balance-of gold bob) (values "250\n") "" "")
+((token-transfer/call gold bob 250) (values "#t\n") "" "")
+((token-balance-of gold bob) (values "250\n") "" "")
 ((define revert
    (with-handlers
     ((exn:fail:web3:rpc:revert? exn->abi-revert))

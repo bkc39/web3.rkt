@@ -14,6 +14,8 @@
     (match-define (list alice bob _ ...) (eth-accounts))
     (parameterize ([current-account alice])
       (define gold (token-deploy "Gold" "GLD" 1000))
+      (printf "a call of transfer returns ~a, bob ~a\n"
+              (token-transfer/call gold bob 250) (token-balance-of gold bob))
       (token-transfer gold bob 250)
       (printf "~a: alice ~a, bob ~a\n"
               (token-symbol gold) (token-balance-of gold alice) (token-balance-of gold bob))
