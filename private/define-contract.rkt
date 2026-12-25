@@ -9,10 +9,12 @@
          "../abi/description.rkt"
          (only-in (submod "../abi/description.rkt" private) described-items raw-contract-abi)
          "../abi/event-type.rkt"
-         (only-in (submod "../abi/event-type.rkt" private) parameters-failure)
+         (only-in (submod "../abi/event-type.rkt" private)
+                  abi-event-parameter/fields parameters-failure)
          "../abi/type.rkt"
          (only-in (submod "../abi/type.rkt" private)
-                  array-length? elementary elementary-failure identifier-end string->signature)
+                  array-length? elementary elementary-failure identifier-end string->signature
+                  tuple-fields)
          (only-in "abi-item.rkt"
                   constructor-item duplicate-index error-item function-item identifier?
                   parameter-name? raw-abi-fallback raw-abi-parameter raw-abi-receive
@@ -52,17 +54,33 @@
 
 (define-syntax-class abi-type-sexp
   #:description "an ABI type"
-  #:attributes (type)
+  #:attributes (type fields)
   (pattern t:id
            #:attr type (elementary (symbol->string (syntax-e #'t)))
-           #:fail-unless (attribute type) (elementary-failure (symbol->string (syntax-e #'t))))
+           #:fail-unless (attribute type) (elementary-failure (symbol->string (syntax-e #'t)))
+           #:attr fields #f)
   (pattern ((~datum array) e:abi-type-sexp)
-           #:attr type (abi-array (attribute e.type)))
+           #:attr type (abi-array (attribute e.type))
+           #:attr fields (attribute e.fields))
   (pattern ((~datum array) e:abi-type-sexp k:exact-positive-integer)
            #:fail-unless (array-length? (syntax-e #'k)) "expected an array length from 1 to 2^64-1"
-           #:attr type (abi-fixed-array (attribute e.type) (syntax-e #'k)))
+           #:attr type (abi-fixed-array (attribute e.type) (syntax-e #'k))
+           #:attr fields (attribute e.fields))
   (pattern ((~datum tuple) c:abi-type-sexp ...+)
-           #:attr type (abi-tuple (attribute c.type))))
+           #:attr type (abi-tuple (attribute c.type))
+           #:attr fields (tuple-fields (map (lambda (_) #f) (attribute c.type))
+                                       (attribute c.fields)))
+  (pattern ((~datum struct) f:struct-field ...+)
+           #:attr type (abi-tuple (attribute f.type))
+           #:attr fields (tuple-fields (attribute f.name) (attribute f.fields))))
+
+(define-syntax-class struct-field
+  #:description "[field-name type]"
+  #:attributes (name type fields)
+  (pattern [n:parameter-name t:abi-type-sexp]
+           #:attr name (and (attribute n.name) (string->symbol (attribute n.name)))
+           #:attr type (attribute t.type)
+           #:attr fields (attribute t.fields)))
 
 (define-syntax-class parameter-name
   #:description "a parameter name or #f"
@@ -83,7 +101,8 @@
   #:description "[name type]"
   #:attributes (parameter)
   (pattern [n:parameter-name t:abi-type-sexp]
-           #:attr parameter (raw-abi-parameter (attribute n.name) (attribute t.type))))
+           #:attr parameter
+           (raw-abi-parameter (attribute n.name) (attribute t.type) (attribute t.fields))))
 
 (define-syntax-class parameters
   #:description "(parameter ...)"
@@ -98,7 +117,8 @@
   (pattern [n:parameter-name t:abi-type-sexp
             (~optional (~and #:indexed (~bind [indexed? #t])) #:defaults ([indexed? #f]))]
            #:attr parameter
-           (abi-event-parameter (attribute n.name) (attribute t.type) (attribute indexed?))))
+           (abi-event-parameter/fields (attribute n.name) (attribute t.type) (attribute t.fields)
+                                       (attribute indexed?))))
 
 (define-syntax-class function-clause
   #:description "(function name (parameter ...) option ...)"
@@ -152,23 +172,35 @@
            #:attr item
            (abi-event (attribute name.name) (attribute p.parameter) (attribute anonymous?))))
 
+;; The line, column and position after the first k characters of lit's
+;; source text, counted as a port counts them, if lit is written without
+;; escapes.
+(define (location-after lit k)
+  (define in (open-input-string (format "\"~a\"" (syntax-e lit))))
+  (port-count-lines! in)
+  (set-port-next-location! in
+                           (or (syntax-line lit) 1)
+                           (or (syntax-column lit) 0)
+                           (syntax-position lit))
+  (read-string k in)
+  (define-values (line column position) (port-next-location in))
+  (values (and (syntax-line lit) line) (and (syntax-column lit) column) position))
+
+(define (written-plainly? lit)
+  (and (syntax-position lit)
+       (syntax-span lit)
+       (let-values ([(_line _column end) (location-after lit (+ 2 (string-length (syntax-e lit))))])
+         (= end (+ (syntax-position lit) (syntax-span lit))))))
+
 (define (string-position->syntax lit i)
   (define s (syntax-e lit))
-  (define n (string-length s))
+  (define end (or (identifier-end s i) (min (add1 i) (string-length s))))
   (cond
-    [(and (syntax-span lit) (= (syntax-span lit) (+ 2 n)) (syntax-position lit))
-     (define span
-       (cond
-         [(>= i n) 1]
-         [(identifier-end s i) => (lambda (end) (- end i))]
-         [else 1]))
+    [(written-plainly? lit)
+     (define-values (line column position) (location-after lit (add1 i)))
      (datum->syntax lit
-                    (substring s (min i n) (min n (+ i span)))
-                    (list (syntax-source lit)
-                          (syntax-line lit)
-                          (and (syntax-column lit) (+ (syntax-column lit) 1 i))
-                          (+ (syntax-position lit) 1 i)
-                          span))]
+                    (substring s i end)
+                    (list (syntax-source lit) line column position (max 1 (- end i))))]
     [else lit]))
 
 (define (reason-of e)

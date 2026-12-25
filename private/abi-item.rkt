@@ -1,7 +1,7 @@
 #lang racket/base
 
 (require racket/contract/base
-         (only-in racket/match match struct*)
+         (only-in racket/match match match-define struct*)
          (only-in racket/string string-join)
          "../abi/event-type.rkt"
          (submod "../abi/event-type.rkt" private)
@@ -21,6 +21,7 @@
          abi-function/who
          abi-item?
          abi-parameter/who
+         component-parameters
          constructor-item
          duplicate-index
          error-item
@@ -31,6 +32,7 @@
          item/who
          parameter-name?
          sexp->abi-item/who
+         signature-fields
          string->abi-item/who)
 
 (define identifier? (flat-contract-predicate abi-identifier/c))
@@ -42,13 +44,17 @@
     (fprintf port " ~v" field))
   (fprintf port ")"))
 
-(struct abi-parameter (name type) #:transparent
+;; fields are the type's, as abi/type.rkt has them.
+(struct abi-parameter (name type fields) #:transparent
   #:name abi-parameter-struct
   #:constructor-name raw-abi-parameter
   #:property prop:custom-print-quotable 'never
   #:property prop:custom-write
   (constructor-writer 'abi-parameter
-                      (lambda (p) (list (abi-parameter-name p) (abi-parameter-type p)))))
+                      (lambda (p)
+                        (define type (abi-parameter-type p))
+                        (define fields (abi-parameter-fields p))
+                        (list (abi-parameter-name p) (if fields (type->sexp type fields) type)))))
 
 (struct abi-function abi-signature (parameters returns state-mutability) #:transparent
   #:name abi-function-struct
@@ -96,10 +102,24 @@
       (abi-event? v)))
 
 (define (abi-parameter/who who name type)
-  (raw-abi-parameter name (abi-type/who who type)))
+  (define-values (t fields) (type+fields who type parameter-name?))
+  (raw-abi-parameter name t fields))
+
+;; The components, as parameters, of the tuple that type is or is an array of.
+(define (component-parameters type fields)
+  (match type
+    [(or (struct* abi-array ([element e])) (struct* abi-fixed-array ([element e])))
+     (component-parameters e fields)]
+    [(struct* abi-tuple ([components cs]))
+     (define n (length cs))
+     (for/list ([name (in-list (component-names fields n))]
+                [c (in-list cs)]
+                [fields (in-list (component-fields fields n))])
+       (raw-abi-parameter (and name (symbol->string name)) c fields))]
+    [_ '()]))
 
 (define (parameter/who who spec)
-  (if (abi-parameter? spec) spec (raw-abi-parameter #f (abi-type/who who spec))))
+  (if (abi-parameter? spec) spec (abi-parameter/who who #f spec)))
 
 (define (function-item name inputs outputs mutability)
   (raw-abi-function name (map abi-parameter-type inputs) (map abi-parameter-type outputs)
@@ -110,6 +130,15 @@
 
 (define (constructor-item inputs mutability)
   (raw-abi-constructor "constructor" (map abi-parameter-type inputs) #f inputs mutability))
+
+;; The fields of each input of sig, which a plain signature does not name.
+(define (signature-fields sig)
+  (match sig
+    [(or (struct* abi-function-struct ([parameters ps]))
+         (struct* abi-error-struct ([parameters ps]))
+         (struct* abi-constructor-struct ([parameters ps])))
+     (map abi-parameter-fields ps)]
+    [_ (map (lambda (_) #f) (abi-signature-inputs sig))]))
 
 (define (duplicate-index names)
   (let loop ([names names] [i 0] [seen '()])
@@ -162,15 +191,15 @@
   (define (word-end i)
     (or (identifier-end s i) i))
   (define (read-parameter i)
-    (define-values (type type-end) (read-abi-type s i #:component-names? #t #:who who))
+    (define-values (type fields type-end) (read-abi-type who s i parameter-name?))
     (define j (skip type-end))
     (define location (and (> j type-end) (member (word-at j) '("memory" "calldata" "storage")) j))
     (define after-location (if location (word-end location) type-end))
     (define k (skip after-location))
     (define name (and (> k after-location) (word-at k)))
     (cond
-      [(not name) (values (raw-abi-parameter #f type) after-location)]
-      [(parameter-name? name) (values (raw-abi-parameter name type) (word-end k))]
+      [(not name) (values (raw-abi-parameter #f type fields) after-location)]
+      [(parameter-name? name) (values (raw-abi-parameter name type fields) (word-end k))]
       [else (fail "expected a parameter name" k)]))
   (define (read-parameters open)
     (define start (skip (add1 open)))
@@ -279,9 +308,9 @@
              start)]))
 
 (define (parameter->string p)
-  (match p
-    [(struct* abi-parameter-struct ([name #f] [type t])) (type->string t)]
-    [(struct* abi-parameter-struct ([name name] [type t])) (format "~a ~a" (type->string t) name)]))
+  (match-define (struct* abi-parameter-struct ([name name] [type type] [fields fields])) p)
+  (define written (type->string type fields))
+  (if name (format "~a ~a" written name) written))
 
 (define (parameters->string ps)
   (format "(~a)" (string-join (map parameter->string ps) ", ")))
@@ -324,8 +353,9 @@
       (if (list? ps)
           (for/list ([p (in-list ps)])
             (match p
-              [(list (? parameter-name-datum? name) type)
-               (raw-abi-parameter (and name (symbol->string name)) (sexp->type who type input))]
+              [(list (? parameter-name-datum? name) spec)
+               (define-values (type fields) (sexp->type+fields who spec parameter-name? input))
+               (raw-abi-parameter (and name (symbol->string name)) type fields)]
               [_ (fail "expected [name type], with name a symbol or #f" p)]))
           (fail "expected a list of parameters" ps)))
     (values parameters ps))
@@ -378,7 +408,7 @@
 (define (parameters->sexp ps)
   (for/list ([p (in-list ps)])
     (list (and (abi-parameter-name p) (string->symbol (abi-parameter-name p)))
-          (type->sexp (abi-parameter-type p)))))
+          (type->sexp (abi-parameter-type p) (abi-parameter-fields p)))))
 
 (define (item->sexp i)
   (match i
