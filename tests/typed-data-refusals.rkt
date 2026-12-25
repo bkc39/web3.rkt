@@ -433,14 +433,16 @@
     (check-regexp-match #rx"\n  at: message, field k, index 0, .* [.][.][.] .*, index 0, field n$"
                         (exn-message deep)))
 
-  ;; Converting the digits is the yardstick, on any machine: a reader that converted them first
-  ;; would take longer than that.
-  (test-case "a string of a million digits is refused by its length, not converted first"
+  ;; Converting the digits is the yardstick, on any machine.  What is ruled out is any walk over
+  ;; them: converting takes longer than that, and string-trim took about as long on Racket 8.8,
+  ;; which is why the words expected are made outside what is timed.
+  (test-case "a string of a million digits is refused without reading them"
     (for ([digits (in-list (list (make-string 1000000 #\7) (make-string 1000000 #\f)))]
           [radix (in-list '(10 16))]
           [prefix (in-list '("" "0x"))])
       (define text (string-append prefix digits))
       (define j (json-of "uint256" text))
+      (define given (string-append "  given: " (describe text)))
       (define converting (cpu-milliseconds (lambda () (string->number digits radix))))
       (define refusing
         (least-cpu-milliseconds
@@ -448,9 +450,9 @@
            (jsexpr-refused j '(message x)
                            (string-append "jsexpr->typed-data: " integer-reason)
                            "  type: uint256"
-                           (string-append "  given: " (describe text))
+                           given
                            "  at: message, field x"))))
-      (check-true (< (* 2 refusing) converting)
+      (check-true (< (* 20 refusing) converting)
                   (format "refusing ~a ms, converting ~a ms" refusing converting))))
 
   (test-case "any damage to a document gives a value or exn:fail:web3:typed-data, nothing else"

@@ -25,7 +25,7 @@
                   prop:chaperone-contract
                   raise-blame-error)
          (only-in racket/match == match match-define)
-         (only-in racket/string string-join string-prefix? string-trim)
+         (only-in racket/string non-empty-string? string-join string-prefix?)
          (only-in setup/path-to-relative path->relative-string/library)
          (only-in "address.rkt" address?)
          (only-in "hex.rkt" address-hex-string? hash-hex-pattern hash-hex-string?)
@@ -54,6 +54,14 @@
          register-describer!
          shown)
 
+;; Whether string-trim would shorten s, from its two ends alone: Racket 8.8 trims with a search
+;; that takes most of a second on a million characters.
+(define (padded? s)
+  (define (space? i)
+    (memv (string-ref s i) '(#\space #\tab #\newline #\page #\return)))
+  (and (non-empty-string? s)
+       (or (space? 0) (space? (sub1 (string-length s))))))
+
 (define (describe-value v)
   (cond
     [(signature? v) "a signature"]
@@ -61,7 +69,7 @@
     [(string? v)
      (format "a string of ~a characters~a"
              (string-length v)
-             (if (equal? v (string-trim v)) "" ", with leading or trailing whitespace"))]
+             (if (padded? v) ", with leading or trailing whitespace" ""))]
     [(bytes? v) (format "a byte string of length ~a" (bytes-length v))]
     [(exact-integer? v) "an exact integer"]
     [(boolean? v) "a boolean"]
