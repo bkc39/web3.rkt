@@ -2,7 +2,7 @@
 (define collection "web3")
 ;; web3 itself needs 8.0 (define-syntax-parse-rule); keccak needs 8.8
 ;; (format-id on syntax-wrapped numbers, and crypto -> scramble-lib needs 8.6).
-(define deps '(("base" #:version "8.8") "casemate" "keccak" ("libsecp256k1" #:version "0.1")))
+(define deps '(("base" #:version "8.8") "casemate" ("keccak" #:version "0.2") ("libsecp256k1" #:version "0.1")))
 (define build-deps '("racket-doc" "rackunit-lib" "sandbox-lib" "scribble-lib"))
 (define scribblings '(("scribblings/web3.scrbl" (multi-page) (library))))
 (define pkg-desc "Ethereum JSON-RPC client for Racket, with ABI helpers and anvil support")
