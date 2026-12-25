@@ -175,6 +175,10 @@ hash of them.  No transaction's signed bytes start with that prefix, so a signed
 sent as a transaction.  Nodes and contracts take a signature as 65 bytes, which
 @racket[signature->bytes] gives.
 
+Some contracts, such as tokens with a @tt{permit} function, take a signature of a message with
+named and typed fields instead of text.  @racket[typed-data] builds one and
+@racket[hash-typed-data] gives the digest to sign; see @secref["typed-data"].
+
 @section[#:tag "guide-signers"]{Other Signers}
 
 @racket[node-signer] signs with an account the node holds, as anvil holds bob's.

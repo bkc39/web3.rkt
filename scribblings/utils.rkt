@@ -34,6 +34,7 @@
                     web3/signer
                     web3/trace
                     web3/transaction
+                    web3/typed-data
                     web3/units)
          (for-syntax racket/base
                      (only-in compiler/cm-accomplice register-external-file)
@@ -95,6 +96,7 @@
                                   web3/signer
                                   web3/trace
                                   web3/transaction
+                                  web3/typed-data
                                   web3/units))
          abi-eval
          account-eval
@@ -114,6 +116,7 @@
          signer-eval
          token-directory
          transaction-eval
+         typed-data-eval
          units-eval)
 
 (define abi-eval (make-base-eval '(require web3/abi web3/address web3/rpc)))
@@ -123,6 +126,7 @@
 (define rlp-eval (make-base-eval '(require web3 (only-in keccak keccak256))))
 (define units-eval (make-base-eval '(require web3)))
 (define transaction-eval (make-base-eval '(require web3)))
+(define typed-data-eval (make-base-eval '(require web3)))
 (define signer-eval (make-base-eval '(require web3)))
 (define send-eval (make-base-eval '(require web3)))
 (define results-eval
