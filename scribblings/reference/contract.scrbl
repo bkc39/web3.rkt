@@ -304,9 +304,7 @@ any other a @racket[contract-send], with their keywords (@racket[#:from] may be 
 only for a @tt{payable} function) and the ABI's errors.
 A @racketidfont{/call} procedure takes the same address and inputs and is a
 @racket[contract-call], with its keywords (@racket[#:value] again only for a @tt{payable}
-function): it returns the function's outputs or raises its revert.  Use it for a function whose
-result is wanted and not its transaction, such as Uniswap V3's quoter, or to see what a function
-returns before it is sent.
+function): it returns the function's outputs or raises its revert.
 A struct is a list of its fields or, when the item names them, a hash by field name; field names
 change no binding.  Overloads with
 different numbers of inputs share one procedure and, when any of them is not @tt{view} or
@@ -352,10 +350,10 @@ and a name with no words, such as @tt{_}, needs @racket[#:rename].
  (erc20-balance-of token "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
                    #:provider node)
  (eval:error (erc20-transfer token token 5 #:from token #:provider refusing))
+ (eval:error (erc20-balance-of token))
  (define-contract quoter
    "function quote(uint256 amountIn) returns (uint256 amountOut)")
- (quoter-quote/call token 5 #:provider node)
- (eval:error (erc20-balance-of token))]
+ (quoter-quote/call token 5 #:provider node)]
 
 @racketblock[
 (define-contract token #:file "contracts/out/Token.sol/Token.json")
