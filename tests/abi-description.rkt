@@ -585,6 +585,9 @@
     (check-manual-examples
      'description-eval
      `(((void)
+        (value "(uint256,string)[]")
+        (value ("id" "label")))
+       ((void)
         (value ,balance-of)
         (value "balanceOf(address)(uint256)")
         (value "0x70a08231"))
@@ -594,7 +597,9 @@
                                 " balanceOf(address owner) veiw returns (uint256)\"\n"
                                 "  at: position 34")))
        ((value "function transfer(address to, uint256 amount) returns (bool)")
-        (value (constructor ([name_ string] [supply uint256]) #:payable)))
+        (value (constructor ([name_ string] [supply uint256]) #:payable))
+        (value (function mint ([pairs (array (struct [id uint256] [label string]))])))
+        (value "mint((uint256,string)[])"))
        ((value #hasheq((type . "error") (name . "InsufficientBalance")
                        (inputs . (#hasheq((name . "have") (type . "uint256"))
                                   #hasheq((name . "want") (type . "uint256")))))))

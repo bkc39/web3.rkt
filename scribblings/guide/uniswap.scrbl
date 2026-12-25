@@ -21,9 +21,9 @@ A program needs only the functions it uses, written as Solidity declares them.  
           (define-contract token
             "function balanceOf(address owner) view returns (uint256)")]
 
-A declaration in a string is one line, and its parameter names are optional.  A longer one is
-written as an s-expression, whose grammar @secref["abi-descriptions"] in the Reference gives: a
-parameter is its name and its type, and @tt{address[]} is @racket[(array address)].  The router
+A declaration in a string may be split over lines, and its parameter names are optional.  It can
+also be written as an s-expression, whose grammar @secref["abi-descriptions"] in the Reference
+gives: a parameter is its name and its type, and @tt{address[]} is @racket[(array address)].  The router
 quotes a trade with @tt{getAmountsOut} and makes one with @tt{swapExactETHForTokens}, which the
 last section uses.
 

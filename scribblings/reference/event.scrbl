@@ -87,7 +87,7 @@ recovered from a log.
 Topic positions matching @racket[e] with the indexed parameters in
 @racket[where], keyed by name or position; @racket[#f] matches anything
 and a list matches any of its topics.  A key that is not an indexed
-parameter of @racket[e] is a contract violation.
+parameter of @racket[e] is a contract violation.  A struct may be given by field name.
 
 @examples[#:eval event-eval
           (event-topics
@@ -136,6 +136,29 @@ A decoded log; also a @racket[log?].}
                        any/c])]{
 The event, its name, the arguments in order, and one argument by name or
 position; a key that names no parameter is a contract violation.}
+
+@defproc[(event-log-ref/named [el event-log?]
+                              [key (or/c symbol? string? exact-nonnegative-integer?)])
+         any/c]{
+@racket[event-log-ref], with each struct by field name as @racket[abi-value->named] gives it.  An
+indexed struct is still its @racket[indexed-hash].
+
+@examples[#:eval event-eval
+ (define filled
+   (string->abi-event
+    "event Filled(address indexed by, (uint256 id, string note) fill)"))
+ (define filler "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
+ (define fill-log
+   (decode-log
+    filled
+    (jsexpr->log
+     (hasheq 'address "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+             'topics (event-topics filled (hasheq 'by filler))
+             'data (bytes->hex-string
+                    (abi-encode '((tuple uint256 string))
+                                '((7 "all"))))))))
+ (event-log-ref fill-log 'fill)
+ (event-log-ref/named fill-log 'fill)]}
 
 @section[#:tag "event-filters"]{Filters and Fetching}
 

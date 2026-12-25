@@ -12,7 +12,8 @@
 Deploying contracts and calling their functions from accounts the node
 manages or from signers.  Signatures are written as for @racket[encode-call]; a call's
 outputs follow its inputs, as in @racket["balanceOf(address)(uint256)"].
-Arguments and results are as in @secref["abi-values"].  A revert raises
+Arguments and results are as in @secref["abi-values"], and an argument that is a struct may be
+given by field name (@secref["abi-structs"]).  A revert raises
 @racket[exn:fail:web3:rpc:revert], decoded against @racket[errors] and the
 built-in @tt{Error} and @tt{Panic}.
 
@@ -297,7 +298,9 @@ A function procedure takes the contract's address and the function's
 inputs: a @tt{view} or @tt{pure} function is a @racket[contract-call],
 any other a @racket[contract-send], with their keywords (@racket[#:from] may be a signer;
 @racket[#:value]
-only for a @tt{payable} function) and the ABI's errors.  Overloads with
+only for a @tt{payable} function) and the ABI's errors.
+A struct is a list of its fields or, when the item names them, a hash by field name; field names
+change no binding.  Overloads with
 different numbers of inputs share one procedure; @racket[#:rename] gives a
 function (@racket["name"]), an overload (@racket["name(T,...)"]) or an
 event (@racket["event Name"], or @racket["event Name(T,...)"] when the name

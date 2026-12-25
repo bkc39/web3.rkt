@@ -4,6 +4,7 @@
 @(define halt-eval (make-base-eval '(require web3/halt web3/rpc)))
 @(define event-type-eval (make-base-eval '(require web3)))
 @(define description-eval (make-base-eval '(require web3)))
+@(define struct-eval (make-base-eval '(require web3)))
 @(define (evm-error name) (tt name))
 @(define (wording . content) (apply tt content))
 
@@ -36,6 +37,10 @@ cannot spell @tt{T[]} as a symbol: write @racket[(array T)].
                             bytes bytes1 bytes32 string)
  [type uint8 ... uint256 uint int8 ... int256 int address bool bytes1 ... bytes32 bytes string
        (array type) (array type length) (tuple type ...+)]]
+
+A type has no names in it.  The fields of a struct are named in a parameter, where a type may also
+be written @racket[(struct [field-name type] ...+)] or, in a string,
+@tt{(uint256 id, string label)}: see @secref["abi-structs"].
 
 @deftogether[(@defstruct*[abi-uint ([bits (integer-in 8 256)]) #:transparent]
               @defstruct*[abi-int ([bits (integer-in 8 256)]) #:transparent])]{
@@ -175,9 +180,8 @@ An @racket[abi-event], string or s-expression.}
 
 @deftogether[(@defproc[(string->abi-event [s string?]) abi-event?]
               @defproc[(sexp->abi-event [v pair?]) abi-event?])]{
-Parse one form.  The string is Solidity's declaration without the
-semicolon; @tt{event} is optional, and names of tuple components are
-allowed and dropped.}
+Parse one form.  The string is Solidity's declaration without the semicolon, on one line or
+several; @tt{event} is optional.}
 
 @deftogether[(@defproc[(abi-event->string [e abi-event-spec/c]) string?]
               @defproc[(abi-event->sexp [e abi-event-spec/c]) pair?])]{
@@ -206,11 +210,89 @@ The signature whose hash is the event's topic.
        (list @tt{string} @elem{a string, written as UTF-8})
        (list @tt{T[]} @elem{a list of @tt{T} values})
        (list @tt{T[k]} @elem{a list of exactly k @tt{T} values})
-       (list @tt{(T1,...,Tn)} @elem{a list of n values, in order}))]
+       (list @tt{(T1,...,Tn)} @elem{a list of n values, in order; as an argument, also a hash of
+                                    its fields, where they are named (@secref["abi-structs"])}))]
 
 Integers must be exact, and vectors are not lists.  @racket[abi-value?] cannot compute a
 checksum, so it accepts a mixed-case address that the encoders, and so every call, send and
 topic, refuse with @racket[exn:fail:web3:abi:value].
+
+@section[#:tag "abi-structs"]{Structs by Field Name}
+
+The ABI encodes a struct as the tuple of its fields.  Where a description names every field, and
+no two alike, an argument may be a hash from the fields' names, as symbols spelled as Solidity
+spells them, to their values; the hash has every field and no other key.  A list of the values in
+order is always accepted, and the two forms mix at any depth.
+
+@examples[#:eval struct-eval
+ (define quote-exact-input-single
+   (abi-item
+    '(function quoteExactInputSingle
+               ([params (struct [tokenIn address]
+                                [tokenOut address]
+                                [amountIn uint256]
+                                [fee uint24]
+                                [sqrtPriceLimitX96 uint160])])
+               #:returns ([amountOut uint256]
+                          [sqrtPriceX96After uint160]
+                          [initializedTicksCrossed uint32]
+                          [gasEstimate uint256]))))
+ (define weth "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2")
+ (define usdc "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48")
+ (equal? (encode-call quote-exact-input-single
+                      (hasheq 'tokenIn weth
+                              'tokenOut usdc
+                              'amountIn (ether->wei 1)
+                              'fee 500
+                              'sqrtPriceLimitX96 0))
+         (encode-call quote-exact-input-single
+                      (list weth usdc (ether->wei 1) 500 0)))
+ (eval:error (encode-call quote-exact-input-single
+                          (hasheq 'tokenIn weth 'tokenOut usdc 'amountIn 1 'fees 500)))]
+
+A hash that lacks a field or has another key, and a hash where the fields have no names or two
+have the same one, raise @racket[exn:fail:web3:abi:value]; the message names the fields and shows
+no value.  The names come from an item or an event: @racket[encode-call],
+@racket[contract-call], @racket[contract-send], @racket[contract-estimate-gas] and
+@racket[deploy-contract] given an item, everything a @racket[contract-instance] or
+@racket[define-contract] calls, and the indexed parameters of @racket[event-topics],
+@racket[log-filter] and @racket[contract-logs].  A type or a signature string has none.
+
+Results are lists.
+
+@defproc[(abi-value->named [p (or/c abi-parameter? abi-event-parameter?)] [v any/c]) any/c]{
+@racket[v], a value of @racket[p]'s type, with each struct whose fields have distinct names as an
+immutable @racket[hasheq], at any depth; everything else is as it was.  Raises
+@racket[exn:fail:web3:abi:value] when @racket[v] is not a value of that type.
+
+@examples[#:eval struct-eval
+ (define fills
+   (abi-parameter "fills" "(uint256 id, (bool ok, string note) result)[]"))
+ (abi-value->named fills '((1 (#t "all")) (2 (#f ""))))]
+
+A custom error's arguments are named by its item:
+
+@examples[#:eval struct-eval
+ #:label #f
+ (define refused
+   (abi-item "error Refused((bool zeroForOne, int256 amount) params)"))
+ (define r
+   (decode-revert (encode-call refused '(#t 0)) #:errors (list refused)))
+ (abi-revert-arguments r)
+ (map abi-value->named
+      (abi-error-parameters (abi-revert-signature r))
+      (abi-revert-arguments r))]}
+
+@defproc[(abi-result->named [f abi-function?] [v any/c] ...) any]{
+Each @racket[v], one output of @racket[f], as @racket[abi-value->named] gives it, as multiple
+values.
+
+@examples[#:eval struct-eval
+ (define slot0
+   (abi-item
+    "function slot0() view returns ((uint160 price, int24 tick) slot)"))
+ (define slot (abi-result->named slot0 (list (expt 2 96) -7)))
+ (hash-ref slot 'tick)]}
 
 @section[#:tag "abi-encoding"]{Encoding}
 
@@ -511,8 +593,8 @@ indexes a string @racket[input].}
             ([type (or/c abi-type? (listof abi-type?))]
              [value any/c]
              [path (listof exact-nonnegative-integer?)])]{
-A value that does not fit @racket[type]; @racket[path] is the argument
-index followed by element and component indices.}
+A value that does not fit @racket[type]; @racket[path] is the argument index followed by element
+and component indices, a field's index when the struct was given by name.}
 
 @defstruct*[(exn:fail:web3:abi:decode exn:fail:web3:abi)
             ([type (or/c abi-type? (listof abi-type?))]
@@ -579,13 +661,31 @@ this module can be used at phase 1.
  [param-name identifier #f]
  [maybe-payable code:blank #:payable]]
 
+@racketgrammar*[#:literals (struct)
+ [type _abi-type (struct [field-name type] ...+)]
+ [field-name identifier #f]]
+
+A @racket[struct] is a @racket[tuple] whose fields are named; it can stand wherever a type does
+in an item, inside @racket[array] too.
+
 @defproc[(abi-parameter [name (or/c #f abi-parameter-name/c)] [type abi-type-spec/c]) abi-parameter?]{
-A named or unnamed parameter.  @racket[name] is an identifier that is not a
-keyword or a type.}
+A named or unnamed parameter.  @racket[name] is an identifier that is not a keyword or a type.
+@racket[type] as a string or s-expression may name the fields of its structs.
+
+@examples[#:eval description-eval
+ (define pairs (abi-parameter "pairs" "(uint256 id, string label)[]"))
+ (abi-type->string (abi-parameter-type pairs))
+ (map abi-parameter-name (abi-parameter-components pairs))]}
 
 @deftogether[(@defproc[(abi-parameter? [v any/c]) boolean?]
               @defproc[(abi-parameter-name [p abi-parameter?]) (or/c #f string?)]
               @defproc[(abi-parameter-type [p abi-parameter?]) abi-type?])]{}
+
+@deftogether[(@defproc[(abi-parameter-components [p abi-parameter?]) (listof abi-parameter?)]
+              @defproc[(abi-event-parameter-components [p abi-event-parameter?])
+                       (listof abi-parameter?)])]{
+The fields of the struct that @racket[p] is, or is an array of, in order; @racket['()] for any
+other type.}
 
 @defproc[(abi-function [name abi-identifier/c]
                        [inputs (listof (or/c abi-parameter? abi-type-spec/c))]
@@ -651,10 +751,9 @@ The constructor, fallback and receive items.}
               @defproc[(sexp->abi-item [v pair?]) abi-item?])]{
 Parse one item.  The string is a Solidity declaration without its
 semicolon, starting with @tt{function}, @tt{event}, @tt{error},
-@tt{constructor}, @tt{fallback} or @tt{receive}; @tt{external},
-@tt{public}, data locations and names of tuple components are allowed and
-dropped.  Anything else raises @racket[exn:fail:web3:abi:type], with the
-position of the offending token for a string.
+@tt{constructor}, @tt{fallback} or @tt{receive}, on one line or several; @tt{external},
+@tt{public} and data locations are allowed and dropped.  Anything else raises
+@racket[exn:fail:web3:abi:type], with the position of the offending token for a string.
 
 @examples[#:eval description-eval
  (string->abi-item
@@ -665,18 +764,21 @@ position of the offending token for a string.
 
 @deftogether[(@defproc[(abi-item->string [i abi-item-spec/c]) string?]
               @defproc[(abi-item->sexp [i abi-item-spec/c]) pair?])]{
-The canonical forms.
+The canonical forms.  Names of struct fields are part of them, which some tools refuse in a
+signature; @racket[abi-signature->string] writes the types alone.
 
 @examples[#:eval description-eval
  (abi-item->string '(function transfer ([to address] [amount uint256])
                               #:returns ([#f bool])))
- (abi-item->sexp "constructor(string name_, uint256 supply) payable")]}
+ (abi-item->sexp "constructor(string name_, uint256 supply) payable")
+ (abi-item->sexp "function mint((uint256 id, string label)[] pairs)")
+ (abi-signature->string
+  (abi-item "function mint((uint256 id, string label)[] pairs)"))]}
 
 @deftogether[(@defproc[(jsexpr->abi-item [v any/c]) abi-item?]
               @defproc[(abi-item->jsexpr [i abi-item-spec/c]) hash?])]{
-An item of a Solidity JSON ABI.  @tt{internalType} and the names of tuple
-components are not kept; the legacy @tt{constant} and @tt{payable} keys
-are read.  Anything else raises @racket[exn:fail:web3:abi:type].
+An item of a Solidity JSON ABI.  @tt{internalType} is not kept; the legacy @tt{constant} and
+@tt{payable} keys are read.  Anything else raises @racket[exn:fail:web3:abi:type].
 
 @examples[#:eval description-eval
  (abi-item->jsexpr "error InsufficientBalance(uint256 have, uint256 want)")]}

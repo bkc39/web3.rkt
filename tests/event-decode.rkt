@@ -226,6 +226,11 @@
        ((void)
         (prints ,sent-text)
         (value 250))
+       ((void)
+        (void)
+        (void)
+        (value (7 "all"))
+        (value ,(hasheq 'id 7 'note "all")))
        ((value ,(hasheq 'address "0x5FbDB2315678afecb367f032d93F642f64180aa3"
                         'fromBlock "0xa"
                         'toBlock "latest"
