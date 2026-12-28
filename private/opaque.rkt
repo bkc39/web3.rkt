@@ -28,7 +28,8 @@
                   call-refusal
                   describe-value
                   ordinal
-                  register-describer!))
+                  register-describer!
+                  wrapper-like))
 
 (provide describe-kind
          digest/c
@@ -146,8 +147,7 @@
                               ((cdr (assq k kw-projections)) v neg))
                             (project-positional args))
              neg)]))
-       (procedure-rename (make-keyword-procedure call (lambda args (apply call '() '() args)))
-                         (object-name f))))))
+       (wrapper-like f call)))))
 
 (begin-for-syntax
   (define-syntax-class positional

@@ -42,9 +42,6 @@ A storage slot: a 256-bit word.}
          (or/c boolean? hash?)]
 @defproc[(eth-gas-price [#:provider provider (or/c #f provider?) (current-provider)])
          exact-nonnegative-integer?]
-@defproc[(eth-max-priority-fee-per-gas [#:provider provider (or/c #f provider?)
-                                                   (current-provider)])
-         exact-nonnegative-integer?]
 @defproc[(eth-blob-base-fee [#:provider provider (or/c #f provider?) (current-provider)])
          exact-nonnegative-integer?]
 @defproc[(eth-accounts [#:provider provider (or/c #f provider?) (current-provider)])
@@ -54,10 +51,27 @@ A storage slot: a 256-bit word.}
 
 @tt{web3_clientVersion}, @tt{net_version}, @tt{net_listening},
 @tt{net_peerCount}, @tt{eth_chainId}, @tt{eth_syncing},
-@tt{eth_gasPrice} (in wei), @tt{eth_maxPriorityFeePerGas} (in wei),
-@tt{eth_blobBaseFee} (in wei), @tt{eth_accounts} and
-@tt{eth_blockNumber}.  @racket[net-version] returns the network id as
+@tt{eth_gasPrice} (in wei), @tt{eth_blobBaseFee} (in wei),
+@tt{eth_accounts} and @tt{eth_blockNumber}.  @racket[net-version] returns the network id as
 the node reports it, a decimal string.}
+
+@defproc[(eth-max-priority-fee-per-gas [#:provider provider (or/c #f provider?)
+                                                   (current-provider)])
+         exact-nonnegative-integer?]{
+The priority fee the node suggests, in wei: @tt{eth_maxPriorityFeePerGas}.  When the node answers
+that method with a JSON-RPC error, a second request, @racket[(eth-fee-history 10 "pending" '(5.0))],
+gives the fee: the average of the rewards that are not 0, to the nearest wei, but at least 1 gwei
+and at most 1.5 gwei.  A warning, on the topic @racket['web3] of the current logger, says so.
+
+@examples[#:eval eth-eval
+          (define without-method
+            (mock-provider
+             (hash "eth_feeHistory"
+                   (hasheq 'oldestBlock "0x10" 'baseFeePerGas '("0x7" "0x7" "0x7")
+                           'gasUsedRatio '(0.5 0.5)
+                           'reward '(("0x0") ("0x47868c00"))))))
+          (eth-max-priority-fee-per-gas #:provider without-method)
+          (mock-provider-calls without-method)]}
 
 @defproc[(eth-fee-history [block-count exact-positive-integer?]
                           [newest-block block-param/c]

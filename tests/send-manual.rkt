@@ -40,6 +40,10 @@
                         (value . "0x14d1120d7b160000")
                         (gas . "0x1d8a8"))))))
       ((void)
+       (void)
+       (value 0)
+       (value 10000000000))
+      ((void)
        (value ,(bytes-append (make-bytes 31 0) #"\52"))
        (value (("eth_call"
                 #hasheq((to . "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
@@ -72,7 +76,9 @@
       "the gas is estimated first, so a transaction that would revert raises"
       "an estimate of the transfer's gas and the fees."
       "Ethereum charges for the gas used, not for the limit"
-      "The gas limit the node estimates @racket[tx] needs."))
+      "The gas limit the node estimates @racket[tx] needs."
+      "Such a transaction is type 0, or type 1 with an access list or @racket[#:type] 1."
+      "and no strategy set, so a fill or send inside it asks no strategy."))
 
   (test-case "M1: the manual's sending examples give what the manual shows"
     (check-manual-examples 'send-eval expectations))

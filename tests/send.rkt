@@ -283,7 +283,8 @@
     (check-equal? (exn-message e) "eth_maxPriorityFeePerGas: unexpected result \"x\""))
 
   (define send-names
-    '(call-transaction estimate-transaction fill-transaction send-signed-transaction
+    '(call-transaction current-gas-price-strategy estimate-transaction fill-transaction
+                       rpc-gas-price-strategy send-signed-transaction
                        send-signed-transaction/receipt send-transaction send-transaction/receipt
                        exn:fail:web3:fill exn:fail:web3:fill? exn:fail:web3:fill-reason
                        struct:exn:fail:web3:fill exn:fail:web3:sent exn:fail:web3:sent?

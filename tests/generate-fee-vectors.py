@@ -1,0 +1,216 @@
+"""Writes tests/vectors/fees.rktd: the fees web3.py gives a transaction, from the same answers.
+
+From the repository's root, with the dev shell's anvil and the web3.py 7.16.0 of the nixpkgs that
+flake.lock names:
+
+    nix develop -c nix shell --impure --expr '
+      with (builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+      python3.withPackages (q: [ q.web3 ])
+    ' -c python3 -I tests/generate-fee-vectors.py
+
+A run that fails leaves the old file.  Its only node is an anvil it starts and stops.  The rows are
+
+    (history name (reward ...) fee)
+        w3.eth.max_priority_fee on a node without eth_maxPriorityFeePerGas, whose fee history has
+        these rewards, one a block;
+    (fill name has-method? strategy given fee-requests fees seen)
+        what a signed send with the `given` fields carries, on a node whose base fee is 1 gwei, and
+        the fee requests web3.py made for it.  `strategy` is none, rpc, or (price wei), or
+        (price #f) for one that returns None; `seen` is the transaction it was given first, or #f;
+    (anvil (tip ...) (reward ...) fees)
+        the same on an anvil that has mined one transfer with each tip.
+
+`fees` is (type gas-price) or (type priority-fee fee-cap).
+"""
+import json
+import random
+import socket
+import subprocess
+import time
+import warnings
+from pathlib import Path
+
+import rlp
+import web3
+from web3 import HTTPProvider, Web3
+from web3.gas_strategies.rpc import rpc_gas_price_strategy
+from web3.middleware import SignAndSendRawMiddlewareBuilder
+from web3.providers.base import JSONBaseProvider
+
+VECTORS = Path(__file__).resolve().parent / "vectors" / "fees.rktd"
+KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"  # anvil's first
+ALICE = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+BOB = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+GWEI = 10**9
+NO_METHOD = {"error": {"code": -32601, "message": "Method not found"}}
+FEE_METHODS = ("eth_maxPriorityFeePerGas", "eth_feeHistory", "eth_gasPrice")
+
+warnings.filterwarnings("ignore", message="There was an issue with the method eth_maxPriorityFee")
+
+
+def history(rewards):
+    blocks = len(rewards)
+    return {"oldestBlock": "0x1", "baseFeePerGas": [hex(GWEI)] * (blocks + 1),
+            "gasUsedRatio": [0.5] * blocks, "reward": [[hex(r)] for r in rewards]}
+
+
+def canned(rewards, has_method=False):
+    block = {"number": "0x1", "baseFeePerGas": hex(GWEI), "gasLimit": "0x1c9c380"}
+    answers = {"eth_chainId": "0x7a69", "eth_estimateGas": "0x5208",
+               "eth_getTransactionCount": "0x0", "eth_getBlockByNumber": block,
+               "eth_gasPrice": hex(2 * GWEI), "eth_feeHistory": history(rewards),
+               "eth_sendRawTransaction": "0x" + "aa" * 32}
+    return answers | ({"eth_maxPriorityFeePerGas": hex(3 * GWEI)} if has_method else {})
+
+
+class Canned(JSONBaseProvider):
+    def __init__(self, answers):
+        super().__init__()
+        self.answers, self.calls = answers, []
+
+    def make_request(self, method, params):
+        self.calls.append((method, params))
+        answer = {"result": self.answers[method]} if method in self.answers else NO_METHOD
+        return {"jsonrpc": "2.0", "id": 1, **answer}
+
+
+class Hiding(HTTPProvider):
+    """An HTTP provider whose node seems to lack eth_maxPriorityFeePerGas."""
+
+    calls = ()
+
+    def make_request(self, method, params):
+        self.calls = (*self.calls, (method, params))
+        if method == "eth_maxPriorityFeePerGas":
+            return {"jsonrpc": "2.0", "id": 1, **NO_METHOD}
+        return super().make_request(method, params)
+
+
+def raw_fees(raw):
+    match raw[0]:
+        case 2:
+            return [2, *map(int.from_bytes, rlp.decode(raw[1:])[2:4])]
+        case 1:
+            return [1, int.from_bytes(rlp.decode(raw[1:])[2])]
+        case _:
+            return [0, int.from_bytes(rlp.decode(raw)[1])]
+
+
+def sent_fees(provider, given, strategy=None):
+    w3 = Web3(provider)
+    w3.eth.set_gas_price_strategy(strategy)
+    w3.middleware_onion.inject(SignAndSendRawMiddlewareBuilder.build(KEY), layer=0)
+    w3.eth.send_transaction({"from": ALICE, "to": BOB, "value": 1, **given})
+    [raw] = [params[0] for method, params in provider.calls if method == "eth_sendRawTransaction"]
+    return raw_fees(bytes.fromhex(raw[2:]))
+
+
+def scheme(v):
+    match v:
+        case None | False:
+            return "#f"
+        case True:
+            return "#t"
+        case int() | float():
+            return str(v)
+        case str():
+            return json.dumps(v)
+        case dict():
+            return "#hasheq(" + " ".join(f"({k} . {scheme(x)})" for k, x in sorted(v.items())) + ")"
+        case _:
+            return "(" + " ".join(map(scheme, v)) + ")"
+
+
+def history_rows():
+    low, high, half = GWEI, GWEI * 3 // 2, GWEI * 6 // 5
+    named = [("no blocks", []), ("one zero", [0]), ("all zeros", [0] * 10), ("one wei", [1]),
+             ("a wei under the least", [low - 1]), ("the least", [low]),
+             ("a wei over the least", [low + 1]), ("a wei under the most", [high - 1]),
+             ("the most", [high]), ("a wei over the most", [high + 1]),
+             ("the largest", [2**256 - 1] * 10), ("zeros are not counted", [0, half, 0, 0]),
+             ("half a wei, to even below", [half, half + 1]),
+             ("half a wei, to even above", [half + 1, half + 2]),
+             ("a third of a wei", [half, half, half + 1]),
+             ("two thirds of a wei", [half, half + 1, half + 1]),
+             ("rounds up to the least", [low - 1, low]), ("low and high", [1, 5 * GWEI, 0])]
+    prng = random.Random(85)
+    drawn = [(f"drawn {i}", [prng.choice((0, 1, 1, 1)) * prng.randrange(2 * GWEI)
+                             for _ in range(prng.randrange(1, 11))]) for i in range(60)]
+    for name, rewards in named + drawn:
+        fee = Web3(Canned(canned(rewards))).eth.max_priority_fee
+        yield f"(history {scheme(name)} {scheme(rewards)} {fee})"
+
+
+def fill_rows():
+    rewards = [0, GWEI * 6 // 5, GWEI * 7 // 5]
+    listed = {"accessList": [{"address": BOB, "storageKeys": []}]}
+    tip, both = {"maxPriorityFeePerGas": 5}, {"maxPriorityFeePerGas": 5, "maxFeePerGas": 9}
+    others = {"data": "0x01", "gas": 50000, "nonce": 9, "chainId": 31337}
+    price = ("price", 123456789)
+    rows = [("nothing", True, None, {}), ("nothing, no method", False, None, {}),
+            ("a list, no method", False, None, listed), ("a tip, no method", False, None, tip),
+            ("both, no method", False, None, both), ("a gas price", False, None, {"gasPrice": 7}),
+            ("a price", True, price, {}), ("a price of 0", True, ("price", 0), {}),
+            ("a price and a list", True, price, listed),
+            ("a price, type 1", True, price, {"type": 1}),
+            ("a price and a gas price", True, price, {"gasPrice": 7}),
+            ("a price and other fields", True, price, others),
+            ("the node's price", True, "rpc", {}), ("no price", True, ("price", None), {}),
+            ("no price, no method", False, ("price", None), {})]
+    for name, has_method, strategy, given in rows:
+        seen = []
+
+        def asked(w3, tx):
+            seen.append(dict(tx))
+            return rpc_gas_price_strategy(w3, tx) if strategy == "rpc" else strategy[1]
+
+        provider = Canned(canned(rewards, has_method))
+        fees = sent_fees(provider, given, strategy and asked)
+        requests = [[method, *params] for method, params in provider.calls if method in FEE_METHODS]
+        kind = {None: "none", "rpc": "rpc"}.get(strategy) or f"(price {scheme(strategy[1])})"
+        yield (f"(fill {scheme(name)} {scheme(has_method)} {kind} {scheme(given)}\n"
+               f"       {scheme(requests)} {scheme(fees)}\n"
+               f"       {scheme(seen[0] if seen else None)})")
+
+
+def on_anvil(use):
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    anvil = subprocess.Popen(["anvil", "--port", str(port), "--silent"])
+    try:
+        provider = Hiding(f"http://127.0.0.1:{port}", exception_retry_configuration=None)
+        for _ in range(100):
+            if Web3(provider).is_connected():
+                break
+            time.sleep(0.1)
+        return use(provider)
+    finally:
+        anvil.terminate()
+        anvil.wait()
+
+
+def anvil_row(tips):
+    def use(provider):
+        w3 = Web3(provider)
+        for tip in tips:
+            w3.eth.wait_for_transaction_receipt(w3.eth.send_transaction(
+                {"from": ALICE, "to": BOB, "gas": 21000, "maxPriorityFeePerGas": tip,
+                 "maxFeePerGas": 5 * GWEI}))
+        rewards = [row[0] for row in w3.eth.fee_history(10, "pending", [5.0])["reward"]]
+        fees = sent_fees(provider, {})
+        return f"(anvil {scheme(tips)} {scheme(rewards)} {scheme(fees)})"
+    return on_anvil(use)
+
+
+def rows():
+    made_by = "python3 -I tests/generate-fee-vectors.py"
+    yield f'(source (web3 "{web3.__version__}") (generated-by "{made_by}"))'
+    yield from history_rows()
+    yield from fill_rows()
+    yield anvil_row([])
+    yield anvil_row([GWEI * 6 // 5, GWEI * 7 // 5, GWEI * 6 // 5 + 1])
+    yield anvil_row([2 * GWEI] * 12)
+
+
+VECTORS.write_text("\n".join([*rows()]) + "\n", encoding="utf-8")

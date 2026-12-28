@@ -52,7 +52,8 @@
          ordinal
          raise-refusal
          register-describer!
-         shown)
+         shown
+         wrapper-like)
 
 ;; Whether string-trim would shorten s, from its two ends alone: Racket 8.8 trims with a search
 ;; that takes most of a second on a million characters.
@@ -274,6 +275,12 @@
     [(not (arity-includes? arity n)) (list (arity-text shown-arity) (count-text n))]
     [else #f]))
 
+;; The object-name of a caller's procedure may be #f, as an evaluated lambda's is, or any value.
+(define (wrapper-like f call)
+  (define name (object-name f))
+  (procedure-rename (make-keyword-procedure call (lambda args (apply call '() '() args)))
+                    (if (symbol? name) name 'unnamed)))
+
 ;; A procedure under this contract refuses what call-refusal does, naming no argument.  Its own
 ;; arity is hidden (procedure-arity answers at least 0): restoring it would have Racket check a call
 ;; first, with its own message.
@@ -298,5 +305,4 @@
             (raise-blame-error (blame-swap blame) #:missing-party neg f
                                '(expected: "~a" given: "~a") expected given)]
            [#f (keyword-apply g kws kw-args args)]))
-       (procedure-rename (make-keyword-procedure call (lambda args (apply call '() '() args)))
-                         (object-name f))))))
+       (wrapper-like f call)))))

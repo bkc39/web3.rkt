@@ -1,6 +1,7 @@
 #lang racket/base
 
 (require racket/contract
+         (only-in racket/list append*)
          (only-in racket/match match)
          (only-in "address.rkt" checksum-address?)
          "eth/block.rkt"
@@ -14,7 +15,7 @@
          (only-in (submod "eth/transaction-info.rkt" internal)
                   jsexpr->transaction-info-in
                   jsexpr->transaction-info-of)
-         (only-in "private/argument.rkt" address/c hash-argument/c)
+         (only-in "private/argument.rkt" address/c closed-call/c hash-argument/c)
          (only-in "private/eth-params.rkt"
                   block-param/c
                   block-param->string
@@ -45,7 +46,8 @@
          "private/who.rkt"
          "rpc.rkt"
          (only-in "typed-data.rkt" typed-data->jsexpr)
-         (only-in (submod "typed-data.rkt" internal) typed-data/c))
+         (only-in (submod "typed-data.rkt" internal) typed-data/c)
+         (only-in "units.rkt" gwei->wei))
 
 (provide (all-from-out "eth/block.rkt"
                        "eth/log.rkt"
@@ -68,7 +70,6 @@
          eth-mining
          eth-hashrate
          eth-gas-price
-         eth-max-priority-fee-per-gas
          eth-blob-base-fee
          eth-fee-history
          eth-accounts
@@ -104,13 +105,17 @@
          eth-get-filter-logs
          eth-uninstall-filter
          (contract-out
+          [rename max-priority-fee eth-max-priority-fee-per-gas
+                  (closed-call/c
+                   (->* () (#:provider (or/c #f provider?)) exact-nonnegative-integer?))]
           [wait-for-receipt
            (->* (hash-argument/c)
                 (#:timeout real? #:interval real? #:provider (or/c #f provider?))
                 receipt?)]))
 
 (module* internal #f
-  (provide current-receipt-sleep
+  (provide call-with-priority-fee-fallback
+           current-receipt-sleep
            wait-for-receipt/who))
 
 (define (quantity->number v)
@@ -259,6 +264,53 @@
 (define-jsonrpc-endpoint eth_getFilterChanges (-> hex-string? (listof (or/c hex-string? hash?))))
 (define-jsonrpc-endpoint eth_getFilterLogs (-> hex-string? objects/c))
 (define-jsonrpc-endpoint eth_uninstallFilter (-> hex-string? boolean?))
+
+(define history-blocks 10)
+(define history-newest "pending")
+(define history-percentiles '(5.0))
+(define least-history-fee (gwei->wei 1))
+(define most-history-fee (gwei->wei "1.5"))
+
+(define (average-reward history)
+  (match (filter positive? (append* (fee-history-reward history)))
+    ['() 0]
+    [rewards (round (/ (apply + rewards) (length rewards)))]))
+
+(define (history-priority-fee who provider)
+  (define raw
+    (rpc-call "eth_feeHistory"
+              (list (number->hex-string history-blocks) history-newest history-percentiles)
+              #:provider provider))
+  (define history
+    (jsexpr->fee-history-of who raw history-blocks history-newest history-percentiles))
+  (max least-history-fee (min most-history-fee (average-reward history))))
+
+(define (loggable-prefix text)
+  (match text
+    [(pregexp #px"^(?:(?!\\p{Cc}|\\p{Zl}|\\p{Zp}).){0,200}" (list prefix)) prefix]))
+
+(define (warn-of-fallback e)
+  (define logger (current-logger))
+  (when (log-level? logger 'warning 'web3)
+    (log-message logger 'warning 'web3
+                 (format "~a; using eth_feeHistory" (loggable-prefix (exn-message e))))))
+
+;; The history is requested outside the handler: with-handlers runs its handlers with breaks
+;; disabled, so a break could not end the request.
+(define (call-with-priority-fee-fallback who provider ask)
+  (match (with-handlers ([exn:fail:web3:rpc? values]) (ask))
+    [(? exn? e)
+     (warn-of-fallback e)
+     (history-priority-fee who provider)]
+    [fee fee]))
+
+(define max-priority-fee
+  (procedure-rename (lambda (#:provider [provider (current-provider)])
+                      (call-with-priority-fee-fallback
+                       "eth_feeHistory"
+                       provider
+                       (lambda () (eth-max-priority-fee-per-gas #:provider provider))))
+                    'eth-max-priority-fee-per-gas))
 
 (define receipt-poll-interval 0.002)
 (define current-receipt-sleep (make-parameter sleep))

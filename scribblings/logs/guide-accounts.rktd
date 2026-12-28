@@ -34,6 +34,43 @@
  (values "\"2\"\n")
  ""
  "")
+((define (recent-fee)
+   (define history (eth-fee-history 5 "latest" '(50)))
+   (apply max (append* (fee-history-reward history))))
+ (values "")
+ ""
+ "")
+((define chosen
+   (fill-transaction
+    alice
+    bob
+    #:value
+    (ether->wei 1)
+    #:max-priority-fee-per-gas
+    (recent-fee)))
+ (values "")
+ ""
+ "")
+((wei->string (transaction-max-priority-fee-per-gas chosen) 'gwei)
+ (values "\"1\"\n")
+ ""
+ "")
+((define (a-tenth-more tx) (quotient (* 11 (rpc-gas-price-strategy tx)) 10))
+ (values "")
+ ""
+ "")
+((define legacy
+   (parameterize
+    ((current-gas-price-strategy a-tenth-more))
+    (fill-transaction alice bob #:value (ether->wei 1))))
+ (values "")
+ ""
+ "")
+((transaction-type legacy) (values "0\n") "" "")
+((wei->string (transaction-gas-price legacy) 'gwei)
+ (values "\"2.0626925\"\n")
+ ""
+ "")
 ((define-contract token #:file "Token.json") (values "") "" "")
 ((current-account alice) (values "") "" "")
 ((define gold (token-deploy "Gold" "GLD" 1000)) (values "") "" "")
