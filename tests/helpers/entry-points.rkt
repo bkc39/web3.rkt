@@ -1,7 +1,5 @@
 #lang racket/base
 
-;; Every procedure that fills or sends a transaction.
-
 (require racket/match
          web3
          (only-in "../util.rkt" anvil-alice anvil-bob)

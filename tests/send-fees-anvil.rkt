@@ -11,8 +11,7 @@
 
   (define alice (local-signer (hex-string->secret-key (first anvil-keys))))
 
-  ;; The current provider, as a node without eth_maxPriorityFeePerGas.
-  (define (hiding-method)
+  (define (node-without-method)
     (define node (current-provider))
     (mock-provider
      (lambda (method params)
@@ -43,13 +42,14 @@
            (for-each mine-transfer tips)
            (check-equal? (map first (fee-history-reward (eth-fee-history 10 "pending" '(5.0))))
                          rewards)
-           (check-equal? (fee-fields (fill-transaction alice anvil-bob #:provider (hiding-method)))
-                         fees))))
+           (define filled
+             (fill-transaction alice anvil-bob #:provider (node-without-method)))
+           (check-equal? (fee-fields filled) fees))))
 
      (with-anvil ()
        (test-case "N2: a send on a node without the method is mined, and pays the history's fee"
          (mine-transfer (gwei->wei "1.2"))
-         (define receipt (send-transaction/receipt alice anvil-bob #:provider (hiding-method)))
+         (define receipt (send-transaction/receipt alice anvil-bob #:provider (node-without-method)))
          (check-true (receipt-succeeded? receipt))
          (check-equal? (transaction-info-type (mined-info receipt)) 2)
          (check-equal? (receipt-effective-gas-price receipt)

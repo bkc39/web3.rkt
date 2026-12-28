@@ -1,6 +1,6 @@
 #lang racket/base
 
-(require (only-in racket/list make-list)
+(require (only-in racket/list filter-map make-list)
          racket/match
          (only-in racket/port port->list)
          racket/runtime-path
@@ -17,13 +17,12 @@
 
 (define vectors (call-with-input-file vectors-path (lambda (in) (port->list read in))))
 
-;; The rows of a kind, history, fill or anvil, without the kind.
 (define (fee-vectors kind)
-  (for/list ([row (in-list vectors)]
-             #:when (eq? (car row) kind))
-    (cdr row)))
+  (filter-map (match-lambda
+                [(cons (== kind) row) row]
+                [_ #f])
+              vectors))
 
-;; A fee history with one reward a block, as a node answers it.
 (define (history-of rewards)
   (define blocks (length rewards))
   (hasheq 'oldestBlock "0x1"
@@ -31,7 +30,6 @@
           'gasUsedRatio (make-list blocks 0.5)
           'reward (for/list ([reward (in-list rewards)]) (list (number->hex-string reward)))))
 
-;; Answers to every send, from a node without eth_maxPriorityFeePerGas.
 (define (without-method history #:block [block base-block])
   (hash-set* (hash-remove (filling #:block block #:receipt (hash-set mined 'contractAddress token))
                           "eth_maxPriorityFeePerGas")
@@ -39,8 +37,9 @@
              "eth_sendTransaction" tx-hash))
 
 (define (fee-requests calls)
-  (filter (lambda (call)
-            (member (car call) '("eth_maxPriorityFeePerGas" "eth_feeHistory" "eth_gasPrice")))
+  (filter (match-lambda
+            [(cons (or "eth_maxPriorityFeePerGas" "eth_feeHistory" "eth_gasPrice") _) #t]
+            [_ #f])
           calls))
 
 (define (fee-fields tx)
