@@ -14,7 +14,7 @@
          (only-in (submod "eth/transaction-info.rkt" internal)
                   jsexpr->transaction-info-in
                   jsexpr->transaction-info-of)
-         (only-in "private/argument.rkt" address/c hash-argument/c)
+         (only-in "private/argument.rkt" address/c closed-call/c hash-argument/c)
          (only-in "private/eth-params.rkt"
                   block-param/c
                   block-param->string
@@ -68,7 +68,6 @@
          eth-mining
          eth-hashrate
          eth-gas-price
-         eth-max-priority-fee-per-gas
          eth-blob-base-fee
          eth-fee-history
          eth-accounts
@@ -104,13 +103,17 @@
          eth-get-filter-logs
          eth-uninstall-filter
          (contract-out
+          [rename max-priority-fee eth-max-priority-fee-per-gas
+                  (closed-call/c
+                   (->* () (#:provider (or/c #f provider?)) exact-nonnegative-integer?))]
           [wait-for-receipt
            (->* (hash-argument/c)
                 (#:timeout real? #:interval real? #:provider (or/c #f provider?))
                 receipt?)]))
 
 (module* internal #f
-  (provide current-receipt-sleep
+  (provide call-with-priority-fee-fallback
+           current-receipt-sleep
            wait-for-receipt/who))
 
 (define (quantity->number v)
@@ -259,6 +262,15 @@
 (define-jsonrpc-endpoint eth_getFilterChanges (-> hex-string? (listof (or/c hex-string? hash?))))
 (define-jsonrpc-endpoint eth_getFilterLogs (-> hex-string? objects/c))
 (define-jsonrpc-endpoint eth_uninstallFilter (-> hex-string? boolean?))
+
+(define (call-with-priority-fee-fallback _who _provider ask)
+  (ask))
+
+(define (max-priority-fee #:provider [provider (current-provider)])
+  (call-with-priority-fee-fallback
+   "eth_feeHistory"
+   provider
+   (lambda () (eth-max-priority-fee-per-gas #:provider provider))))
 
 (define receipt-poll-interval 0.002)
 (define current-receipt-sleep (make-parameter sleep))

@@ -35,6 +35,7 @@
          call-raising-reverts
          call-transaction
          call-transaction/who
+         current-gas-price-strategy
          default-gas-margin
          define/filling
          estimate-gas
@@ -45,6 +46,7 @@
          filling->
          node-gas-estimate
          receipt-timeout
+         rpc-gas-price-strategy
          send-signed-transaction
          send-signed-transaction/who
          send-signed-transaction/receipt
@@ -56,6 +58,8 @@
          submit)
 
 (define receipt-timeout (make-parameter 30.0))
+
+(define current-gas-price-strategy (make-parameter #f))
 
 (define default-gas-margin 100000)
 
@@ -343,6 +347,9 @@
      (raise-fill who 'fee-cap "#:max-fee-per-gas is ~a wei, below the node's priority fee of ~a wei"
                  cap priority)]
     [else (values priority cap)]))
+
+(define (rpc-gas-price-strategy _tx)
+  (error 'unimplemented))
 
 (define (gas-price who order provider)
   (or (fill-order-gas-price order) (ask who "gas price" 256 provider "eth_gasPrice")))
