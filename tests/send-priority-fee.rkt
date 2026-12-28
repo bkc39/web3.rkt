@@ -1,7 +1,5 @@
 #lang racket/base
 
-;; The priority fee of a type 2 transaction on a node without eth_maxPriorityFeePerGas.
-
 (module+ test
   (require racket/list
            racket/match
@@ -14,16 +12,14 @@
            (only-in "helpers/signers.rkt" signer0)
            (only-in "util.rkt" anvil-alice anvil-bob check-blames-here pick seeded))
 
-  (define gwei (expt 10 9))
   (define asked '("eth_maxPriorityFeePerGas"))
   (define asked-history '("eth_feeHistory" "0xa" "pending" (5.0)))
-  (define rewards (list 0 (* 12/10 gwei) (* 14/10 gwei)))
-  (define fallback-fee (* 13/10 gwei))
-  (define fallback (list 2 fallback-fee (+ fallback-fee (* 2 gwei))))
+  (define rewards (list 0 (gwei->wei "1.2") (gwei->wei "1.4")))
+  (define fallback-fee (gwei->wei "1.3"))
+  (define fallback (list 2 fallback-fee (+ fallback-fee (gwei->wei 2))))
   (define history (history-of rewards))
 
   (define (fill) (fill-transaction signer0 anvil-bob))
-  (define (run answers thunk) (run-mock answers thunk))
 
   (define ((failing raised-exn) _params) (raise (raised-exn)))
   (define (marks) (current-continuation-marks))
@@ -34,11 +30,11 @@
     (for ([row (in-list rows)])
       (match-define (list name rewards fee) row)
       (define answers (without-method (history-of rewards)))
-      (define-values (asked-fee asked-calls) (run answers eth-max-priority-fee-per-gas))
+      (define-values (asked-fee asked-calls) (run-mock answers eth-max-priority-fee-per-gas))
       (check-equal? asked-fee (list fee) name)
       (check-equal? asked-calls (list asked asked-history) name)
-      (define-values (filled filled-calls) (run answers fill))
-      (check-equal? (fee-fields (first filled)) (list 2 fee (+ fee (* 2 gwei))) name)
+      (define-values (filled filled-calls) (run-mock answers fill))
+      (check-equal? (fee-fields (first filled)) (list 2 fee (+ fee (gwei->wei 2))) name)
       (check-equal? (map first filled-calls)
                     '("eth_chainId" "eth_estimateGas" "eth_getTransactionCount" "eth_getBlockByNumber"
                       "eth_maxPriorityFeePerGas" "eth_feeHistory")
@@ -58,10 +54,10 @@
       (define answers
         (hash-set (without-method history) "eth_maxPriorityFeePerGas" (failing node-error)))
       (define name (format "~s" (node-error)))
-      (define-values (fee calls) (run answers eth-max-priority-fee-per-gas))
+      (define-values (fee calls) (run-mock answers eth-max-priority-fee-per-gas))
       (check-equal? fee (list fallback-fee) name)
       (check-equal? calls (list asked asked-history) name)
-      (define-values (filled filled-calls) (run answers fill))
+      (define-values (filled filled-calls) (run-mock answers fill))
       (check-equal? (fee-fields (first filled)) fallback name)
       (check-equal? (fee-requests filled-calls) (list asked asked-history) name)))
 
@@ -90,19 +86,19 @@
       (define answers
         (hash-set (without-method history) "eth_maxPriorityFeePerGas" (failing (lambda () e))))
       (for ([ask (in-list (list eth-max-priority-fee-per-gas fill))])
-        (define-values (result calls) (run answers ask))
+        (define-values (result calls) (run-mock answers ask))
         (check-eq? result e)
         (check-equal? (fee-requests calls) (list asked)))))
 
   (test-case "P3: an answer that is not a quantity is malformed, not a missing method"
     (for ([bad (in-list (list 'null #f "zz" "0x" 5 '() (hasheq) (number->hex-string (expt 2 256))))])
       (define answers (hash-set (without-method history) "eth_maxPriorityFeePerGas" bad))
-      (define-values (filled calls) (run answers fill))
+      (define-values (filled calls) (run-mock answers fill))
       (check-equal? (exn-message filled)
                     (format "fill-transaction: malformed priority fee from the node: ~e" bad))
       (check-pred exn:fail:web3? filled)
       (check-equal? (fee-requests calls) (list asked))
-      (define-values (asked-fee asked-calls) (run answers eth-max-priority-fee-per-gas))
+      (define-values (asked-fee asked-calls) (run-mock answers eth-max-priority-fee-per-gas))
       (check-equal? (exn-message asked-fee)
                     (format "eth_maxPriorityFeePerGas: unexpected result ~e" bad))
       (check-equal? asked-calls (list asked))))
@@ -110,7 +106,7 @@
   (test-case "P4: every fill and send a signer signs falls back; one the node signs asks for no fee"
     (for-each-entry
      (lambda (name send _gas-keyword)
-       (define-values (result calls) (run (without-method history) (lambda () (send '()))))
+       (define-values (result calls) (run-mock (without-method history) (lambda () (send '()))))
        (when (exn? result) (raise result))
        (define filled (append (filter transaction? result) (raw-transactions calls)))
        (check-equal? (map fee-fields filled)
@@ -120,22 +116,33 @@
                      (if (null? filled) '() (list asked asked-history))
                      name))))
 
+  (test-case "P4: a send falls back on its own provider, not on the current one"
+    (define node (mock-provider (without-method history)))
+    (define other (mock-provider (without-method history)))
+    (parameterize ([current-provider other])
+      (check-equal? (eth-max-priority-fee-per-gas #:provider node) fallback-fee)
+      (for-each-entry
+       (lambda (_name send _gas-keyword)
+         (send (list '#:provider node)))))
+    (check-equal? (mock-provider-calls other) '())
+    (check-not-false (member asked-history (mock-provider-calls node))))
+
   (test-case "P5: a fill that has its priority fee, or takes none, asks for neither"
     (for ([fields (in-list '((#:max-priority-fee-per-gas 0)
                              (#:max-priority-fee-per-gas 5 #:max-fee-per-gas 9)
                              (#:gas-price 7)))])
       (define-values (_result calls)
-        (run (without-method history)
+        (run-mock (without-method history)
              (lambda () (call-with-fields fill-transaction fields signer0 anvil-bob))))
       (check-equal? (fee-requests calls) '() (format "~s" fields)))
-    (define-values (legacy calls) (run (without-method history #:block legacy-block) fill))
-    (check-equal? (fee-fields (first legacy)) (list 0 (* 2 gwei)))
+    (define-values (legacy calls) (run-mock (without-method history #:block legacy-block) fill))
+    (check-equal? (fee-fields (first legacy)) (list 0 (gwei->wei 2)))
     (check-equal? (fee-requests calls) '(("eth_gasPrice"))))
 
   (test-case "P5: a fee cap below the fee the history gives is refused, as below the node's"
     (define-values (e _calls)
-      (run (without-method history)
-           (lambda () (fill-transaction signer0 anvil-bob #:max-fee-per-gas gwei))))
+      (run-mock (without-method history)
+           (lambda () (fill-transaction signer0 anvil-bob #:max-fee-per-gas (gwei->wei 1)))))
     (check-pred exn:fail:web3:fill? e)
     (check-eq? (exn:fail:web3:fill-reason e) 'fee-cap)
     (check-equal? (exn-message e)
@@ -168,7 +175,7 @@
     (for* ([bad (in-list malformed-histories)]
            [row (in-list calls-of)])
       (match-define (list message ask) row)
-      (define-values (e calls) (run (without-method bad) ask))
+      (define-values (e calls) (run-mock (without-method bad) ask))
       (define name (format "~s ~s" message bad))
       (check-pred exn:fail:web3? e name)
       (check-regexp-match message (if (exn? e) (exn-message e) "no error") name)
@@ -190,33 +197,57 @@
     (for ([_ (in-range 1000)])
       (define key (pick prng '(oldestBlock baseFeePerGas gasUsedRatio reward reward reward)))
       (define bad (hash-set history key (random-json prng 3)))
-      (define-values (result _calls) (run (without-method bad) eth-max-priority-fee-per-gas))
+      (define-values (result _calls) (run-mock (without-method bad) eth-max-priority-fee-per-gas))
       (match result
-        [(list fee) (check-true (<= gwei fee (* 3/2 gwei)) (format "~s" bad))]
+        [(list fee) (check-true (<= (gwei->wei 1) fee (gwei->wei "1.5")) (format "~s" bad))]
         [e (check-pred exn:fail:web3? e (format "~s" bad))])))
 
   (test-case "P7: a node with neither method gives the fee history's own error"
     (for ([ask (in-list (list eth-max-priority-fee-per-gas fill))])
-      (define-values (e calls) (run (hash-remove (without-method history) "eth_feeHistory") ask))
+      (define-values (e calls) (run-mock (hash-remove (without-method history) "eth_feeHistory") ask))
       (check-pred exn:fail:web3:rpc? e)
       (check-equal? (exn-message e) "eth_feeHistory: Method not found")
       (check-equal? (exn:fail:web3:rpc-code e) -32601)
       (check-equal? (fee-requests calls) (list asked asked-history))))
 
-  (define (warnings thunk)
-    (define receiver (make-log-receiver (current-logger) 'debug 'web3))
-    (thunk)
+  (define (warnings thunk #:logger [logger (current-logger)])
+    (define receiver (make-log-receiver logger 'debug 'web3))
+    (parameterize ([current-logger logger])
+      (thunk))
     (let loop ()
       (match (sync/timeout 0 receiver)
         [#f '()]
         [(vector level message _data topic) (cons (list level message topic) (loop))])))
 
+  (define fell-back
+    '((warning "web3: eth_maxPriorityFeePerGas: Method not found; using eth_feeHistory" web3)))
+
   (test-case "P8: falling back logs one warning on the topic web3, and nothing else does"
-    (define fell-back
-      '((warning "web3: eth_maxPriorityFeePerGas: Method not found; using eth_feeHistory" web3)))
     (for ([ask (in-list (list eth-max-priority-fee-per-gas fill))])
-      (check-equal? (warnings (lambda () (run (without-method history) ask))) fell-back)
-      (check-equal? (warnings (lambda () (run (filling) ask))) '())))
+      (check-equal? (warnings (lambda () (run-mock (without-method history) ask))) fell-back)
+      (check-equal? (warnings (lambda () (run-mock (filling) ask))) '())))
+
+  (test-case "P8: the warning goes to the logger that is current when the send falls back"
+    (for ([ask (in-list (list eth-max-priority-fee-per-gas fill))])
+      (define own (make-logger))
+      (define (fall-back) (run-mock (without-method history) ask))
+      (check-equal? (warnings (lambda ()
+                                (check-equal? (warnings fall-back #:logger own) fell-back)))
+                    '())))
+
+  (test-case "P8: the warning has the first line of the node's message, up to 200 characters"
+    (define x300 (make-string 300 #\x))
+    (for ([message (in-list (list (string-append "refused\n" x300)
+                                  (string-append "refused\r\n" x300)
+                                  (string-append x300 "\nrefused")))]
+          [logged (in-list (list "refused" "refused" (make-string 174 #\x)))])
+      (define (refuse _params) (raise-rpc-error "eth_maxPriorityFeePerGas" -32601 message))
+      (define answers (hash-set (without-method history) "eth_maxPriorityFeePerGas" refuse))
+      (check-equal?
+       (warnings (lambda () (run-mock answers eth-max-priority-fee-per-gas)))
+       (list (list 'warning
+                   (format "web3: eth_maxPriorityFeePerGas: ~a; using eth_feeHistory" logged)
+                   'web3)))))
 
   (test-case "P9: a break ends the request for the fee history"
     (define asking (make-semaphore))
@@ -232,7 +263,8 @@
       (check-not-false (sync/timeout 20 (thread-dead-evt caller)))
       (kill-thread caller)))
 
-  (test-case "P10: eth-max-priority-fee-per-gas takes #:provider and nothing else"
+  (test-case "P10: eth-max-priority-fee-per-gas has its own name, and takes only #:provider"
+    (check-eq? (object-name eth-max-priority-fee-per-gas) 'eth-max-priority-fee-per-gas)
     (check-blames-here (eth-max-priority-fee-per-gas #:provider 5))
     (check-blames-here (eth-max-priority-fee-per-gas anvil-alice))
     (check-blames-here (eth-max-priority-fee-per-gas #:block "latest"))

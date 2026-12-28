@@ -46,7 +46,8 @@
          "private/who.rkt"
          "rpc.rkt"
          (only-in "typed-data.rkt" typed-data->jsexpr)
-         (only-in (submod "typed-data.rkt" internal) typed-data/c))
+         (only-in (submod "typed-data.rkt" internal) typed-data/c)
+         (only-in "units.rkt" gwei->wei))
 
 (provide (all-from-out "eth/block.rkt"
                        "eth/log.rkt"
@@ -264,13 +265,11 @@
 (define-jsonrpc-endpoint eth_getFilterLogs (-> hex-string? objects/c))
 (define-jsonrpc-endpoint eth_uninstallFilter (-> hex-string? boolean?))
 
-(define-logger web3)
-
 (define history-blocks 10)
 (define history-newest "pending")
 (define history-percentiles '(5.0))
-(define least-history-fee 1000000000)
-(define most-history-fee 1500000000)
+(define least-history-fee (gwei->wei 1))
+(define most-history-fee (gwei->wei "1.5"))
 
 (define (average-reward history)
   (match (filter positive? (append* (fee-history-reward history)))
@@ -286,20 +285,32 @@
     (jsexpr->fee-history-of who raw history-blocks history-newest history-percentiles))
   (max least-history-fee (min most-history-fee (average-reward history))))
 
+(define (first-line text)
+  (match text
+    [(pregexp #px"^[^\r\n]{0,200}" (list line)) line]))
+
+(define (warn-of-fallback e)
+  (define logger (current-logger))
+  (when (log-level? logger 'warning 'web3)
+    (log-message logger 'warning 'web3
+                 (format "~a; using eth_feeHistory" (first-line (exn-message e))))))
+
 ;; The history is requested outside the handler: with-handlers runs its handlers with breaks
 ;; disabled, so a break could not end the request.
 (define (call-with-priority-fee-fallback who provider ask)
   (match (with-handlers ([exn:fail:web3:rpc? values]) (ask))
     [(? exn? e)
-     (log-web3-warning "~a; using eth_feeHistory" (exn-message e))
+     (warn-of-fallback e)
      (history-priority-fee who provider)]
     [fee fee]))
 
-(define (max-priority-fee #:provider [provider (current-provider)])
-  (call-with-priority-fee-fallback
-   "eth_feeHistory"
-   provider
-   (lambda () (eth-max-priority-fee-per-gas #:provider provider))))
+(define max-priority-fee
+  (procedure-rename (lambda (#:provider [provider (current-provider)])
+                      (call-with-priority-fee-fallback
+                       "eth_feeHistory"
+                       provider
+                       (lambda () (eth-max-priority-fee-per-gas #:provider provider))))
+                    'eth-max-priority-fee-per-gas))
 
 (define receipt-poll-interval 0.002)
 (define current-receipt-sleep (make-parameter sleep))
