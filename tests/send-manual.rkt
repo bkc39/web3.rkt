@@ -2,7 +2,7 @@
 
 (module+ test
   (require (only-in racket/match match-define)
-           (only-in racket/string string-split)
+           (only-in racket/string string-contains? string-normalize-spaces string-split)
            rackunit
            (only-in web3/private/send fill-reasons)
            "helpers/manual.rkt")
@@ -63,6 +63,16 @@
                               "node:8545 ended"))
        (value ,sent-hash))))
 
+  (define claims
+    '("An estimate is the gas limit the transaction would need now"
+      "Ethereum charges for the gas a transaction uses, not for its gas limit"
+      "spends all the gas it is given, as one that halts does"
+      "A chain that charges for the gas limit charges for the margin."
+      "needs a smaller @racket[gas-margin], or 0."
+      "the gas is estimated first, so a transaction that would revert raises"
+      "an estimate of the transfer's gas and the fees."
+      "Ethereum charges for the gas used, not for the limit"))
+
   (test-case "M1: the manual's sending examples give what the manual shows"
     (check-manual-examples 'send-eval expectations))
 
@@ -73,4 +83,13 @@
     (check-equal? (sort (map (lambda (s) (string->symbol (substring s 1)))
                              (string-split documented))
                         symbol<?)
-                  (sort fill-reasons symbol<?))))
+                  (sort fill-reasons symbol<?)))
+
+  (test-case "M3: the manual says what an estimate is and what a margin costs"
+    (define manual (string-normalize-spaces (manual-text)))
+    (for ([claim (in-list claims)])
+      (check-true (string-contains? manual claim) claim))
+    (for ([falsehood (in-list '("An estimate is the gas the transaction would use"
+                                "Gas that is not used is not paid for"
+                                "needs a @racket[gas-margin] of 0"))])
+      (check-false (string-contains? manual falsehood) falsehood))))

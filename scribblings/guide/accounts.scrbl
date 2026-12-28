@@ -57,10 +57,11 @@ given, web3 sets it to twice the latest base fee plus the priority fee, so the t
 accepted if the base fee rises, up to about double.
 
 @racket[fill-transaction] gives the transaction such a send would sign, and signs and sends
-nothing.  The node supplied its chain id, alice's nonce, an estimate of the gas the transfer
-uses, 21,000, and the fees.  To the estimate web3 adds a margin of 100,000, since a transaction can
-need more gas by the time it is mined.  Gas that is not used is not paid for, but alice must hold
-enough to pay for it all.  @racket[#:gas-margin] sets the margin, and 0 removes it.
+nothing.  The node supplied its chain id, alice's nonce, an estimate of the transfer's gas and the
+fees.  To the estimate, 21,000, web3 adds a margin of 100,000, since a transaction can need more gas
+by the time it is mined.  Ethereum charges for the gas used, not for the limit, though a transaction
+that halts uses it all, and alice must hold enough to pay for the limit.  @racket[#:gas-margin] sets
+the margin, and 0 removes it.
 
 @examples[#:eval ev
           #:label #f

@@ -26,13 +26,17 @@ contract).  It has the fields given; each field given as @racket[#f] comes from 
 The node is always asked for its chain id.  A @racket[chain-id] other than the node's raises
 @racket[exn:fail:web3:fill].
 
-An estimate is the gas the transaction would use now; once the chain has changed it may use more.
-@racket[gas-margin] allows for that.  It is added up to a gas limit of 16,777,216, the most
-EIP-7825 allows a transaction; an estimate of that or more is the gas limit as it is.  A
-@racket[gas-limit] given is kept, with no margin.  Gas that is not used is not paid for, but a node
-takes a transaction only when the sender holds the gas limit times the fee cap, or gas price, and
-@racket[value]: a send of nearly a whole balance needs a @racket[gas-margin] of 0.  So does one whose
-gas limit would pass its block's, which the node refuses.
+An estimate is the gas limit the transaction would need now; once the chain has changed it may need
+more.  @racket[gas-margin] allows for that.  With the margin the gas limit is at most 16,777,216,
+the most EIP-7825 allows a transaction; an estimate of that or more is the gas limit as it is.  A
+@racket[gas-limit] given is kept, with no margin.
+
+Ethereum charges for the gas a transaction uses, not for its gas limit, so the margin costs nothing
+unless the transaction, or a call it makes, spends all the gas it is given, as one that halts does.
+A chain that charges for the gas limit charges for the margin.  A node takes a transaction only when
+the sender holds the gas limit times the fee cap, or gas price, and @racket[value], and only when
+the gas limit is at most its block's: a send of nearly a whole balance, or to a chain with small
+blocks, needs a smaller @racket[gas-margin], or 0.
 
 The type is @racket[type] when given, else the one the fee fields given allow.  When those allow
 type 2 and another, the latest block decides: 2 when it has a base fee, else 0, or 1 with an

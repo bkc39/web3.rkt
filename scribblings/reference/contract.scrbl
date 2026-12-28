@@ -80,10 +80,10 @@ returns its receipt once mined.  Outputs in
 @racket[function] may be a name, resolved by its number of arguments, and
 the instance's ABI errors, provider and sender are the defaults; names,
 signatures and @racket[value] are checked as for @racket[contract-call].
-Without @racket[gas] the gas is estimated first, and @racket[gas-margin] added to the estimate as
-by @racket[fill-transaction], so a transaction that would revert raises
+Without @racket[gas] the gas is estimated first, so a transaction that would revert raises
 @racket[exn:fail:web3:rpc:revert] and is not sent, and one that would halt raises
-@racket[exn:fail:web3:rpc], whose halt @racket[exn->halt] reads.  A transaction mined with
+@racket[exn:fail:web3:rpc], whose halt @racket[exn->halt] reads.  @racket[gas-margin] is added to
+the estimate as by @racket[fill-transaction].  A transaction mined with
 status 0 raises @racket[exn:fail:web3:transaction], with the revert or the halt its replay
 ended in.  A malformed or zero
 estimate raises @racket[exn:fail:web3] and nothing is sent.
