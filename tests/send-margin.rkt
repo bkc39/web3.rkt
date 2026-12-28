@@ -124,7 +124,7 @@
                        (format "~a ~a" name margin))))))
 
   (define edges
-    (list 1 21000 (- cap default-margin 1) (- cap default-margin) (- cap default-margin -1)
+    (list 1 21000 (sub1 (- cap default-margin)) (- cap default-margin) (add1 (- cap default-margin))
           (sub1 cap) cap (add1 cap) (sub1 u64-max) u64-max))
   (define margins (list 0 1 (sub1 default-margin) default-margin cap u64-max))
 

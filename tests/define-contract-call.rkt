@@ -367,9 +367,11 @@
       (exn-message e))
     (check-equal? (margin-refusal vault-mix)
                   "vault-mix: mix is called, not sent; #:gas-margin is not allowed")
-    (for ([only-calls (in-list (list vault-peek vault-mix/call))])
+    (for ([only-calls (in-list (list vault-peek vault-mix/call))]
+          [name (in-list '("vault-peek" "vault-mix/call"))])
       (check-regexp-match
-       #rx"^vault-[a-z/]+: contract violation\n.*unexpected keyword argument #:gas-margin"
+       (regexp (string-append "^" name ": contract violation\n.*"
+                              "unexpected keyword argument #:gas-margin"))
        (margin-refusal only-calls))))
 
   (test-case "bad values given to a call procedure blame the module applying it"
