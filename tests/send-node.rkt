@@ -8,8 +8,8 @@
            rackunit
            (only-in libsecp256k1 integer->secret-key)
            web3
+           (only-in web3/private/fill [fill-transaction unchecked-fill])
            (only-in web3/private/send
-                    [fill-transaction unchecked-fill]
                     [send-transaction unchecked-send]
                     [send-transaction/receipt unchecked-send/receipt])
            "helpers/mock.rkt"

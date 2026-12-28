@@ -4,7 +4,7 @@
   (require (only-in racket/match match-define)
            (only-in racket/string string-contains? string-normalize-spaces string-split)
            rackunit
-           (only-in web3/private/send fill-reasons)
+           (only-in web3/private/fill fill-reasons)
            "helpers/manual.rkt")
 
   (define sent-hash "0x160f33532ea19ed394a539d14f3283627485718a567e5bb25a3cae976b5de2b9")

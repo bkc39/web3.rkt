@@ -7,21 +7,20 @@
          (only-in "private/contracts.rkt" from/c sender/c)
          (only-in "private/eth-params.rkt" block-param/c block-param->string)
          "private/exn.rkt"
+         (only-in "private/fill-keywords.rkt" define/filling filling-> sending->)
+         (only-in "private/fill.rkt"
+                  current-gas-price-strategy
+                  fill-transaction
+                  node-gas-estimate
+                  rpc-gas-price-strategy)
          (only-in "private/opaque.rkt" opaque-> opaque/c)
          (only-in "private/send.rkt"
                   call-order
                   call-transaction
-                  current-gas-price-strategy
-                  define/filling
-                  fill-transaction
-                  filling->
-                  node-gas-estimate
-                  rpc-gas-price-strategy
                   send-signed-transaction
                   send-signed-transaction/receipt
                   send-transaction
-                  send-transaction/receipt
-                  sending->)
+                  send-transaction/receipt)
          (only-in (submod "signer.rkt" internal) signer/c)
          (only-in "rpc.rkt" rpc-call)
          (only-in "transaction.rkt" transaction? uint256/c)

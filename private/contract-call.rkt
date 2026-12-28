@@ -8,7 +8,9 @@
          (only-in "../eth/receipt.rkt" receipt-contract-address)
          "../rpc.rkt"
          "exn.rkt"
-         "send.rkt"
+         (only-in "fill-keywords.rkt" default-gas-margin)
+         (only-in "fill.rkt" call-object call-raising-reverts estimate-gas sender-address)
+         (only-in "send.rkt" receipt-timeout submit)
          (only-in "signer.rkt" signer?))
 
 (provide call-function
