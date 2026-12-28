@@ -52,6 +52,7 @@
          send-transaction
          send-transaction/receipt
          sender-address
+         sending->
          submit)
 
 (define receipt-timeout (make-parameter 30.0))
@@ -126,6 +127,14 @@
   #:options
   ([#:errors errors errors/c '()]
    [#:provider provider provider/c (current-provider)]))
+
+(define-syntax-parse-rule (define/sending (name:id who:id from:id to:id order:id margin:id)
+                            body:expr ...+)
+  (define/filling (name who from to order #:gas-margin [margin default-gas-margin])
+    body ...))
+
+(define-syntax-parse-rule (sending-> first/c:expr result/c:expr)
+  (filling-> first/c [#:gas-margin uint64/c] result/c))
 
 (define (raise-fill who reason fmt . args)
   (raise (exn:fail:web3:fill
@@ -422,16 +431,14 @@
           (settle who tx-hash stx (replay-object stx) (fill-order-errors order)
                   (fill-order-provider order) creates?)))
 
-(define/filling (fill-transaction who from to order #:gas-margin [margin default-gas-margin])
+(define/sending (fill-transaction who from to order margin)
   (define-values (_address tx) (fill who from to order margin))
   tx)
 
-(define/filling (send-signed-transaction who signer to order
-                                         #:gas-margin [margin default-gas-margin])
+(define/sending (send-signed-transaction who signer to order margin)
   (signed-transaction-hash (send-raw who signer to order margin)))
 
-(define/filling (send-signed-transaction/receipt who signer to order
-                                                 #:gas-margin [margin default-gas-margin])
+(define/sending (send-signed-transaction/receipt who signer to order margin)
   (define-values (_tx-hash receipt) (send-raw/receipt who signer to order margin))
   receipt)
 
@@ -487,15 +494,14 @@
           (settle who tx-hash #f (order->call-object order address to gas)
                   (fill-order-errors order) (fill-order-provider order) creates?)))
 
-(define/filling (send-transaction who sender to order #:gas-margin [margin default-gas-margin])
+(define/sending (send-transaction who sender to order margin)
   (define-values (tx-hash _gas)
     (if (signer? sender)
         (values (signed-transaction-hash (send-raw who sender to order margin)) #f)
         (send-from-node who sender to order margin)))
   tx-hash)
 
-(define/filling (send-transaction/receipt who sender to order
-                                          #:gas-margin [margin default-gas-margin])
+(define/sending (send-transaction/receipt who sender to order margin)
   (define-values (_tx-hash receipt)
     (if (signer? sender)
         (send-raw/receipt who sender to order margin)
