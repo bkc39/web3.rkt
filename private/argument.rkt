@@ -277,9 +277,9 @@
 
 ;; The object-name of a caller's procedure may be #f, as an evaluated lambda's is, or any value.
 (define (wrapper-like f call)
-  (define wrapper (make-keyword-procedure call (lambda args (apply call '() '() args))))
   (define name (object-name f))
-  (if (symbol? name) (procedure-rename wrapper name) wrapper))
+  (procedure-rename (make-keyword-procedure call (lambda args (apply call '() '() args)))
+                    (if (symbol? name) name 'unnamed)))
 
 ;; A procedure under this contract refuses what call-refusal does, naming no argument.  Its own
 ;; arity is hidden (procedure-arity answers at least 0): restoring it would have Racket check a call

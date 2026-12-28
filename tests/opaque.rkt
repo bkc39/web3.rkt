@@ -151,6 +151,7 @@
            [f (in-list (list nameless (named (lambda (x) x) secret-text)))])
       (define wrapped (wrap arrow f))
       (check-equal? (wrapped 1) 1)
+      (check-equal? (object-name wrapped) 'unnamed)
       (check-false (string-contains? (format "~s" wrapped) secret-text))
       (define e (refusal (lambda () (wrapped 1 1))))
       (check-refusal e 'caller "1 argument" "2 arguments")
