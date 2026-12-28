@@ -86,26 +86,29 @@ each field the node fills comes from.
 
 @section[#:tag "guide-fees"]{Choosing the Fees}
 
-The node suggests the priority fee.  When it cannot, web3 takes an average of what recent blocks
-were paid, between 1 and 1.5 gwei.
+The node suggests the priority fee.  When it cannot, web3 averages the priority fees paid in recent
+blocks and keeps the result between 1 and 1.5 gwei.
 
-A program can choose its own.  @racket[eth-fee-history] gives what recent blocks were paid, and
-here the priority fee is the largest of the medians of the last five.
+A program can choose its own fee.  @racket[eth-fee-history] gives what was paid in recent blocks,
+and here the priority fee is the largest of the medians of the last five blocks.
 
 @examples[#:eval ev
           #:label #f
           (define (recent-fee)
             (define history (eth-fee-history 5 "latest" '(50)))
-            (apply max (map car (fee-history-reward history))))
+            (apply max (append* (fee-history-reward history))))
           (define chosen
             (fill-transaction alice bob #:value (ether->wei 1)
                               #:max-priority-fee-per-gas (recent-fee)))
           (wei->string (transaction-max-priority-fee-per-gas chosen) 'gwei)]
 
-A legacy transaction pays one gas price instead of the two fees, and some chains take no other.
-@racket[current-gas-price-strategy] is a procedure that gives that price for every transaction the
-program sends, to contracts too.  @racket[rpc-gas-price-strategy] gives the node's price, and this
-one adds a tenth.
+A legacy transaction pays one gas price instead of the two fees, and some chains take no other.  It
+pays its whole gas price even when the base fee is far below it, so prefer the two fees on a chain
+with base fees.
+
+@racket[current-gas-price-strategy] is a procedure that gives the gas price of every transaction the
+program sends, to contracts too.  @racket[rpc-gas-price-strategy] gives the node's price, and the
+strategy below pays a tenth more.
 
 @examples[#:eval ev
           #:label #f
@@ -116,9 +119,6 @@ one adds a tenth.
               (fill-transaction alice bob #:value (ether->wei 1))))
           (transaction-type legacy)
           (wei->string (transaction-gas-price legacy) 'gwei)]
-
-A legacy transaction pays its whole gas price even when the base fee is far below it, so use one
-only on a chain without base fees.
 
 @section[#:tag "guide-signer-contracts"]{Contracts from a Signer}
 

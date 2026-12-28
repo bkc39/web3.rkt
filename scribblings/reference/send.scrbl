@@ -119,11 +119,11 @@ with @tt{eth_signTransaction}, and the transaction is sent raw.
 From an address, an account the node holds, the transaction to @racket[to] (@racket[#f] creates a
 contract) is signed and sent by the node with @tt{eth_sendTransaction}, returning its hash, or with
 @racket[send-transaction/receipt] its receipt once mined.  The fields given are sent, with
-@racket[from] and @racket[to] checksummed; a nonce and fees not given are left to the node, unless
-@racket[current-gas-price-strategy] gives a gas price.  When @racket[type], or the fee fields given,
-make the transaction type 0 or 1, as for @racket[fill-transaction], a gas price not given is the
-strategy's, or @tt{eth_gasPrice}, and type 1 sends an empty access list when none is given, so the
-node sends that type.  A
+@racket[from] and @racket[to] checksummed.  A nonce not given is left to the node, and so are fees
+not given, unless @racket[current-gas-price-strategy] gives a gas price.  When @racket[type], or
+the fee fields given, make the transaction type 0 or 1, as for @racket[fill-transaction], a gas
+price not given is the strategy's, or @tt{eth_gasPrice}, and type 1 sends an empty access list when
+none is given, so the node sends that type.  A
 @racket[gas-limit] not given is @tt{eth_estimateGas} of the transaction without its type, nonce and
 fees, with @racket[gas-margin] added, as for @racket[fill-transaction]; an estimate that reverts
 raises @racket[exn:fail:web3:rpc:revert], decoded against @racket[errors].  The node is asked for its
@@ -147,20 +147,21 @@ fees.
 @defparam[current-gas-price-strategy strategy (or/c #f (-> hash? (or/c #f uint256/c)))
           #:value #f]{
 A procedure that gives the gas price, in wei, of each transaction filled or sent, those of
-contracts included.  Such a transaction is type 0, or type 1 with an access list.  With
-@racket[#f], or when the procedure gives @racket[#f], the fees are filled as
+contracts included.  Such a transaction is type 0, or type 1 with an access list or @racket[#:type]
+1.  With @racket[#f], or when the procedure gives @racket[#f], the fees are filled as
 @racket[fill-transaction] and @racket[send-transaction] say.
 
 The procedure takes the transaction's fields as given, in the object @racket[call-transaction]
 sends.  It is called once for a transaction, before its gas is estimated, with
-@racket[current-provider] set to the send's provider.  An exception it raises ends the send.
+@racket[current-provider] set to the send's provider and no strategy set, so a fill or send inside
+it is filled as without one.  An exception it raises ends the send.
 
 It is not called for a transaction given @racket[#:gas-price], @racket[#:max-fee-per-gas],
 @racket[#:max-priority-fee-per-gas] or @racket[#:type] 2, nor for calls and estimates.
 
 A transaction of type 0 or 1 pays the whole of its gas price.  One of type 2 pays the base fee and
 the priority fee, which may be less than its fee cap, so on a chain with base fees give
-@racket[#:max-priority-fee-per-gas] instead.
+@racket[#:max-priority-fee-per-gas] rather than set a strategy.
 
 @examples[#:eval send-eval
           (define (ten-gwei tx) (gwei->wei 10))

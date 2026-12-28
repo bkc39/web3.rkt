@@ -58,11 +58,10 @@ the node reports it, a decimal string.}
 @defproc[(eth-max-priority-fee-per-gas [#:provider provider (or/c #f provider?)
                                                    (current-provider)])
          exact-nonnegative-integer?]{
-The priority fee the node suggests, in wei: @tt{eth_maxPriorityFeePerGas}.  Some nodes do not have
-that method.  When the node answers it with a JSON-RPC error, a second request,
-@racket[(eth-fee-history 10 "pending" '(5.0))], gives the fee: the average of the rewards that are
-not 0, to the nearest wei, but at least 1 gwei and at most 1.5 gwei.  A warning, on the topic
-@racket['web3] of the current logger, says so.
+The priority fee the node suggests, in wei: @tt{eth_maxPriorityFeePerGas}.  When the node answers
+that method with a JSON-RPC error, a second request, @racket[(eth-fee-history 10 "pending" '(5.0))],
+gives the fee: the average of the rewards that are not 0, to the nearest wei, but at least 1 gwei
+and at most 1.5 gwei.  A warning, on the topic @racket['web3] of the current logger, says so.
 
 @examples[#:eval eth-eval
           (define without-method

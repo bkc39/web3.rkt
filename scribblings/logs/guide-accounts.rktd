@@ -36,7 +36,7 @@
  "")
 ((define (recent-fee)
    (define history (eth-fee-history 5 "latest" '(50)))
-   (apply max (map car (fee-history-reward history))))
+   (apply max (append* (fee-history-reward history))))
  (values "")
  ""
  "")
