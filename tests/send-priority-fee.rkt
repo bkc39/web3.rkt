@@ -133,7 +133,7 @@
                              (#:gas-price 7)))])
       (define-values (_result calls)
         (run-mock (without-method history)
-             (lambda () (call-with-fields fill-transaction fields signer0 anvil-bob))))
+                  (lambda () (call-with-fields fill-transaction fields signer0 anvil-bob))))
       (check-equal? (fee-requests calls) '() (format "~s" fields)))
     (define-values (legacy calls) (run-mock (without-method history #:block legacy-block) fill))
     (check-equal? (fee-fields (first legacy)) (list 0 (gwei->wei 2)))
@@ -142,7 +142,7 @@
   (test-case "P5: a fee cap below the fee the history gives is refused, as below the node's"
     (define-values (e _calls)
       (run-mock (without-method history)
-           (lambda () (fill-transaction signer0 anvil-bob #:max-fee-per-gas (gwei->wei 1)))))
+                (lambda () (fill-transaction signer0 anvil-bob #:max-fee-per-gas (gwei->wei 1)))))
     (check-pred exn:fail:web3:fill? e)
     (check-eq? (exn:fail:web3:fill-reason e) 'fee-cap)
     (check-equal? (exn-message e)
