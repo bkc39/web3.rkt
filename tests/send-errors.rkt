@@ -154,7 +154,7 @@
         (run procedure (filling #:raw (lambda (_params) (raise refusal))) '()))
       (check-eq? e refusal message)))
 
-  (define transfer `(#:value ,(ether->wei "1.5")))
+  (define transfer `(#:value ,(ether->wei "1.5") #:gas-margin 0))
 
   (test-case "F13: an answer other than the transaction's hash is :sent"
     (for ([procedure (in-list senders)])

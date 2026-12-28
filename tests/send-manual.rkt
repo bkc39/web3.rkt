@@ -7,7 +7,7 @@
            (only-in web3/private/send fill-reasons)
            "helpers/manual.rkt")
 
-  (define sent-hash "0x353911be23e52e6b62f32b2323be63d06541c4ab17382cde9ff87b3174c3c9f6")
+  (define sent-hash "0x160f33532ea19ed394a539d14f3283627485718a567e5bb25a3cae976b5de2b9")
 
   (define expectations
     `(((void)
@@ -38,7 +38,7 @@
                         (to . "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
                         (data . "0x")
                         (value . "0x14d1120d7b160000")
-                        (gas . "0x5208"))))))
+                        (gas . "0x1d8a8"))))))
       ((void)
        (value ,(bytes-append (make-bytes 31 0) #"\52"))
        (value (("eth_call"

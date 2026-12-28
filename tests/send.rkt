@@ -28,7 +28,8 @@
 
   (test-case "F1: a send with a base fee is type 2, filled from five requests, and sent raw"
     (define-values (result calls)
-      (filled (filling) `(#:value ,one-and-a-half) #:procedure send-signed-transaction))
+      (filled (filling) `(#:value ,one-and-a-half #:gas-margin 0)
+              #:procedure send-signed-transaction))
     (check-equal? result (list eip1559-hash))
     (check-equal? calls
                   `(("eth_chainId")
@@ -40,7 +41,7 @@
 
   (test-case "F2: without a base fee the send is legacy at the node's gas price"
     (define-values (result calls)
-      (filled (filling #:block legacy-block) `(#:value ,one-and-a-half)
+      (filled (filling #:block legacy-block) `(#:value ,one-and-a-half #:gas-margin 0)
               #:procedure send-signed-transaction))
     (check-equal? result (list legacy-hash))
     (check-equal? calls
@@ -149,7 +150,7 @@
                    #:count (number->hex-string tx-count)
                    #:estimate (number->hex-string estimate)))
         (define name (format "~s" (list base priority gas-price tx-count estimate legacy?)))
-        (define-values (result _calls) (filled handler '()))
+        (define-values (result _calls) (filled handler '(#:gas-margin 0)))
         (define cap (+ (* 2 base) priority))
         (cond
           [(and (not legacy?) (>= cap (expt 2 256)))
@@ -211,11 +212,13 @@
 
   (test-case "F17: /receipt waits for the receipt, and replays a failed transaction"
     (define-values (result calls)
-      (filled (filling) `(#:value ,one-and-a-half) #:procedure send-signed-transaction/receipt))
+      (filled (filling) `(#:value ,one-and-a-half #:gas-margin 0)
+              #:procedure send-signed-transaction/receipt))
     (check-equal? (receipt->jsexpr (first result)) (hash-set mined 'transactionHash eip1559-hash))
     (check-equal? (last calls) (list "eth_getTransactionReceipt" eip1559-hash))
     (check-equal? (drop-right calls 1)
-                  (filled-calls `(#:value ,one-and-a-half) #:procedure send-signed-transaction))
+                  (filled-calls `(#:value ,one-and-a-half #:gas-margin 0)
+                                #:procedure send-signed-transaction))
     (define-values (failure failure-calls)
       (filled (filling #:receipt failed #:replay (reverting "eth_call"))
               `(#:value ,one-and-a-half #:errors (,insufficient-balance))
@@ -223,7 +226,7 @@
     (check-pred exn:fail:web3:transaction? failure)
     (check-equal? (abi-revert-arguments (exn:fail:web3:transaction-revert failure)) '(0 5000))
     (check-equal? (last failure-calls)
-                  `("eth_call" ,(hash-set transfer-estimate 'gas "0x5208") "0x5"))
+                  `("eth_call" ,(hash-set transfer-estimate 'gas "0x1d8a8") "0x5"))
     (define-values (lost _lost-calls)
       (parameterize ([receipt-timeout 0.05])
         (filled (filling #:receipt 'null) '() #:procedure send-signed-transaction/receipt)))

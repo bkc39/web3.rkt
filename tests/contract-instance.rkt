@@ -76,7 +76,7 @@
                                                                #:from anvil-alice)))
                   (list (list (jsexpr->receipt mined))
                         (list (list "eth_estimateGas" transfer-tx)
-                              (list "eth_sendTransaction" (hash-set transfer-tx 'gas "0x5208"))
+                              (list "eth_sendTransaction" (hash-set transfer-tx 'gas "0x1d8a8"))
                               (list "eth_getTransactionReceipt" tx-hash))))
     (check-equal? (traffic (sending) (lambda () (contract-estimate-gas instance 'transfer anvil-bob 10
                                                                        #:from anvil-alice)))
@@ -135,6 +135,7 @@
                     (traffic handler (lambda ()
                                        (contract-send instance 'transfer anvil-bob 1
                                                       #:from (current-account) #:value 0 #:gas #f
+                                                      #:gas-margin 100000
                                                       #:errors '() #:provider (current-provider)))))))
 
   (test-case "an instance decodes reverts with its ABI's errors"

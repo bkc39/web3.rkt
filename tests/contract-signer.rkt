@@ -46,7 +46,7 @@
     (match-define (list tx) (raw-transactions calls))
     (check-equal? (list (transaction-to tx) (bytes->hex-string (transaction-data tx))
                         (transaction-value tx) (transaction-gas-limit tx))
-                  (list token transfer-data 0 21000)))
+                  (list token transfer-data 0 121000)))
 
   (define entry-points
     `((contract-send
@@ -164,7 +164,7 @@
       (check-pred exn:fail:web3:transaction? failure)
       (check-equal? (abi-revert-arguments (exn:fail:web3:transaction-revert failure)) '(0 5000))
       (check-equal? (last failure-calls)
-                    `("eth_call" ,(hash-set transfer-tx 'gas "0x5208") "0x5"))
+                    `("eth_call" ,(hash-set transfer-tx 'gas "0x1d8a8") "0x5"))
       (define-values (refused _refused-calls)
         (run-mock (filling #:raw (reverting "eth_sendRawTransaction")) send))
       (check-pred exn:fail:web3:rpc:revert? refused)
@@ -263,7 +263,7 @@
         (when (exn? e)
           (check-no-leak (exn-message e) (format "~a" (first row)))))))
 
-  (test-case "K12, K13: bound keywords are unchanged, and an instance keeps its signer"
-    (check-equal? all-keywords '(#:from #:value #:block #:gas #:errors #:provider))
+  (test-case "K12, K13: bound keywords are a contract send's and a call's, and an instance keeps its signer"
+    (check-equal? all-keywords '(#:from #:value #:block #:gas #:gas-margin #:errors #:provider))
     (check-eq? (contract-instance-from (contract-instance token-abi token #:from signer0))
                signer0)))

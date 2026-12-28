@@ -26,7 +26,7 @@
   (define send-rows
     `(((#:value 5) ,anvil-bob
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x") (value . "0x5")
-               (gas . "0x5208"))
+               (gas . "0x1d8a8"))
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x") (value . "0x5"))
        ("eth_estimateGas" "eth_sendTransaction"))
       ((#:gas-limit 30000) ,(string-downcase anvil-bob)
@@ -40,11 +40,11 @@
        ("eth_chainId" "eth_sendTransaction"))
       ((#:access-list ()) ,anvil-bob
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x") (accessList . ())
-               (gas . "0x5208"))
+               (gas . "0x1d8a8"))
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x"))
        ("eth_estimateGas" "eth_sendTransaction"))
       ((#:data #"\x60\x80") #f
-       #hasheq((from . ,anvil-alice) (data . "0x6080") (gas . "0x5208"))
+       #hasheq((from . ,anvil-alice) (data . "0x6080") (gas . "0x1d8a8"))
        #hasheq((from . ,anvil-alice) (data . "0x6080"))
        ("eth_estimateGas" "eth_sendTransaction"))
       ((#:type 0 #:nonce 0 #:gas-price 7 #:gas-limit 21000) ,anvil-bob
@@ -59,37 +59,37 @@
        ("eth_gasPrice" "eth_sendTransaction"))
       ((#:type 0 #:nonce 0) ,anvil-bob
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x") (type . "0x0")
-               (nonce . "0x0") (gasPrice . "0x9") (gas . "0x5208"))
+               (nonce . "0x0") (gasPrice . "0x9") (gas . "0x1d8a8"))
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x"))
        ("eth_gasPrice" "eth_estimateGas" "eth_sendTransaction"))
       ((#:type 1) ,anvil-bob
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x") (type . "0x1")
-               (gasPrice . "0x9") (accessList . ()) (gas . "0x5208"))
+               (gasPrice . "0x9") (accessList . ()) (gas . "0x1d8a8"))
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x"))
        ("eth_gasPrice" "eth_estimateGas" "eth_sendTransaction"))
       ((#:gas-price 7) ,anvil-bob
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x") (gasPrice . "0x7")
-               (gas . "0x5208"))
+               (gas . "0x1d8a8"))
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x"))
        ("eth_estimateGas" "eth_sendTransaction"))
       ((#:gas-price 7 #:access-list ()) ,anvil-bob
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x") (gasPrice . "0x7")
-               (accessList . ()) (gas . "0x5208"))
+               (accessList . ()) (gas . "0x1d8a8"))
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x"))
        ("eth_estimateGas" "eth_sendTransaction"))
       ((#:type 2) ,anvil-bob
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x") (type . "0x2")
-               (gas . "0x5208"))
+               (gas . "0x1d8a8"))
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x"))
        ("eth_estimateGas" "eth_sendTransaction"))
       ((#:max-priority-fee-per-gas 2 #:value 5) ,anvil-bob
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x") (value . "0x5")
-               (maxPriorityFeePerGas . "0x2") (gas . "0x5208"))
+               (maxPriorityFeePerGas . "0x2") (gas . "0x1d8a8"))
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x") (value . "0x5"))
        ("eth_estimateGas" "eth_sendTransaction"))
       ((#:max-fee-per-gas 9) ,anvil-bob
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x") (maxFeePerGas . "0x9")
-               (gas . "0x5208"))
+               (gas . "0x1d8a8"))
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x"))
        ("eth_estimateGas" "eth_sendTransaction"))
       ((#:nonce 3 #:type 2 #:max-priority-fee-per-gas 1 #:max-fee-per-gas 2 #:data #"\1\2"
@@ -97,7 +97,7 @@
        ,anvil-bob
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x0102") (nonce . "0x3")
                (type . "0x2") (maxPriorityFeePerGas . "0x1") (maxFeePerGas . "0x2")
-               (accessList . ,carol-access-list) (gas . "0x5208"))
+               (accessList . ,carol-access-list) (gas . "0x1d8a8"))
        #hasheq((from . ,anvil-alice) (to . ,anvil-bob) (data . "0x0102")
                (accessList . ,carol-access-list))
        ("eth_estimateGas" "eth_sendTransaction"))))
@@ -206,7 +206,7 @@
     (check-equal? (abi-revert-arguments (exn:fail:web3:transaction-revert e)) '(0 5000))
     (check-equal? (params-of calls "eth_call")
                   (list (list (hasheq 'from anvil-alice 'to anvil-bob 'data "0x" 'value "0x5"
-                                      'gas "0x5208")
+                                      'gas "0x1d8a8")
                               "0x5"))))
 
   (test-case "S7: every request goes to #:provider, never to current-provider"

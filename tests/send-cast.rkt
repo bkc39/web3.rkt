@@ -82,10 +82,10 @@
         (check-equal? (hash-ref json 'hash) tx-hash name))))
 
   (define (check-cast-estimates url)
-    (test-case "C2: the gas limit filled is cast's estimate"
+    (test-case "C2: the gas limit filled with a margin of 0 is cast's estimate"
       (for ([value (list 0 1 (ether->wei 1) 0 (gwei->wei 3))]
             [to (list (fresh-address) anvil-bob (fresh-address) anvil-bob (fresh-address))])
-        (define tx (fill-transaction signer to #:value value))
+        (define tx (fill-transaction signer to #:value value #:gas-margin 0))
         (check-equal? (string->number
                        (run-cast "estimate" "--from" (signer-address signer) to
                                  "--value" (number->string value) "--rpc-url" url))

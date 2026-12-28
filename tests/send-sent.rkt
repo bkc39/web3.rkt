@@ -47,7 +47,7 @@
     (make-list 12 (answering answers overrides)))
 
   (define (signed-send p #:procedure [procedure send-transaction])
-    (outcome (lambda () (procedure signer0 anvil-bob #:value value #:provider p))))
+    (outcome (lambda () (procedure signer0 anvil-bob #:value value #:gas-margin 0 #:provider p))))
 
   (define (node-send p #:procedure [procedure send-transaction])
     (outcome (lambda () (procedure anvil-alice anvil-bob #:value value #:provider p))))
@@ -343,7 +343,8 @@
       (run-mock (hash-set (if signed? (filling) (sending)) method answer)
                 (delivering-breaks
                  (lambda ()
-                   (send-transaction (if signed? signer0 anvil-alice) anvil-bob #:value value)))))
+                   (send-transaction (if signed? signer0 anvil-alice) anvil-bob #:value value
+                                     #:gas-margin 0)))))
     e)
 
   (define (break-fields e)
@@ -437,7 +438,7 @@
            [answer (list (filled-hash #\b) 42)])
       (define-values (result _calls)
         (run-mock (filling #:raw answer)
-                  (lambda () (procedure signer0 anvil-bob #:value value))))
+                  (lambda () (procedure signer0 anvil-bob #:value value #:gas-margin 0))))
       (define e result)
       (check-pred exn:fail:web3:sent? e)
       (check-equal? (sent-fields e)

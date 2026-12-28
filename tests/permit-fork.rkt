@@ -83,10 +83,13 @@
       [(cons (? symbol? name) _) (regexp-match? #rx"^router-swap-" (symbol->string name))]
       [_ #f]))
 
-  (test-case "each program's one send to the router gives its gas"
+  (test-case "each program sends to the router once, and gives neither gas nor a margin"
     (for ([page (in-list (list permit-page uniswap-page))])
-      (check-match (filter router-send? (page-subforms page))
-                   (list (list _ ... '#:gas (? exact-positive-integer?) _ ...)))))
+      (match (filter router-send? (page-subforms page))
+        [(list send)
+         (check-false (memq '#:gas send))
+         (check-false (memq '#:gas-margin send))]
+        [sends (fail (format "~a sends to the router" (length sends)))])))
 
   (test-case "a node that is not mainnet's is refused by its chain id, and its URL is not shown"
     (define (answers id)
@@ -140,7 +143,7 @@
 
   ;; anvil estimates at its clock's time, which starts at the forked block's and runs on.  Set back
   ;; once the program has read the block, it is nearly always still at the time of the pair's trade
-  ;; when the swap is estimated; a second later the estimate is enough.
+  ;; when the swap is estimated, and an estimate made then is enough only with the margin.
   (define (started-at block forms)
     (substitute (substitute forms
                             '(list "--fork-url" mainnet)
