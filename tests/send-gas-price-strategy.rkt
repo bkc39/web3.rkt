@@ -235,6 +235,7 @@
        (check-equal? (transaction-type (unbox inner)) 2 name)
        (check-equal? (fee-requests calls) '(("eth_maxPriorityFeePerGas")) name))))
 
+  (define (fill) (fill-transaction signer0 anvil-bob))
   (define blames-here #rx"blaming: [^\n]*tests/send-gas-price-strategy")
 
   (test-case "G9: a price that is not a natural below 2^256 blames who set the strategy"
@@ -269,7 +270,6 @@
       (define-values (e _calls) (run strategy thunk))
       (check-pred exn:fail:contract:blame? e)
       (exn-message e))
-    (define (fill) (fill-transaction signer0 anvil-bob))
     (for ([message
            (in-list
             (list (refusal #f (lambda () (current-gas-price-strategy key-text)))
@@ -284,6 +284,37 @@
       (refusal (lambda (_tx) price)
                (lambda () ((current-gas-price-strategy) key-text key-text))))
     (check-false (string-contains? twice (substring key-text 2))))
+
+  (struct named (run name)
+    #:property prop:procedure 0
+    #:property prop:object-name 1)
+
+  (test-case "G9: a strategy whose name is not a symbol is a strategy, and its name is not shown"
+    (define key-text (first anvil-keys))
+    (define nameless
+      (parameterize ([current-namespace (make-base-namespace)])
+        (eval '(lambda (tx) 5))))
+    (check-false (object-name nameless))
+    (for ([strategy (in-list (list nameless (named (lambda (_tx) 5) key-text)))])
+      (define (set-and-fill)
+        (current-gas-price-strategy strategy)
+        (fill))
+      (for ([row (in-list (list (cons strategy fill) (cons #f set-and-fill)))])
+        (define-values (result calls) (run (car row) (cdr row)))
+        (when (exn? result) (raise result))
+        (check-equal? (fees-of result calls) '((0 5)))))
+    (define (give-key _tx) key-text)
+    (define (give-keys _tx) (values key-text key-text))
+    (define (call . args) (lambda () (apply (current-gas-price-strategy) args)))
+    (for ([row (in-list (list (list give-key fill)
+                              (list give-keys fill)
+                              (list give-key (call key-text))
+                              (list give-key (call key-text key-text))
+                              (list (lambda () 5) fill)))])
+      (match-define (list strategy thunk) row)
+      (define-values (e _calls) (run (named strategy key-text) thunk))
+      (check-pred exn:fail:contract:blame? e)
+      (check-false (string-contains? (exn-message e) (substring key-text 2)) (exn-message e))))
 
   (test-case "G10: rpc-gas-price-strategy is the node's gas price, whatever the transaction"
     (define-values (result calls) (run #f (lambda () (rpc-gas-price-strategy (hasheq)))))

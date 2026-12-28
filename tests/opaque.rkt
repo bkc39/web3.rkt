@@ -27,6 +27,7 @@
                     address/c
                     argument-contract?
                     argument-list/c
+                    closed-call/c
                     describe-value
                     hash-argument/c
                     one-or-more/c)
@@ -136,6 +137,24 @@
     (define wrapped (wrap (opaque-> small/c any/c) identity))
     (check-equal? (wrapped 1) 1)
     (check-equal? (object-name wrapped) 'identity))
+
+  (struct named (run name)
+    #:property prop:procedure 0
+    #:property prop:object-name 1)
+
+  (test-case "a procedure whose name is not a symbol is wrapped, and its name is not shown"
+    (define nameless
+      (parameterize ([current-namespace (make-base-namespace)])
+        (eval '(lambda (x) x))))
+    (check-false (object-name nameless))
+    (for* ([arrow (in-list (list (opaque-> small/c any/c) (closed-call/c (-> small/c any/c))))]
+           [f (in-list (list nameless (named (lambda (x) x) secret-text)))])
+      (define wrapped (wrap arrow f))
+      (check-equal? (wrapped 1) 1)
+      (check-false (string-contains? (format "~s" wrapped) secret-text))
+      (define e (refusal (lambda () (wrapped 1 1))))
+      (check-refusal e 'caller "1 argument" "2 arguments")
+      (check-false (string-contains? (exn-message e) secret-text))))
 
   (test-case "a range violation blames the provider"
     (define e (refusal (lambda () ((wrap (opaque-> any/c small/c) (lambda (x) 2)) 1))))
