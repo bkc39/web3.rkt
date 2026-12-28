@@ -309,6 +309,12 @@
        "vault-mix/call: mix is nonpayable; #:value is not allowed" #:value)
       ((vault-fee/call ,token 1 #:value 1)
        "vault-fee/call: fee is pure; #:value is not allowed" #:value)
+      ((vault-take/call ,token 1 #:gas-margin 0)
+       "vault-take/call: take is called, not sent; #:gas-margin is not allowed" #:gas-margin)
+      ((vault-put/call ,token 1 #:gas-margin 0)
+       "vault-put/call: put is called, not sent; #:gas-margin is not allowed" #:gas-margin)
+      ((vault-fee ,token 1 #:gas-margin 0)
+       "vault-fee: fee is called, not sent; #:gas-margin is not allowed" #:gas-margin)
       ((vault-take/call ,token 1 #:nonce 1)
        "vault-take/call: unknown keyword #:nonce; allowed: #:from #:block #:gas #:errors #:provider"
        #:nonce)

@@ -70,6 +70,7 @@ for an @racket[abi-function], or a function looked up, that is not
                         [#:from from (or/c #f address? signer?) (current-account)]
                         [#:value value exact-nonnegative-integer? 0]
                         [#:gas gas (or/c #f exact-positive-integer?) #f]
+                        [#:gas-margin gas-margin uint64/c 100000]
                         [#:errors errors (listof (or/c string? abi-signature?)) '()]
                         [#:provider provider (or/c #f provider?) (current-provider)])
          receipt?]{
@@ -79,7 +80,8 @@ returns its receipt once mined.  Outputs in
 @racket[function] may be a name, resolved by its number of arguments, and
 the instance's ABI errors, provider and sender are the defaults; names,
 signatures and @racket[value] are checked as for @racket[contract-call].
-Without @racket[gas] the gas is estimated first, so a transaction that would revert raises
+Without @racket[gas] the gas is estimated first, and @racket[gas-margin] added to the estimate as
+by @racket[fill-transaction], so a transaction that would revert raises
 @racket[exn:fail:web3:rpc:revert] and is not sent, and one that would halt raises
 @racket[exn:fail:web3:rpc], whose halt @racket[exn->halt] reads.  A transaction mined with
 status 0 raises @racket[exn:fail:web3:transaction], with the revert or the halt its replay
@@ -112,6 +114,7 @@ address.
                           [#:from from (or/c #f address? signer?) (current-account)]
                           [#:value value exact-nonnegative-integer? 0]
                           [#:gas gas (or/c #f exact-positive-integer?) #f]
+                          [#:gas-margin gas-margin uint64/c 100000]
                           [#:errors errors (listof (or/c string? abi-signature?)) '()]
                           [#:provider provider (or/c #f provider?) (current-provider)])
          checksum-address?]
@@ -122,6 +125,7 @@ address.
           [#:from from (or/c #f address? signer?) (current-account)]
           [#:value value exact-nonnegative-integer? 0]
           [#:gas gas (or/c #f exact-positive-integer?) #f]
+          [#:gas-margin gas-margin uint64/c 100000]
           [#:errors errors (listof (or/c string? abi-signature?)) '()]
           [#:provider provider (or/c #f provider?) (current-provider)])
          (values checksum-address? receipt?)])]{
@@ -228,7 +232,7 @@ and @racket[from], when given, replace @racket[current-provider] and
                                 [#:errors errors (listof (or/c string? abi-signature?)) '()]
                                 [#:provider provider (or/c #f provider?) (current-provider)])
          exact-nonnegative-integer?]{
-The gas a @racket[contract-send] of the same arguments would be given.  A
+The gas the node estimates for a @racket[contract-send] of the same arguments, with no margin.  A
 call that would revert raises @racket[exn:fail:web3:rpc:revert].}
 
 @defproc[(contract-logs [target (or/c address? contract-instance?)]
@@ -255,6 +259,7 @@ that names no indexed parameter of @racket[event], raise
                                     (or/c #f address? signer?) (current-account)]
                                    [#:value value exact-nonnegative-integer? 0]
                                    [#:gas gas (or/c #f exact-positive-integer?) #f]
+                                   [#:gas-margin gas-margin uint64/c 100000]
                                    [#:errors errors (listof (or/c string? abi-signature?)) '()]
                                    [#:provider provider (or/c #f provider?) (current-provider)])
          contract-instance?]{

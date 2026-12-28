@@ -18,7 +18,7 @@
                   send-transaction/receipt)
          (only-in (submod "signer.rkt" internal) signer/c)
          (only-in "rpc.rkt" rpc-call)
-         (only-in "transaction.rkt" transaction?)
+         (only-in "transaction.rkt" transaction? uint64/c)
          (only-in (submod "transaction.rkt" internal) transaction-hash/c))
 
 (provide (struct-out exn:break:web3:sent)
@@ -28,11 +28,11 @@
           [call-transaction (filling-> from/c [#:block block-param/c] bytes?)]
           [estimate-transaction
            (filling-> from/c [#:block block-param/c] exact-nonnegative-integer?)]
-          [fill-transaction (filling-> sender/c transaction?)]
-          [send-signed-transaction (filling-> signer/c transaction-hash/c)]
-          [send-signed-transaction/receipt (filling-> signer/c receipt?)]
-          [send-transaction (filling-> sender/c transaction-hash/c)]
-          [send-transaction/receipt (filling-> sender/c receipt?)]))
+          [fill-transaction (filling-> sender/c [#:gas-margin uint64/c] transaction?)]
+          [send-signed-transaction (filling-> signer/c [#:gas-margin uint64/c] transaction-hash/c)]
+          [send-signed-transaction/receipt (filling-> signer/c [#:gas-margin uint64/c] receipt?)]
+          [send-transaction (filling-> sender/c [#:gas-margin uint64/c] transaction-hash/c)]
+          [send-transaction/receipt (filling-> sender/c [#:gas-margin uint64/c] receipt?)]))
 
 (define/filling (estimate-transaction who from to order #:block [block "latest"])
   (define (request tx provider)

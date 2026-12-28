@@ -12,18 +12,27 @@ them.  No error here shows a signer or a key.
 
 @defproc/filling[(fill-transaction [from (or/c address? signer?)]
                                    [to (or/c #f address?)])
+                 #:more ([#:gas-margin gas-margin uint64/c 100000])
                  transaction?]{
 A transaction from @racket[from], an address or a signer, to @racket[to] (@racket[#f] creates a
 contract).  It has the fields given; each field given as @racket[#f] comes from the node behind
 @racket[provider]:
 @itemlist[
  @item{the nonce, from @tt{eth_getTransactionCount} of @racket["pending"];}
- @item{the gas limit, from @tt{eth_estimateGas}, with no margin;}
+ @item{the gas limit, from @tt{eth_estimateGas}, with @racket[gas-margin] added;}
  @item{for type 2, the priority fee from @tt{eth_maxPriorityFeePerGas}, and a fee cap of twice
        the latest block's base fee plus the priority fee;}
  @item{for types 0 and 1, the gas price from @tt{eth_gasPrice}.}]
 The node is always asked for its chain id.  A @racket[chain-id] other than the node's raises
 @racket[exn:fail:web3:fill].
+
+An estimate is the gas the transaction would use now; once the chain has changed it may use more.
+@racket[gas-margin] allows for that.  It is added up to a gas limit of 16,777,216, the most
+EIP-7825 allows a transaction; an estimate of that or more is the gas limit as it is.  A
+@racket[gas-limit] given is kept, with no margin.  Gas that is not used is not paid for, but a node
+takes a transaction only when the sender holds the gas limit times the fee cap, or gas price, and
+@racket[value]: a send of nearly a whole balance needs a @racket[gas-margin] of 0.  So does one whose
+gas limit would pass its block's, which the node refuses.
 
 The type is @racket[type] when given, else the one the fee fields given allow.  When those allow
 type 2 and another, the latest block decides: 2 when it has a base fee, else 0, or 1 with an
@@ -39,7 +48,7 @@ key of anvil's first account, for test chains only.
           (define signer (local-signer key))
           (define recipient "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
           (define sent
-            "0x353911be23e52e6b62f32b2323be63d06541c4ab17382cde9ff87b3174c3c9f6")
+            "0x160f33532ea19ed394a539d14f3283627485718a567e5bb25a3cae976b5de2b9")
           (define answers
             (hash "eth_chainId" "0x7a69"
                   "eth_estimateGas" "0x5208"
@@ -65,10 +74,12 @@ key of anvil's first account, for test chains only.
 
 @deftogether[(@defproc/filling[(send-signed-transaction [signer signer?]
                                                         [to (or/c #f address?)])
+                               #:more ([#:gas-margin gas-margin uint64/c 100000])
                                #,hash-string-contract]
               @defproc/filling[(send-signed-transaction/receipt
                                 [signer signer?]
                                 [to (or/c #f address?)])
+                               #:more ([#:gas-margin gas-margin uint64/c 100000])
                                receipt?])]{
 @racket[(fill-transaction signer to ....)] signed by @racket[signer] and sent with
 @tt{eth_sendRawTransaction}, returning its hash, or with @racket[send-signed-transaction/receipt]
@@ -89,10 +100,12 @@ Sends from one signer in several threads at once may get the same one.
 
 @deftogether[(@defproc/filling[(send-transaction [from (or/c address? signer?)]
                                                  [to (or/c #f address?)])
+                               #:more ([#:gas-margin gas-margin uint64/c 100000])
                                #,hash-string-contract]
               @defproc/filling[(send-transaction/receipt
                                 [from (or/c address? signer?)]
                                 [to (or/c #f address?)])
+                               #:more ([#:gas-margin gas-margin uint64/c 100000])
                                receipt?])]{
 From a signer, these are @racket[send-signed-transaction] and
 @racket[send-signed-transaction/receipt] with the same arguments: a @racket[node-signer] too signs
@@ -106,8 +119,8 @@ contract) is signed and sent by the node with @tt{eth_sendTransaction}, returnin
 @racket[fill-transaction], a gas price not given is @tt{eth_gasPrice}, and type 1 sends an empty
 access list when none is given, so the node sends that type.  A
 @racket[gas-limit] not given is @tt{eth_estimateGas} of the transaction without its type, nonce and
-fees, as for @racket[fill-transaction], and a revert there raises
-@racket[exn:fail:web3:rpc:revert], decoded against @racket[errors].  The node is asked for its
+fees, with @racket[gas-margin] added, as for @racket[fill-transaction]; an estimate that reverts
+raises @racket[exn:fail:web3:rpc:revert], decoded against @racket[errors].  The node is asked for its
 chain id only when @racket[chain-id] is given, and one other than the node's raises
 @racket[exn:fail:web3:fill].  Fields of a type other than @racket[type], or of two types, raise
 @racket[exn:fail:contract] before any request.  An answer that is not a hash raises
@@ -117,7 +130,7 @@ fees.
 
 @examples[#:eval send-eval
           (define tx-hash
-            "0x353911be23e52e6b62f32b2323be63d06541c4ab17382cde9ff87b3174c3c9f6")
+            "0x160f33532ea19ed394a539d14f3283627485718a567e5bb25a3cae976b5de2b9")
           (define node-account
             (mock-provider (hash "eth_estimateGas" "0x5208"
                                  "eth_sendTransaction" tx-hash)))
@@ -159,9 +172,9 @@ raises @racket[exn:fail:web3:rpc:revert] decoded against @racket[errors], as for
                  #:more ([#:block block block-param/c "latest"])
                  exact-nonnegative-integer?]{
 The gas the node estimates for the call @racket[call-transaction] makes with the same arguments:
-@tt{eth_estimateGas} of the same transaction object at @racket[block].  Arguments are checked as
-@racket[call-transaction] checks them; a signer gives its address and nothing is signed.  A
-@racket[gas-limit] given is the most the estimate may use.  A revert raises
+@tt{eth_estimateGas} of the same transaction object at @racket[block], with no margin.  Arguments
+are checked as @racket[call-transaction] checks them; a signer gives its address and nothing is
+signed.  A @racket[gas-limit] given is the most the estimate may use.  A revert raises
 @racket[exn:fail:web3:rpc:revert] decoded against @racket[errors]; other errors from the node
 pass through unchanged, and @racket[exn->halt] reads the halt of one that names a halt.  An
 answer of 0, or one that is not a quantity below 2@superscript{64}, raises
