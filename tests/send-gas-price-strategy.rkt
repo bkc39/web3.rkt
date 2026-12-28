@@ -363,6 +363,16 @@
       (check-equal? (length (regexp-match* #rx"blaming:" (exn-message e))) 1)
       (check-regexp-match #rx"blaming: [^\n]*first-setter" (exn-message e))))
 
+  (test-case "G11: a strategy the program dropped is not kept"
+    (parameterize ([current-gas-price-strategy #f])
+      (define read
+        (for/list ([i (in-range 100)])
+          (current-gas-price-strategy (lambda (_tx) i))
+          (make-weak-box (current-gas-price-strategy))))
+      (current-gas-price-strategy #f)
+      (collect-garbage)
+      (check-true (< (count weak-box-value read) 100))))
+
   (test-case "G11: a procedure around a strategy that was read is checked as any strategy"
     (define-values (strategy _asked) (giving price))
     (define (give-text _price) "0x1")
