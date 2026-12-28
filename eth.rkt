@@ -285,15 +285,15 @@
     (jsexpr->fee-history-of who raw history-blocks history-newest history-percentiles))
   (max least-history-fee (min most-history-fee (average-reward history))))
 
-(define (first-line text)
+(define (loggable-prefix text)
   (match text
-    [(pregexp #px"^[^\r\n]{0,200}" (list line)) line]))
+    [(pregexp #px"^(?:(?!\\p{Cc}|\\p{Zl}|\\p{Zp}).){0,200}" (list prefix)) prefix]))
 
 (define (warn-of-fallback e)
   (define logger (current-logger))
   (when (log-level? logger 'warning 'web3)
     (log-message logger 'warning 'web3
-                 (format "~a; using eth_feeHistory" (first-line (exn-message e))))))
+                 (format "~a; using eth_feeHistory" (loggable-prefix (exn-message e))))))
 
 ;; The history is requested outside the handler: with-handlers runs its handlers with breaks
 ;; disabled, so a break could not end the request.

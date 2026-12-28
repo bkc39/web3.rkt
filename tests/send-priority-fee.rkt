@@ -219,8 +219,11 @@
         [#f '()]
         [(vector level message _data topic) (cons (list level message topic) (loop))])))
 
-  (define fell-back
-    '((warning "web3: eth_maxPriorityFeePerGas: Method not found; using eth_feeHistory" web3)))
+  (define (fell-back-with message)
+    (list (list 'warning
+                (format "web3: eth_maxPriorityFeePerGas: ~a; using eth_feeHistory" message)
+                'web3)))
+  (define fell-back (fell-back-with "Method not found"))
 
   (test-case "P8: falling back logs one warning on the topic web3, and nothing else does"
     (for ([ask (in-list (list eth-max-priority-fee-per-gas fill))])
@@ -235,19 +238,19 @@
                                 (check-equal? (warnings fall-back #:logger own) fell-back)))
                     '())))
 
-  (test-case "P8: the warning has the first line of the node's message, up to 200 characters"
+  (test-case "P8: the warning has the error's message, up to a control character or 200 characters"
     (define x300 (make-string 300 #\x))
-    (for ([message (in-list (list (string-append "refused\n" x300)
-                                  (string-append "refused\r\n" x300)
-                                  (string-append x300 "\nrefused")))]
-          [logged (in-list (list "refused" "refused" (make-string 174 #\x)))])
+    (define (check-logged message logged)
       (define (refuse _params) (raise-rpc-error "eth_maxPriorityFeePerGas" -32601 message))
       (define answers (hash-set (without-method history) "eth_maxPriorityFeePerGas" refuse))
-      (check-equal?
-       (warnings (lambda () (run-mock answers eth-max-priority-fee-per-gas)))
-       (list (list 'warning
-                   (format "web3: eth_maxPriorityFeePerGas: ~a; using eth_feeHistory" logged)
-                   'web3)))))
+      (check-equal? (warnings (lambda () (run-mock answers eth-max-priority-fee-per-gas)))
+                    (fell-back-with logged)
+                    (format "~s" message)))
+    (for ([end (in-list '("\n" "\r\n" "\v" "\f" "\0" "\t" "\e[2J" "\u7F" "\u85" "\u009B2J" "\u2028"
+                          "\u2029"))])
+      (check-logged (string-append "refusé 漢 " end x300) "refusé 漢 "))
+    (define left (- 200 (string-length "eth_maxPriorityFeePerGas: ")))
+    (check-logged (string-append x300 "\nrefused") (make-string left #\x)))
 
   (test-case "P9: a break ends the request for the fee history"
     (define asking (make-semaphore))
