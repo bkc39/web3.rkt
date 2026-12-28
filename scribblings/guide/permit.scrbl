@@ -196,7 +196,7 @@ expects and a deadline no later than its own.  Typed data holds addresses in che
 USDC takes permits too.  This program buys 100 USDC for a new key, has USDC accept the key's permit
 and moves the tokens, on a local copy of mainnet made as in @secref["guide-uniswap-swap"].
 The router quotes their cost with @tt{getAmountsIn}, and @tt{swapETHForExactTokens} buys them for
-exactly that, its gas given for the reason in that section.  @racket[permit-types] is as above.
+exactly that.  @racket[permit-types] is as above.
 
 @racketblock[
 (define mainnet "https://ethereum-rpc.publicnode.com")
@@ -235,7 +235,7 @@ exactly that, its gas given for the reason in that section.  @racket[permit-type
   (define cost (first (router-get-amounts-in uniswap-router value path)))
   (router-swap-eth-for-exact-tokens uniswap-router
                                     value path owner deadline
-                                    #:from buyer #:value cost #:gas 300000)
+                                    #:from buyer #:value cost)
   (define permit
     (typed-data permit-types
                 'Permit

@@ -58,7 +58,9 @@ accepted if the base fee rises, up to about double.
 
 @racket[fill-transaction] gives the transaction such a send would sign, and signs and sends
 nothing.  The node supplied its chain id, alice's nonce, an estimate of the gas the transfer
-uses, and the fees.
+uses, 21,000, and the fees.  To the estimate web3 adds a margin of 100,000, since a transaction can
+need more gas by the time it is mined.  Gas that is not used is not paid for, but alice must hold
+enough to pay for it all.  @racket[#:gas-margin] sets the margin, and 0 removes it.
 
 @examples[#:eval ev
           #:label #f
