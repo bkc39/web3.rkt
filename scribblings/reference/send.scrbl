@@ -35,7 +35,7 @@ Ethereum charges for the gas a transaction uses, not for its gas limit, so the m
 unless the transaction, or a call it makes, spends all the gas it is given, as one that halts does.
 A chain that charges for the gas limit charges for the margin.  A node takes a transaction only when
 the sender holds the gas limit times the fee cap, or gas price, and @racket[value], and only when
-the gas limit is at most its block's: a send of nearly a whole balance, or to a chain with small
+the gas limit is at most the block's: a send of nearly a whole balance, or on a chain with small
 blocks, needs a smaller @racket[gas-margin], or 0.
 
 The type is @racket[type] when given, else the one the fee fields given allow.  When those allow

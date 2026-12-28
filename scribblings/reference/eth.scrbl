@@ -222,7 +222,7 @@ in its @racket[data] field.
 @defproc[(eth-estimate-gas [tx hash?]
                            [#:provider provider (or/c #f provider?) (current-provider)])
          exact-nonnegative-integer?]{
-An estimate of the gas @racket[tx] would use.}
+The gas limit the node estimates @racket[tx] needs.}
 
 @defproc[(eth-create-access-list [tx hash?]
                                  [block block-param/c "latest"]

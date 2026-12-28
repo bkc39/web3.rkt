@@ -71,7 +71,8 @@
       "needs a smaller @racket[gas-margin], or 0."
       "the gas is estimated first, so a transaction that would revert raises"
       "an estimate of the transfer's gas and the fees."
-      "Ethereum charges for the gas used, not for the limit"))
+      "Ethereum charges for the gas used, not for the limit"
+      "The gas limit the node estimates @racket[tx] needs."))
 
   (test-case "M1: the manual's sending examples give what the manual shows"
     (check-manual-examples 'send-eval expectations))
@@ -90,6 +91,7 @@
     (for ([claim (in-list claims)])
       (check-true (string-contains? manual claim) claim))
     (for ([falsehood (in-list '("An estimate is the gas the transaction would use"
+                                "An estimate of the gas @racket[tx] would use"
                                 "Gas that is not used is not paid for"
                                 "needs a @racket[gas-margin] of 0"))])
       (check-false (string-contains? manual falsehood) falsehood))))
