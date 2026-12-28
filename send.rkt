@@ -1,6 +1,7 @@
 #lang racket/base
 
 (require racket/contract/base
+         (only-in racket/contract contract-first-order get/build-late-neg-projection make-contract)
          (only-in "eth/receipt.rkt" receipt?)
          (only-in "private/argument.rkt" closed-call/c)
          (only-in "private/contracts.rkt" from/c sender/c)
@@ -46,9 +47,27 @@
             (lambda (v) (and (procedure? v) (procedure-arity-includes? v 1)))))
 (define strategy-price/c
   (opaque/c '(or/c #f uint256/c) "#f or an integer in [0, 2^256)" (or/c #f uint256/c)))
-(define gas-price-strategy/c
+(define fresh-strategy/c
   (and/c strategy-procedure/c
          (closed-call/c (-> (opaque/c 'hash? "a hash table" hash?) strategy-price/c))))
+
+;; A table rather than an impersonator property, which a procedure impersonating a wrapped strategy
+;; would have too, though it may give any price.
+(define wrapped-strategies (make-weak-hasheq))
+(define gas-price-strategy/c
+  (make-contract
+   #:name (contract-name fresh-strategy/c)
+   #:first-order (contract-first-order fresh-strategy/c)
+   #:late-neg-projection
+   (lambda (blame)
+     (define project ((get/build-late-neg-projection fresh-strategy/c) blame))
+     (lambda (strategy neg)
+       (cond
+         [(hash-ref wrapped-strategies strategy #f) strategy]
+         [else
+          (define wrapped (project strategy neg))
+          (hash-set! wrapped-strategies wrapped #t)
+          wrapped])))))
 
 (define/filling (estimate-transaction who from to order #:block [block "latest"])
   (define (request tx provider)

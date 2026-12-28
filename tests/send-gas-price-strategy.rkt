@@ -1,5 +1,11 @@
 #lang racket/base
 
+(module first-setter racket/base
+  (require (only-in web3 current-gas-price-strategy))
+  (provide set-strategy!)
+  (define (set-strategy! strategy)
+    (current-gas-price-strategy strategy)))
+
 (module+ test
   (require (only-in racket/contract exn:fail:contract:blame?)
            racket/list
@@ -7,6 +13,7 @@
            (only-in racket/string string-contains? string-prefix?)
            rackunit
            web3
+           (submod ".." first-setter)
            (only-in "helpers/accounts.rkt" anvil-keys)
            "helpers/entry-points.rkt"
            "helpers/fees.rkt"
@@ -273,17 +280,17 @@
     (for ([message
            (in-list
             (list (refusal #f (lambda () (current-gas-price-strategy key-text)))
-                  (refusal (lambda (_tx) key-text) fill)
-                  (refusal (lambda (_tx) price)
-                           (lambda () ((current-gas-price-strategy) key-text)))))])
+                  (refusal (lambda (_tx) key-text) fill)))])
       (check-true (string-prefix? message "current-gas-price-strategy: contract violation"))
       (check-true (string-contains? message "given: a string of 66 characters") message)
       (check-regexp-match blames-here message)
       (check-false (string-contains? message (substring key-text 2))))
-    (define twice
-      (refusal (lambda (_tx) price)
-               (lambda () ((current-gas-price-strategy) key-text key-text))))
-    (check-false (string-contains? twice (substring key-text 2))))
+    (for ([args (in-list (list (list key-text) (list key-text key-text)))]
+          [given (in-list '("a string of 66 characters" "2 arguments"))])
+      (define message
+        (refusal (lambda (_tx) price) (lambda () (apply (current-gas-price-strategy) args))))
+      (check-true (string-contains? message given) message)
+      (check-false (string-contains? message (substring key-text 2)))))
 
   (struct named (run name)
     #:property prop:procedure 0
@@ -328,4 +335,46 @@
       (check-equal? (exn-message e)
                     (format "rpc-gas-price-strategy: malformed gas price from the node: ~e" bad)))
     (check-blames-here (rpc-gas-price-strategy))
-    (check-blames-here (rpc-gas-price-strategy 5))))
+    (check-blames-here (rpc-gas-price-strategy 5)))
+
+  (test-case "G11: a strategy read and set again is the same strategy"
+    (define-values (strategy _asked) (giving price))
+    (parameterize ([current-gas-price-strategy strategy])
+      (define read (current-gas-price-strategy))
+      (check-eq? (current-gas-price-strategy) read)
+      (current-gas-price-strategy read)
+      (check-eq? (current-gas-price-strategy) read)
+      (parameterize ([current-gas-price-strategy read])
+        (check-eq? (current-gas-price-strategy) read))
+      (current-gas-price-strategy #f)
+      (check-false (current-gas-price-strategy))
+      (current-gas-price-strategy read)
+      (check-eq? (current-gas-price-strategy) read)))
+
+  (test-case "G11: a strategy set again hundreds of times is as it was, blaming who set it first"
+    (parameterize ([current-gas-price-strategy #f])
+      (set-strategy! (lambda (_tx) -1))
+      (define read (current-gas-price-strategy))
+      (for ([_ (in-range 300)])
+        (current-gas-price-strategy (current-gas-price-strategy)))
+      (check-eq? (current-gas-price-strategy) read)
+      (define-values (e _calls) (run-mock node-answers fill))
+      (check-pred exn:fail:contract:blame? e)
+      (check-equal? (length (regexp-match* #rx"blaming:" (exn-message e))) 1)
+      (check-regexp-match #rx"blaming: [^\n]*first-setter" (exn-message e))))
+
+  (test-case "G11: a procedure around a strategy that was read is checked as any strategy"
+    (define-values (strategy _asked) (giving price))
+    (define (give-text _price) "0x1")
+    (define give-text-instead
+      (make-keyword-procedure
+       (lambda (_kws kw-args . args) (apply values give-text kw-args args))
+       (lambda args (apply values give-text args))))
+    (define-values (e _calls)
+      (run strategy
+           (lambda ()
+             (current-gas-price-strategy
+              (impersonate-procedure (current-gas-price-strategy) give-text-instead))
+             (fill))))
+    (check-pred exn:fail:contract:blame? e)
+    (check-regexp-match blames-here (exn-message e))))
