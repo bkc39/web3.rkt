@@ -102,9 +102,9 @@ and here the priority fee is the largest of the medians of the last five blocks.
                               #:max-priority-fee-per-gas (recent-fee)))
           (wei->string (transaction-max-priority-fee-per-gas chosen) 'gwei)]
 
-A legacy transaction pays one gas price instead of the two fees, and some chains take no other.  It
-pays its whole gas price even when the base fee is far below it, so prefer the two fees on a chain
-with base fees.
+A legacy transaction pays one gas price instead of the two fees, and some chains take no other.  A
+legacy transaction pays its whole gas price even when the base fee is far below that price, so
+prefer the two fees on a chain with base fees.
 
 @racket[current-gas-price-strategy] is a procedure that gives the gas price of every transaction the
 program sends, to contracts too.  @racket[rpc-gas-price-strategy] gives the node's price, and the

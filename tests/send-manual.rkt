@@ -78,7 +78,7 @@
       "Ethereum charges for the gas used, not for the limit"
       "The gas limit the node estimates @racket[tx] needs."
       "Such a transaction is type 0, or type 1 with an access list or @racket[#:type] 1."
-      "and no strategy set, so a fill or send inside it is filled as without one."))
+      "and no strategy set, so a fill or send inside it asks no strategy."))
 
   (test-case "M1: the manual's sending examples give what the manual shows"
     (check-manual-examples 'send-eval expectations))

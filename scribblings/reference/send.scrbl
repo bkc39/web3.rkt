@@ -154,7 +154,7 @@ contracts included.  Such a transaction is type 0, or type 1 with an access list
 The procedure takes the transaction's fields as given, in the object @racket[call-transaction]
 sends.  It is called once for a transaction, before its gas is estimated, with
 @racket[current-provider] set to the send's provider and no strategy set, so a fill or send inside
-it is filled as without one.  An exception it raises ends the send.
+it asks no strategy.  An exception it raises ends the send.
 
 It is not called for a transaction given @racket[#:gas-price], @racket[#:max-fee-per-gas],
 @racket[#:max-priority-fee-per-gas] or @racket[#:type] 2, nor for calls and estimates.
