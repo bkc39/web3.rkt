@@ -10,7 +10,9 @@
          (submod "../abi.rkt" internal)
          (only-in "../address.rkt" address->checksum-string)
          (only-in "../eth.rkt" eth-call)
-         (only-in (submod "../eth.rkt" internal) wait-for-receipt/who)
+         (only-in (submod "../eth.rkt" internal)
+                  call-with-priority-fee-fallback
+                  wait-for-receipt/who)
          (only-in "../eth/receipt.rkt" receipt-block-number receipt-contract-address receipt-status)
          (only-in (submod "../eth/receipt.rkt" internal) jsexpr->receipt-of)
          (only-in "../halt.rkt" exn->halt)
@@ -340,7 +342,10 @@
 (define (eip1559-fees who order base-fee provider)
   (define priority
     (or (fill-order-max-priority-fee-per-gas order)
-        (ask who "priority fee" 256 provider "eth_maxPriorityFeePerGas")))
+        (call-with-priority-fee-fallback
+         who
+         provider
+         (lambda () (ask who "priority fee" 256 provider "eth_maxPriorityFeePerGas")))))
   (define cap (or (fill-order-max-fee-per-gas order) (fee-cap who base-fee priority)))
   (cond
     [(< cap priority)

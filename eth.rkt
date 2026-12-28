@@ -1,6 +1,7 @@
 #lang racket/base
 
 (require racket/contract
+         (only-in racket/list append*)
          (only-in racket/match match)
          (only-in "address.rkt" checksum-address?)
          "eth/block.rkt"
@@ -263,8 +264,36 @@
 (define-jsonrpc-endpoint eth_getFilterLogs (-> hex-string? objects/c))
 (define-jsonrpc-endpoint eth_uninstallFilter (-> hex-string? boolean?))
 
-(define (call-with-priority-fee-fallback _who _provider ask)
-  (ask))
+(define-logger web3)
+
+(define history-blocks 10)
+(define history-newest "pending")
+(define history-percentiles '(5.0))
+(define least-history-fee 1000000000)
+(define most-history-fee 1500000000)
+
+(define (average-reward history)
+  (match (filter positive? (append* (fee-history-reward history)))
+    ['() 0]
+    [rewards (round (/ (apply + rewards) (length rewards)))]))
+
+(define (history-priority-fee who provider)
+  (define raw
+    (rpc-call "eth_feeHistory"
+              (list (number->hex-string history-blocks) history-newest history-percentiles)
+              #:provider provider))
+  (define history
+    (jsexpr->fee-history-of who raw history-blocks history-newest history-percentiles))
+  (max least-history-fee (min most-history-fee (average-reward history))))
+
+;; The history is requested outside the handler: with-handlers runs its handlers with breaks
+;; disabled, so a break could not end the request.
+(define (call-with-priority-fee-fallback who provider ask)
+  (match (with-handlers ([exn:fail:web3:rpc? values]) (ask))
+    [(? exn? e)
+     (log-web3-warning "~a; using eth_feeHistory" (exn-message e))
+     (history-priority-fee who provider)]
+    [fee fee]))
 
 (define (max-priority-fee #:provider [provider (current-provider)])
   (call-with-priority-fee-fallback
