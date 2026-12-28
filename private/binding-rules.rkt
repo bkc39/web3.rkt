@@ -12,7 +12,7 @@
          keywords-of
          or-list)
 
-(define all-keywords '(#:from #:value #:block #:gas #:errors #:provider))
+(define all-keywords '(#:from #:value #:block #:gas #:gas-margin #:errors #:provider))
 
 (define (calls? kind mutability)
   (or (eq? kind 'call) (and (memq mutability '(view pure)) #t)))
@@ -22,6 +22,7 @@
             (case kw
               [(#:value) (eq? mutability 'payable)]
               [(#:block) (calls? kind mutability)]
+              [(#:gas-margin) (not (calls? kind mutability))]
               [else #t]))
           all-keywords))
 
@@ -45,8 +46,10 @@
     [else (format "the address is missing; ~a takes it, then ~a" what takes)]))
 
 (define (keyword-message what how kw allowed)
-  (if (memq kw all-keywords)
-      (format "~a is ~a; ~a is not allowed" what how kw)
-      (format "unknown keyword ~a; allowed: ~a"
-              kw
-              (string-join (map (lambda (k) (format "~a" k)) allowed) " "))))
+  (cond
+    [(eq? kw '#:gas-margin) (format "~a is called, not sent; ~a is not allowed" what kw)]
+    [(memq kw all-keywords) (format "~a is ~a; ~a is not allowed" what how kw)]
+    [else
+     (format "unknown keyword ~a; allowed: ~a"
+             kw
+             (string-join (map (lambda (k) (format "~a" k)) allowed) " "))]))

@@ -15,7 +15,8 @@
                   send-signed-transaction
                   send-signed-transaction/receipt
                   send-transaction
-                  send-transaction/receipt)
+                  send-transaction/receipt
+                  sending->)
          (only-in (submod "signer.rkt" internal) signer/c)
          (only-in "rpc.rkt" rpc-call)
          (only-in "transaction.rkt" transaction?)
@@ -28,11 +29,11 @@
           [call-transaction (filling-> from/c [#:block block-param/c] bytes?)]
           [estimate-transaction
            (filling-> from/c [#:block block-param/c] exact-nonnegative-integer?)]
-          [fill-transaction (filling-> sender/c transaction?)]
-          [send-signed-transaction (filling-> signer/c transaction-hash/c)]
-          [send-signed-transaction/receipt (filling-> signer/c receipt?)]
-          [send-transaction (filling-> sender/c transaction-hash/c)]
-          [send-transaction/receipt (filling-> sender/c receipt?)]))
+          [fill-transaction (sending-> sender/c transaction?)]
+          [send-signed-transaction (sending-> signer/c transaction-hash/c)]
+          [send-signed-transaction/receipt (sending-> signer/c receipt?)]
+          [send-transaction (sending-> sender/c transaction-hash/c)]
+          [send-transaction/receipt (sending-> sender/c receipt?)]))
 
 (define/filling (estimate-transaction who from to order #:block [block "latest"])
   (define (request tx provider)

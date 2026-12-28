@@ -25,6 +25,7 @@
          (only-in "private/hex.rkt" hex-data-string?)
          (only-in "private/argument.rkt" address/c address-or/c)
          (only-in "private/contracts.rkt" errors/c from/c provider/c)
+         (only-in "private/field-contracts.rkt" uint64/c)
          "private/who.rkt")
 
 (define-syntax-parse-rule (transaction->* (required:expr ...) (optional ...) result:expr)
@@ -33,6 +34,7 @@
         #:from from/c
         #:value exact-nonnegative-integer?
         #:gas (or/c #f exact-positive-integer?)
+        #:gas-margin uint64/c
         #:errors errors/c
         #:provider (or/c #f provider?))
        #:rest list?
@@ -73,6 +75,7 @@
                 (#:from [from from/c]
                  #:value [value (d) (value/c d)]
                  #:gas [gas (or/c #f exact-positive-integer?)]
+                 #:gas-margin [gas-margin uint64/c]
                  #:errors [errors errors/c]
                  #:provider [provider provider/c])
                 #:rest [args list?]
@@ -172,6 +175,7 @@
        (#:from [from from/c]
         #:value [value exact-nonnegative-integer?]
         #:gas [gas (or/c #f exact-positive-integer?)]
+        #:gas-margin [gas-margin uint64/c]
         #:errors [errors errors/c]
         #:provider [provider provider/c])
        #:rest [args list?]
@@ -243,13 +247,15 @@
                            #:from [from unset]
                            #:value [value 0]
                            #:gas [gas #f]
+                           #:gas-margin [margin default-gas-margin]
                            #:errors [errors '()]
                            #:provider [provider unset]
                            . args)
   (define-values (address f sender errors* node)
     (request who target function args from value errors provider))
   (send-function who address f args
-                 #:from sender #:value value #:gas gas #:errors errors* #:provider node))
+                 #:from sender #:value value #:gas gas #:gas-margin margin
+                 #:errors errors* #:provider node))
 
 (define/who (contract-estimate-gas who target function
                                    #:from [from unset]
@@ -301,6 +307,7 @@
                                   #:from [from (current-account)]
                                   #:value [value 0]
                                   #:gas [gas #f]
+                                  #:gas-margin [margin default-gas-margin]
                                   #:errors [errors '()]
                                   #:provider [provider #f]
                                   . args)
@@ -312,6 +319,7 @@
                  #:from from
                  #:value value
                  #:gas gas
+                 #:gas-margin margin
                  #:errors (append (contract-abi-errors d) errors)
                  #:provider (or provider (current-provider))))
   (contract-instance d address #:provider provider))
@@ -326,22 +334,26 @@
                                      #:from [from (current-account)]
                                      #:value [value 0]
                                      #:gas [gas #f]
+                                     #:gas-margin [margin default-gas-margin]
                                      #:errors [errors '()]
                                      #:provider [provider (current-provider)]
                                      . args)
   (deploy-code who init-code constructor args
-               #:from from #:value value #:gas gas #:errors errors #:provider provider))
+               #:from from #:value value #:gas gas #:gas-margin margin
+               #:errors errors #:provider provider))
 
 (define/who (deploy-contract who init-code [constructor "constructor()"]
                              #:from [from (current-account)]
                              #:value [value 0]
                              #:gas [gas #f]
+                             #:gas-margin [margin default-gas-margin]
                              #:errors [errors '()]
                              #:provider [provider (current-provider)]
                              . args)
   (define-values (address _receipt)
     (deploy-code who init-code constructor args
-                 #:from from #:value value #:gas gas #:errors errors #:provider provider))
+                 #:from from #:value value #:gas gas #:gas-margin margin
+                 #:errors errors #:provider provider))
   address)
 
 (define (create-address sender nonce)

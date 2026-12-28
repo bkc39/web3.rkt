@@ -17,7 +17,8 @@
          (only-in "eth-params.rkt" block-param/c)
          "exn.rkt"
          (only-in "argument.rkt" address/c)
-         (only-in "contracts.rkt" errors/c from/c provider/c))
+         (only-in "contracts.rkt" errors/c from/c provider/c)
+         (only-in "field-contracts.rkt" uint64/c))
 
 (provide contract-bindings-out
          define-contract)
@@ -33,29 +34,41 @@
 
 (define nonpayable-procedure/c
   (->* (address/c)
-       (#:from from/c #:gas gas/c #:errors errors/c #:provider provider/c)
+       (#:from from/c #:gas gas/c #:gas-margin uint64/c #:errors errors/c #:provider provider/c)
        #:rest list?
        any))
 
 (define payable-procedure/c
   (->* (address/c)
-       (#:from from/c #:value value/c #:gas gas/c #:errors errors/c #:provider provider/c)
+       (#:from from/c #:value value/c #:gas gas/c #:gas-margin uint64/c #:errors errors/c
+        #:provider provider/c)
        #:rest list?
        any))
 
-(define any-procedure/c
+(define payable-call/c
   (->* (address/c)
        (#:from from/c #:value value/c #:block block-param/c #:gas gas/c #:errors errors/c
         #:provider provider/c)
        #:rest list?
        any))
 
+(define any-procedure/c
+  (->* (address/c)
+       (#:from from/c #:value value/c #:block block-param/c #:gas gas/c #:gas-margin uint64/c
+        #:errors errors/c #:provider provider/c)
+       #:rest list?
+       any))
+
 (define nonpayable-deploy/c
-  (->* () (#:from from/c #:gas gas/c #:errors errors/c #:provider provider/c) #:rest list? any))
+  (->* ()
+       (#:from from/c #:gas gas/c #:gas-margin uint64/c #:errors errors/c #:provider provider/c)
+       #:rest list?
+       any))
 
 (define payable-deploy/c
   (->* ()
-       (#:from from/c #:value value/c #:gas gas/c #:errors errors/c #:provider provider/c)
+       (#:from from/c #:value value/c #:gas gas/c #:gas-margin uint64/c #:errors errors/c
+        #:provider provider/c)
        #:rest list?
        any))
 
@@ -124,6 +137,7 @@
                       #:from (opt '#:from current-account)
                       #:value (opt '#:value 0)
                       #:gas (opt '#:gas #f)
+                      #:gas-margin (opt '#:gas-margin default-gas-margin)
                       #:errors all-errors
                       #:provider (opt '#:provider current-provider))]))
   (procedure-rename (make-keyword-procedure (lambda (kws kw-args . positional)
@@ -151,6 +165,7 @@
                    #:from (opt '#:from current-account)
                    #:value (opt '#:value 0)
                    #:gas (opt '#:gas #f)
+                   #:gas-margin (opt '#:gas-margin default-gas-margin)
                    #:errors (append errors (opt '#:errors '()))
                    #:provider (opt '#:provider current-provider)))
     address)
@@ -163,6 +178,7 @@
       [(equal? keywords (keywords-of 'function 'view)) #'view-procedure/c]
       [(equal? keywords (keywords-of 'function 'nonpayable)) #'nonpayable-procedure/c]
       [(equal? keywords (keywords-of 'function 'payable)) #'payable-procedure/c]
+      [(equal? keywords (keywords-of 'call 'payable)) #'payable-call/c]
       [else #'any-procedure/c]))
 
   (define (keyword-union kind overloads)

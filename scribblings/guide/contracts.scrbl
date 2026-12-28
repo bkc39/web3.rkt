@@ -87,7 +87,8 @@ holds.
           (abi-revert-name revert)
           (abi-revert-arguments revert)]
 
-A send can still be mined and fail: the chain can change after the estimate, and a send given
+The send's gas limit is the estimate and a margin, as in @secref["guide-sending"].  A send can still
+be mined and fail: the chain can change after the estimate, and a send given
 @racket[#:gas] is not estimated.  Such a send raises @racket[exn:fail:web3:transaction], which
 @racket[exn->abi-revert] reads as well.  A failure with no error given back, such as running out of
 gas, is a halt, and @racket[exn->halt] names it.  @secref["guide-errors"] lists the other errors.

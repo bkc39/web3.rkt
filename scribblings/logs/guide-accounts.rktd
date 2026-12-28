@@ -28,7 +28,7 @@
  ""
  "")
 ((transaction-nonce tx) (values "1\n") "" "")
-((transaction-gas-limit tx) (values "21000\n") "" "")
+((transaction-gas-limit tx) (values "121000\n") "" "")
 ((wei->string (transaction-max-fee-per-gas tx) 'gwei) (values "\"3\"\n") "" "")
 ((wei->string (receipt-effective-gas-price receipt) 'gwei)
  (values "\"2\"\n")
@@ -65,7 +65,7 @@
  "")
 ((exn:fail:web3:sent-tx-hash lost)
  (values
-  "\"0x6e642cb685ad8b0a38414305a77d144dcd9d48a60feb59af9487544f1c17a43b\"\n")
+  "\"0x28063f74c6a4eebaef757541cac23d884456240054b677cb2ea3359f914d8a00\"\n")
  ""
  "")
 ((define signed (exn:fail:web3:sent-transaction lost)) (values "") "" "")

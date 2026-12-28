@@ -13,6 +13,7 @@
 
 (provide call-function
          current-account
+         default-gas-margin
          deploy-code
          estimate-function
          init-code->bytes
@@ -50,13 +51,15 @@
            [else (decode-result/who who sig result)])))
 
 (define (send-function who address signature args
-                       #:from from #:value value #:gas gas #:errors errors #:provider provider)
+                       #:from from #:value value #:gas gas #:gas-margin margin
+                       #:errors errors #:provider provider)
   (define sig (string->abi-signature/who who signature))
   (check-error-signatures/who who errors)
   (define data (apply encode-call/who who sig args))
   (define-values (_tx-hash receipt)
     (submit who (required-sender who from)
-            #:to address #:data data #:value value #:gas gas #:errors errors #:provider provider))
+            #:to address #:data data #:value value #:gas gas #:gas-margin margin
+            #:errors errors #:provider provider))
   receipt)
 
 (define (estimate-function who address signature args
@@ -80,7 +83,8 @@
   (if (bytes? code) code (hex-string->bytes code)))
 
 (define (deploy-code who init-code constructor args
-                     #:from from #:value value #:gas gas #:errors errors #:provider provider)
+                     #:from from #:value value #:gas gas #:gas-margin margin
+                     #:errors errors #:provider provider)
   (define sig (constructor-signature who constructor))
   (check-error-signatures/who who errors)
   (define data
@@ -88,5 +92,6 @@
                   (encode-inputs who sig args)))
   (define-values (_tx-hash receipt)
     (submit who (required-sender who from)
-            #:to #f #:data data #:value value #:gas gas #:errors errors #:provider provider))
+            #:to #f #:data data #:value value #:gas gas #:gas-margin margin
+            #:errors errors #:provider provider))
   (values (receipt-contract-address receipt) receipt))

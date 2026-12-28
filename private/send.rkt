@@ -35,6 +35,7 @@
          call-raising-reverts
          call-transaction
          call-transaction/who
+         default-gas-margin
          define/filling
          estimate-gas
          fill-reason/c
@@ -51,9 +52,14 @@
          send-transaction
          send-transaction/receipt
          sender-address
+         sending->
          submit)
 
 (define receipt-timeout (make-parameter 30.0))
+
+(define default-gas-margin 100000)
+
+(define transaction-gas-cap (expt 2 24))
 
 (define field-types
   '((#:gas-price 0 1) (#:max-priority-fee-per-gas 2) (#:max-fee-per-gas 2) (#:access-list 1 2)))
@@ -121,6 +127,14 @@
   #:options
   ([#:errors errors errors/c '()]
    [#:provider provider provider/c (current-provider)]))
+
+(define-syntax-parse-rule (define/sending (name:id who:id from:id to:id order:id margin:id)
+                            body:expr ...+)
+  (define/filling (name who from to order #:gas-margin [margin default-gas-margin])
+    body ...))
+
+(define-syntax-parse-rule (sending-> first/c:expr result/c:expr)
+  (filling-> first/c [#:gas-margin uint64/c] result/c))
 
 (define (raise-fill who reason fmt . args)
   (raise (exn:fail:web3:fill
@@ -284,9 +298,12 @@
     [else (raise-fill who 'chain-id "#:chain-id is ~a, but the node's chain is ~a"
                       wanted chain-id)]))
 
-(define (filled-gas-limit who order estimated provider)
-  (or (fill-order-gas-limit order)
-      (estimate-gas who estimated (fill-order-errors order) provider)))
+(define (filled-gas-limit who order margin estimated provider)
+  (cond
+    [(fill-order-gas-limit order)]
+    [else
+     (define estimate (estimate-gas who estimated (fill-order-errors order) provider))
+     (max estimate (min transaction-gas-cap (+ estimate margin)))]))
 
 (define (filled-nonce who address order provider)
   (or (fill-order-nonce order)
@@ -355,14 +372,15 @@
   (check-conflicts who order rows)
   rows)
 
-(define (fill who from to order)
+(define (fill who from to order margin)
   (define provider (fill-order-provider order))
   (define rows (checked-rows who order))
   (define address (sender-address who from))
   (define candidates (candidate-types rows))
   (define fixed (fixed-type order candidates))
   (define chain-id (node-chain-id who order provider))
-  (define gas-limit (filled-gas-limit who order (order->call-object order address to #f) provider))
+  (define gas-limit
+    (filled-gas-limit who order margin (order->call-object order address to #f) provider))
   (define nonce (filled-nonce who address order provider))
   (define block? (block-needed? order fixed))
   (define base-fee (and block? (latest-base-fee who provider)))
@@ -382,9 +400,9 @@
                     "the transaction's sender is ~a, not the address it was filled for ~a"
                     sender address)))
 
-(define (send-raw who signer to order)
+(define (send-raw who signer to order margin)
   (define provider (fill-order-provider order))
-  (define-values (address tx) (fill who signer to order))
+  (define-values (address tx) (fill who signer to order margin))
   (define stx (signed-for who signer tx address provider))
   (define tx-hash (signed-transaction-hash stx))
   (define raw (bytes->hex-string (signed-transaction->bytes stx)))
@@ -406,22 +424,22 @@
                #:gas (transaction-gas-limit tx)
                #:access-list (and (positive? (transaction-type tx)) (transaction-access-list tx))))
 
-(define (send-raw/receipt who signer to order #:creates? [creates? #f])
-  (define stx (send-raw who signer to order))
+(define (send-raw/receipt who signer to order margin #:creates? [creates? #f])
+  (define stx (send-raw who signer to order margin))
   (define tx-hash (signed-transaction-hash stx))
   (values tx-hash
           (settle who tx-hash stx (replay-object stx) (fill-order-errors order)
                   (fill-order-provider order) creates?)))
 
-(define/filling (fill-transaction who from to order)
-  (define-values (_address tx) (fill who from to order))
+(define/sending (fill-transaction who from to order margin)
+  (define-values (_address tx) (fill who from to order margin))
   tx)
 
-(define/filling (send-signed-transaction who signer to order)
-  (signed-transaction-hash (send-raw who signer to order)))
+(define/sending (send-signed-transaction who signer to order margin)
+  (signed-transaction-hash (send-raw who signer to order margin)))
 
-(define/filling (send-signed-transaction/receipt who signer to order)
-  (define-values (_tx-hash receipt) (send-raw/receipt who signer to order))
+(define/sending (send-signed-transaction/receipt who signer to order margin)
+  (define-values (_tx-hash receipt) (send-raw/receipt who signer to order margin))
   receipt)
 
 ;;;; contract paths
@@ -430,15 +448,15 @@
   (when (>= v (expt 2 bits))
     (raise-conflict who "~a is more than a transaction's ~a bits hold" kw bits)))
 
-(define (submit who sender #:to to #:data data #:value value #:gas gas #:errors errors
-                #:provider provider)
+(define (submit who sender #:to to #:data data #:value value #:gas gas #:gas-margin margin
+                #:errors errors #:provider provider)
   (check-width who '#:value value 256)
   (check-width who '#:gas (or gas 0) 64)
   (define order
     (fill-order #:value value #:data data #:gas-limit gas #:errors errors #:provider provider))
   (if (signer? sender)
-      (send-raw/receipt who sender to order #:creates? (not to))
-      (send-from-node/receipt who sender to order #:creates? (not to))))
+      (send-raw/receipt who sender to order margin #:creates? (not to))
+      (send-from-node/receipt who sender to order margin #:creates? (not to))))
 
 ;;;; signed by the node
 
@@ -450,13 +468,14 @@
              'access-list (or (fill-order-access-list order) '()))]
     [(or #f 2) '()]))
 
-(define (send-from-node who address to order)
+(define (send-from-node who address to order margin)
   (define provider (fill-order-provider order))
   (define rows (checked-rows who order))
   (when (fill-order-chain-id order)
     (node-chain-id who order provider))
   (define fees (node-fees who order rows))
-  (define gas (filled-gas-limit who order (order->call-object order address to #f) provider))
+  (define gas
+    (filled-gas-limit who order margin (order->call-object order address to #f) provider))
   (define tx (apply order-object address to order 'gas-limit gas fees))
   (define tx-hash
     (call-raising-reverts
@@ -469,24 +488,24 @@
                                                     #:provider provider)))))))
   (values tx-hash gas))
 
-(define (send-from-node/receipt who address to order #:creates? [creates? #f])
-  (define-values (tx-hash gas) (send-from-node who address to order))
+(define (send-from-node/receipt who address to order margin #:creates? [creates? #f])
+  (define-values (tx-hash gas) (send-from-node who address to order margin))
   (values tx-hash
           (settle who tx-hash #f (order->call-object order address to gas)
                   (fill-order-errors order) (fill-order-provider order) creates?)))
 
-(define/filling (send-transaction who sender to order)
+(define/sending (send-transaction who sender to order margin)
   (define-values (tx-hash _gas)
     (if (signer? sender)
-        (values (signed-transaction-hash (send-raw who sender to order)) #f)
-        (send-from-node who sender to order)))
+        (values (signed-transaction-hash (send-raw who sender to order margin)) #f)
+        (send-from-node who sender to order margin)))
   tx-hash)
 
-(define/filling (send-transaction/receipt who sender to order)
+(define/sending (send-transaction/receipt who sender to order margin)
   (define-values (_tx-hash receipt)
     (if (signer? sender)
-        (send-raw/receipt who sender to order)
-        (send-from-node/receipt who sender to order)))
+        (send-raw/receipt who sender to order margin)
+        (send-from-node/receipt who sender to order margin)))
   receipt)
 
 ;;;; calls

@@ -2,12 +2,12 @@
 
 (module+ test
   (require (only-in racket/match match-define)
-           (only-in racket/string string-split)
+           (only-in racket/string string-contains? string-normalize-spaces string-split)
            rackunit
            (only-in web3/private/send fill-reasons)
            "helpers/manual.rkt")
 
-  (define sent-hash "0x353911be23e52e6b62f32b2323be63d06541c4ab17382cde9ff87b3174c3c9f6")
+  (define sent-hash "0x160f33532ea19ed394a539d14f3283627485718a567e5bb25a3cae976b5de2b9")
 
   (define expectations
     `(((void)
@@ -38,7 +38,7 @@
                         (to . "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
                         (data . "0x")
                         (value . "0x14d1120d7b160000")
-                        (gas . "0x5208"))))))
+                        (gas . "0x1d8a8"))))))
       ((void)
        (value ,(bytes-append (make-bytes 31 0) #"\52"))
        (value (("eth_call"
@@ -63,6 +63,17 @@
                               "node:8545 ended"))
        (value ,sent-hash))))
 
+  (define claims
+    '("An estimate is the gas limit the transaction would need now"
+      "Ethereum charges for the gas a transaction uses, not for its gas limit"
+      "spends all the gas it is given, as one that halts does"
+      "A chain that charges for the gas limit charges for the margin."
+      "needs a smaller @racket[gas-margin], or 0."
+      "the gas is estimated first, so a transaction that would revert raises"
+      "an estimate of the transfer's gas and the fees."
+      "Ethereum charges for the gas used, not for the limit"
+      "The gas limit the node estimates @racket[tx] needs."))
+
   (test-case "M1: the manual's sending examples give what the manual shows"
     (check-manual-examples 'send-eval expectations))
 
@@ -73,4 +84,14 @@
     (check-equal? (sort (map (lambda (s) (string->symbol (substring s 1)))
                              (string-split documented))
                         symbol<?)
-                  (sort fill-reasons symbol<?))))
+                  (sort fill-reasons symbol<?)))
+
+  (test-case "M3: the manual says what an estimate is and what a margin costs"
+    (define manual (string-normalize-spaces (manual-text)))
+    (for ([claim (in-list claims)])
+      (check-true (string-contains? manual claim) claim))
+    (for ([falsehood (in-list '("An estimate is the gas the transaction would use"
+                                "An estimate of the gas @racket[tx] would use"
+                                "Gas that is not used is not paid for"
+                                "needs a @racket[gas-margin] of 0"))])
+      (check-false (string-contains? manual falsehood) falsehood))))

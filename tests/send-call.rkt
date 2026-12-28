@@ -45,12 +45,12 @@
                     name)
       (check-equal? (params-of calls "eth_call") (list (list object "latest")) name)))
 
-  (test-case "C1: the keywords are send-transaction's and #:block"
+  (test-case "C1: the keywords are send-transaction's but #:gas-margin, and #:block"
     (define-values (required allowed) (procedure-keywords unchecked-call))
     (define-values (_send-required send-allowed) (procedure-keywords unchecked-send))
     (check-not-false (memq '#:gas-limit send-allowed))
     (check-equal? required '())
-    (check-equal? allowed (sort (cons '#:block send-allowed) keyword<?)))
+    (check-equal? allowed (sort (cons '#:block (remq '#:gas-margin send-allowed)) keyword<?)))
 
   (test-case "C2: a signer gives its address and signs nothing"
     (define signer (watched))

@@ -78,13 +78,13 @@
       (check-equal? data (bytes->hex-string (apply encode-call sig args)) name)
       (check-equal? (decode-call sig (hex-string->bytes data)) (checksummed inputs args) name)))
 
-  (test-case "a send estimates, sends with the estimate, and returns the receipt"
+  (test-case "a send estimates, sends with the estimate and the margin, and returns the receipt"
     (define-values (result calls)
       (run-mock (sending)
                 (lambda () (contract-send token "transfer(address,uint256)" anvil-bob 10
                                           #:from anvil-alice))))
     (check-eq? (receipt->jsexpr (first result)) mined)
-    (define with-gas (hash-set transfer-tx 'gas "0x5208"))
+    (define with-gas (hash-set transfer-tx 'gas "0x1d8a8"))
     (check-equal? calls
                   (list (list "eth_estimateGas" transfer-tx)
                         (list "eth_sendTransaction" with-gas)
@@ -92,7 +92,7 @@
     (define-values (_given given-calls)
       (run-mock (sending)
                 (lambda () (contract-send token "transfer(address,uint256)" anvil-bob 10
-                                          #:from anvil-alice #:gas 21000))))
+                                          #:from anvil-alice #:gas 121000))))
     (check-equal? given-calls
                   (list (list "eth_sendTransaction" with-gas)
                         (list "eth_getTransactionReceipt" tx-hash)))
@@ -458,12 +458,14 @@
                   (traffic (lambda ()
                              (contract-send token "transfer(address,uint256)" anvil-bob 1
                                             #:from (current-account) #:value 0 #:gas #f
+                                            #:gas-margin 100000
                                             #:errors '() #:provider (current-provider)))))
     (for ([deploy (list deploy-contract deploy-contract/receipt)])
       (check-equal? (traffic (lambda () (deploy #"\x60\x80")))
                     (traffic (lambda ()
                                (deploy #"\x60\x80" "constructor()"
                                        #:from (current-account) #:value 0 #:gas #f
+                                       #:gas-margin 100000
                                        #:errors '() #:provider (current-provider)))))))
 
   (test-case "the manual's examples give what it shows"
