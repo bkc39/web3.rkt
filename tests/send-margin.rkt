@@ -15,10 +15,17 @@
            "helpers/mock.rkt"
            (only-in "helpers/signers.rkt" signer0)
            (only-in "helpers/transactions.rkt" random-partial random-u64)
-           (only-in "util.rkt" anvil-alice anvil-bob check-blames-here insufficient-balance pick seeded))
+           (only-in "util.rkt" anvil-alice anvil-bob check-blames-here insufficient-balance seeded))
 
   (define-contract token-binding #:file "../examples/contracts/out/Token.sol/Token.json")
   (define-contract counter #:file "../examples/contracts/out/Counter.sol/Counter.json")
+
+  (define-contract vault
+    "constructor() payable"
+    "function get(uint256) view returns (uint256)"
+    "function get(uint256,uint256)"
+    "function pay() payable"
+    #:bytecode #"\x60\x80")
 
   (define token-abi
     (file->contract-abi (collection-file-path "examples/contracts/out/Token.sol/Token.json" "web3")))
@@ -30,7 +37,6 @@
   (define cap 16777216)
   (define u64-max (sub1 (expt 2 64)))
 
-  ;; The law, written out by cases, not as the library computes it.
   (define (expected-limit estimate margin)
     (cond
       [(>= estimate cap) estimate]
@@ -42,7 +48,6 @@
     (hash-set (filling #:estimate (number->hex-string estimate) #:receipt receipt #:replay replay)
               "eth_sendTransaction" tx-hash))
 
-  ;; The gas limit of the one transaction handed to the node.
   (define (sent-limit calls)
     (match (filter (lambda (call)
                      (member (first call) '("eth_sendTransaction" "eth_sendRawTransaction")))
@@ -54,7 +59,6 @@
   (define (result-limit result calls)
     (match result
       [(list (? transaction? tx)) (transaction-gas-limit tx)]
-      [(list (? exn? e)) (raise e)]
       [_ (sent-limit calls)]))
 
   (define (run node thunk)
@@ -62,7 +66,6 @@
     (when (exn? result) (raise result))
     (values result calls))
 
-  ;; name, a procedure of the sender and the keywords, and the senders it takes
   (define (keyworded procedure . positional)
     (lambda (from fields)
       (apply call-with-fields procedure (list* '#:from from fields) positional)))
@@ -86,15 +89,18 @@
       (deploy-contract-instance ,(keyworded deploy-contract-instance counter-abi) ,both #:gas)
       (token-binding-transfer ,(keyworded token-binding-transfer token anvil-bob 1) ,both #:gas)
       (token-binding-deposit ,(keyworded token-binding-deposit token "memo") ,both #:gas)
-      (counter-deploy ,(keyworded counter-deploy) ,both #:gas)))
+      (counter-deploy ,(keyworded counter-deploy) ,both #:gas)
+      (vault-deploy ,(keyworded vault-deploy) ,both #:gas)
+      (vault-get ,(keyworded vault-get token 1 2) ,both #:gas)
+      (vault-pay ,(keyworded vault-pay token) ,both #:gas)))
 
   (define (for-each-entry check)
-    (for* ([row (in-list entry-points)]
-           [from (in-list (third row))])
-      (match-define (list name procedure _ gas-keyword) row)
-      (check (format "~a from ~a" name (if (signer? from) "a signer" "an address"))
-             (lambda (fields) (procedure from fields))
-             gas-keyword)))
+    (for ([row (in-list entry-points)])
+      (match-define (list name procedure senders gas-keyword) row)
+      (for ([from (in-list senders)])
+        (check (format "~a from ~a" name (if (signer? from) "a signer" "an address"))
+               (lambda (fields) (procedure from fields))
+               gas-keyword))))
 
   (define (limit-of node thunk)
     (define-values (result calls) (run node thunk))
@@ -105,7 +111,7 @@
      (lambda (name send _gas-keyword)
        (for ([estimate (list 21000 145397 1000000)])
          (check-equal? (limit-of (node-estimating estimate) (lambda () (send '())))
-                       (+ estimate 100000)
+                       (+ estimate default-margin)
                        name)))))
 
   (test-case "M2: #:gas-margin sets what is added, and 0 adds nothing"
@@ -118,9 +124,9 @@
                        (format "~a ~a" name margin))))))
 
   (define edges
-    (list 1 21000 (- cap 100001) (- cap 100000) (- cap 99999) (sub1 cap) cap (add1 cap)
-          (- u64-max 1) u64-max))
-  (define margins (list 0 1 99999 100000 cap u64-max))
+    (list 1 21000 (- cap default-margin 1) (- cap default-margin) (- cap default-margin -1)
+          (sub1 cap) cap (add1 cap) (sub1 u64-max) u64-max))
+  (define margins (list 0 1 (sub1 default-margin) default-margin cap u64-max))
 
   (define (check-limit estimate margin)
     (define name (format "~a ~a" estimate margin))
@@ -171,7 +177,7 @@
       (define name (format "~s" fields))
       (check-equal? (map without-gas margined) (map without-gas bare) name)
       (check-equal? (- (sent-limit margined) (sent-limit bare))
-                    (if (memq '#:gas-limit fields) 0 100000)
+                    (if (memq '#:gas-limit fields) 0 default-margin)
                     name)))
 
   (test-case "M6: with a margin of 0 a send is the recorded transaction, byte for byte"
@@ -191,9 +197,9 @@
         (run-mock (node-estimating 30000 #:receipt failed #:replay (reverting "eth_call"))
                   (lambda () (send-transaction/receipt from anvil-bob
                                                        #:errors (list insufficient-balance)))))
-      (check-pred exn:fail:web3:transaction? (if (pair? e) (first e) e))
+      (check-pred exn:fail:web3:transaction? e)
       (match-define (list "eth_call" object _block) (last calls))
-      (check-equal? (hash-ref object 'gas) (number->hex-string 130000))))
+      (check-equal? (hash-ref object 'gas) (number->hex-string (+ 30000 default-margin)))))
 
   (test-case "M8: an estimate is the node's, with no margin"
     (for ([estimate (list 1 21000 145397 cap)])
@@ -219,8 +225,7 @@
       (check-blames-here (procedure anvil-alice anvil-bob #:gas-margin 0 #:provider node)))
     (for ([procedure (list contract-call contract-estimate-gas)])
       (check-exn #rx"#:gas-margin"
-                 (lambda () (keyword-apply procedure '(#:gas-margin) '(0)
-                                           (list token "f()()")))))
+                 (lambda () (procedure token "f()()" #:gas-margin 0))))
     (check-equal? (mock-provider-calls node) '()))
 
   (test-case "M10: a margin that is not a natural below 2^64 blames the caller before any request"
@@ -239,5 +244,8 @@
                                                      #:gas-margin bad))
         (check-blames-here (token-binding-transfer token anvil-bob 1 #:from anvil-alice
                                                    #:gas-margin bad))
-        (check-blames-here (counter-deploy #:from anvil-alice #:gas-margin bad))))
+        (check-blames-here (counter-deploy #:from anvil-alice #:gas-margin bad))
+        (check-blames-here (vault-deploy #:from anvil-alice #:gas-margin bad))
+        (check-blames-here (vault-get token 1 2 #:from anvil-alice #:gas-margin bad))
+        (check-blames-here (vault-pay token #:from anvil-alice #:gas-margin bad))))
     (check-equal? (mock-provider-calls node) '())))

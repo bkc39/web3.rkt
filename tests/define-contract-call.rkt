@@ -360,7 +360,17 @@
                           (exn-message nonce)))
     (check-regexp-match
      #rx"^vault-take/call: contract violation\n.*unexpected keyword argument #:value"
-     (exn-message (refused (lambda () (keyword-apply vault-take/call '(#:value) '(4) (list token 1)))))))
+     (exn-message (refused (lambda () (keyword-apply vault-take/call '(#:value) '(4) (list token 1))))))
+    (define (margin-refusal procedure)
+      (define e (refused (lambda () (procedure token 1 #:gas-margin 0))))
+      (check-pred exn:fail:contract? e)
+      (exn-message e))
+    (check-equal? (margin-refusal vault-mix)
+                  "vault-mix: mix is called, not sent; #:gas-margin is not allowed")
+    (for ([only-calls (in-list (list vault-peek vault-mix/call))])
+      (check-regexp-match
+       #rx"^vault-[a-z/]+: contract violation\n.*unexpected keyword argument #:gas-margin"
+       (margin-refusal only-calls))))
 
   (test-case "bad values given to a call procedure blame the module applying it"
     (check-blames-here (vault-take/call 42 1))
