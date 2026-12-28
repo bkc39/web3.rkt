@@ -372,7 +372,8 @@
   (define price
     (and strategy
          (takes-strategy-price? order)
-         (parameterize ([current-provider (fill-order-provider order)])
+         (parameterize ([current-provider (fill-order-provider order)]
+                        [current-gas-price-strategy #f])
            (strategy (given-object address to order)))))
   (if price (fill-order-set order '#:gas-price price) order))
 

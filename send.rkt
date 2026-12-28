@@ -2,10 +2,11 @@
 
 (require racket/contract/base
          (only-in "eth/receipt.rkt" receipt?)
+         (only-in "private/argument.rkt" closed-call/c)
          (only-in "private/contracts.rkt" from/c sender/c)
          (only-in "private/eth-params.rkt" block-param/c block-param->string)
          "private/exn.rkt"
-         (only-in "private/opaque.rkt" opaque->)
+         (only-in "private/opaque.rkt" opaque-> opaque/c)
          (only-in "private/send.rkt"
                   call-order
                   call-transaction
@@ -40,7 +41,14 @@
           [send-transaction (sending-> sender/c transaction-hash/c)]
           [send-transaction/receipt (sending-> sender/c receipt?)]))
 
-(define gas-price-strategy/c (-> hash? (or/c #f uint256/c)))
+(define strategy-procedure/c
+  (opaque/c 'procedure? "a procedure of one argument"
+            (lambda (v) (and (procedure? v) (procedure-arity-includes? v 1)))))
+(define strategy-price/c
+  (opaque/c '(or/c #f uint256/c) "#f or an integer in [0, 2^256)" (or/c #f uint256/c)))
+(define gas-price-strategy/c
+  (and/c strategy-procedure/c
+         (closed-call/c (-> (opaque/c 'hash? "a hash table" hash?) strategy-price/c))))
 
 (define/filling (estimate-transaction who from to order #:block [block "latest"])
   (define (request tx provider)

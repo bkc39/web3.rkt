@@ -1,13 +1,13 @@
 #lang racket/base
 
-;; current-gas-price-strategy: a program's own gas price for its transactions.
-
 (module+ test
   (require (only-in racket/contract exn:fail:contract:blame?)
            racket/list
            racket/match
+           (only-in racket/string string-contains? string-prefix?)
            rackunit
            web3
+           (only-in "helpers/accounts.rkt" anvil-keys)
            "helpers/entry-points.rkt"
            "helpers/fees.rkt"
            "helpers/mock.rkt"
@@ -15,18 +15,15 @@
            (only-in "helpers/transactions.rkt" random-partial)
            (only-in "util.rkt" anvil-alice anvil-bob check-blames-here seeded))
 
-  (define gwei (expt 10 9))
   (define price 123456789)
   (define node-answers
     (hash-set* (filling #:receipt (hash-set mined 'contractAddress token))
                "eth_sendTransaction" tx-hash))
 
-  ;; What thunk gives, or raises, and its requests, with strategy as the strategy.
   (define (run strategy thunk [answers node-answers])
     (run-mock answers
               (lambda () (parameterize ([current-gas-price-strategy strategy]) (thunk)))))
 
-  ;; A strategy that gives v, and a box of the transactions it was asked for, last first.
   (define (giving v)
     (define asked (box '()))
     (values (lambda (tx) (set-box! asked (cons tx (unbox asked))) v)
@@ -37,7 +34,6 @@
       [(list (list _ object)) object]
       ['() #f]))
 
-  ;; The fees of the transactions a run filled, signed or handed to the node.
   (define (fees-of result calls)
     (define object (sent-object calls))
     (if object
@@ -67,15 +63,15 @@
     (check-equal? (length rows) 15)
     (define base
       (hash-set* node-answers
-                 "eth_maxPriorityFeePerGas" (number->hex-string (* 3 gwei))
-                 "eth_feeHistory" (history-of (list 0 (* 12/10 gwei) (* 14/10 gwei)))))
+                 "eth_maxPriorityFeePerGas" (number->hex-string (gwei->wei 3))
+                 "eth_feeHistory" (history-of (list 0 (gwei->wei "1.2") (gwei->wei "1.4")))))
     (for ([row (in-list rows)])
       (match-define (list name method? kind given requests fees seen) row)
       (define answers (if method? base (hash-remove base "eth_maxPriorityFeePerGas")))
       (define-values (strategy asked)
         (match kind
           ['none (values #f (box '()))]
-          ['rpc (define-values (_give asked) (giving #f))
+          ['rpc (define asked (box '()))
                 (values (lambda (tx) (set-box! asked (list tx)) (rpc-gas-price-strategy tx)) asked)]
           [(list 'price v) (giving v)]))
       (define-values (result calls)
@@ -114,9 +110,9 @@
 
   (test-case "G3: a price is #:gas-price's; a send whose fields allow none is as without a strategy"
     (define prng (seeded 1 6 5 8 5 3))
-    (define asked-counts
-      (for*/list ([_ (in-range 300)]
-                  [from (in-list both)])
+    (define asked-count
+      (for*/sum ([_ (in-range 300)]
+                 [from (in-list both)])
         (define fields (random-partial prng))
         (define takes? (takes-gas-price? (apply hasheq fields)))
         (define name (format "~s" fields))
@@ -130,7 +126,7 @@
         (check-equal? calls expected-calls name)
         (check-equal? (length (unbox asked)) (if takes? 1 0) name)
         (length (unbox asked))))
-    (check-true (< 100 (apply + asked-counts) 500)))
+    (check-true (< 100 asked-count 500)))
 
   (test-case "G4: a strategy that gives #f changes nothing"
     (define prng (seeded 2 6 5 8 5 3))
@@ -158,7 +154,7 @@
         (check-equal? tx (second (last calls)) (format "~s" fields)))))
 
   (test-case "G5: a strategy's requests go to the send's provider"
-    (define-values (_strategy asked) (giving #f))
+    (define asked (box #f))
     (define inner (mock-provider node-answers))
     (define outer (mock-provider (hash)))
     (parameterize ([current-provider outer]
@@ -172,14 +168,20 @@
 
   (test-case "G6: calls, estimates and traces ask no strategy"
     (define-values (strategy asked) (giving price))
-    (define answers (hash-set node-answers "debug_traceCall" (hasheq)))
-    (for ([ask (list (lambda () (call-transaction anvil-alice anvil-bob))
-                     (lambda () (estimate-transaction anvil-alice anvil-bob))
-                     (lambda () (call-transaction/trace anvil-alice anvil-bob))
-                     (lambda () (contract-call token "f()" #:from anvil-alice))
-                     (lambda () (contract-estimate-gas token "f()" #:from anvil-alice))
-                     (lambda () (eth-gas-price)))])
-      (run strategy ask answers))
+    (define answers
+      (hash-set* node-answers "eth_call" (hex-word 1) "debug_traceCall" (hasheq)))
+    (for ([row (in-list
+                `(("eth_call" ,(lambda () (call-transaction anvil-alice anvil-bob)))
+                  ("eth_estimateGas" ,(lambda () (estimate-transaction anvil-alice anvil-bob)))
+                  ("debug_traceCall" ,(lambda () (call-transaction/trace anvil-alice anvil-bob)))
+                  ("eth_call"
+                   ,(lambda () (contract-call token "f()(uint256)" #:from anvil-alice)))
+                  ("eth_estimateGas"
+                   ,(lambda () (contract-estimate-gas token "f()" #:from anvil-alice)))
+                  ("eth_gasPrice" ,eth-gas-price)))])
+      (match-define (list method ask) row)
+      (define-values (_result calls) (run strategy ask answers))
+      (check-equal? (method-names calls) (list method)))
     (check-equal? (unbox asked) '()))
 
   (test-case "G7: a strategy is asked after the arguments and the chain id are checked, then the rest"
@@ -215,6 +217,24 @@
        (check-eq? result e name)
        (check-equal? (remove "eth_chainId" (method-names calls)) '() name))))
 
+  (test-case "G8: while a strategy runs none is set, so a fill inside it asks no strategy"
+    (for-each-entry
+     (lambda (name send _gas-keyword)
+       (define asked (box 0))
+       (define inner (box #f))
+       (define (strategy _tx)
+         (set-box! asked (add1 (unbox asked)))
+         (when (> (unbox asked) 1)
+           (error "asked again"))
+         (check-false (current-gas-price-strategy))
+         (set-box! inner (fill-transaction signer0 anvil-bob))
+         price)
+       (define-values (result calls) (run strategy (lambda () (send '()))))
+       (when (exn? result) (raise result))
+       (check-equal? (unbox asked) 1 name)
+       (check-equal? (transaction-type (unbox inner)) 2 name)
+       (check-equal? (fee-requests calls) '(("eth_maxPriorityFeePerGas")) name))))
+
   (define blames-here #rx"blaming: [^\n]*tests/send-gas-price-strategy")
 
   (test-case "G9: a price that is not a natural below 2^256 blames who set the strategy"
@@ -226,6 +246,11 @@
       (check-regexp-match #rx"^current-gas-price-strategy: contract violation" (exn-message e))
       (check-regexp-match blames-here (exn-message e))
       (check-equal? (remove "eth_chainId" (method-names calls)) '()))
+    (for ([from (in-list both)])
+      (define-values (e _calls)
+        (run (lambda (_tx) (values 1 2)) (lambda () (send-transaction from anvil-bob))))
+      (check-pred exn:fail:contract:blame? e)
+      (check-regexp-match blames-here (exn-message e)))
     (for ([edge (in-list (list 0 (sub1 (expt 2 256))))])
       (define-values (strategy _asked) (giving edge))
       (define-values (result calls) (run strategy (lambda () (fill-transaction signer0 anvil-bob))))
@@ -238,9 +263,31 @@
       (check-blames-here (parameterize ([current-gas-price-strategy bad]) (void))))
     (check-false (current-gas-price-strategy)))
 
+  (test-case "G9: a refused strategy or price is described, never shown"
+    (define key-text (first anvil-keys))
+    (define (refusal strategy thunk)
+      (define-values (e _calls) (run strategy thunk))
+      (check-pred exn:fail:contract:blame? e)
+      (exn-message e))
+    (define (fill) (fill-transaction signer0 anvil-bob))
+    (for ([message
+           (in-list
+            (list (refusal #f (lambda () (current-gas-price-strategy key-text)))
+                  (refusal (lambda (_tx) key-text) fill)
+                  (refusal (lambda (_tx) price)
+                           (lambda () ((current-gas-price-strategy) key-text)))))])
+      (check-true (string-prefix? message "current-gas-price-strategy: contract violation"))
+      (check-true (string-contains? message "given: a string of 66 characters") message)
+      (check-regexp-match blames-here message)
+      (check-false (string-contains? message (substring key-text 2))))
+    (define twice
+      (refusal (lambda (_tx) price)
+               (lambda () ((current-gas-price-strategy) key-text key-text))))
+    (check-false (string-contains? twice (substring key-text 2))))
+
   (test-case "G10: rpc-gas-price-strategy is the node's gas price, whatever the transaction"
     (define-values (result calls) (run #f (lambda () (rpc-gas-price-strategy (hasheq)))))
-    (check-equal? result (list (* 2 gwei)))
+    (check-equal? result (list (gwei->wei 2)))
     (check-equal? calls '(("eth_gasPrice")))
     (for ([bad (in-list (list 'null #f "zz" 5 (number->hex-string (expt 2 256))))])
       (define answers (hash-set node-answers "eth_gasPrice" bad))
