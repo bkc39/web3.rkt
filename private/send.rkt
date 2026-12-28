@@ -88,6 +88,7 @@
   #:with (key:fill-keyword ...) #'(sent ... option ...)
   #:with new-order (format-id #'order "new-~a" #'order)
   #:with order-ref (format-id #'order "~a-ref" #'order)
+  #:with order-set (format-id #'order "~a-set" #'order)
   #:with order->hash (format-id #'order "~a->hash" #'order)
   #:with (accessor ...) (for/list ([field (in-list (attribute key.field))])
                           (format-id #'order "~a-~a" #'order field))
@@ -100,6 +101,8 @@
     (define (order-ref fields kw)
       (case kw
         [(key.kw) (accessor fields)] ...))
+    (define (order-set fields kw value)
+      (new-order (if (eq? kw 'key.kw) value (accessor fields)) ...))
     (define (order->hash fields)
       (for/hasheq ([name (in-list '(sent.field ...))]
                    [value (in-list (list (sent-accessor fields) ...))]
@@ -162,6 +165,9 @@
             ([(name value) (in-hash fields)]
              #:when value)
     (hash-set object (field-json-key name) (field->jsexpr name value))))
+
+(define (given-object from to order)
+  (fields-object from (hash-set (fill-order->hash order) 'to to)))
 
 (define (order-object from to order . fields)
   (fields-object from (apply hash-set* (fill-order->hash order)
@@ -264,7 +270,8 @@
        [#f (first-disjoint more)]
        [(cons other _) (list kw other)])]))
 
-(define (check-conflicts who order rows)
+(define (check-conflicts who order)
+  (define rows (given-rows order))
   (define type (fill-order-type order))
   (define priority (fill-order-max-priority-fee-per-gas order))
   (define max-fee (fill-order-max-fee-per-gas order))
@@ -279,8 +286,8 @@
      (raise-conflict who "#:max-priority-fee-per-gas is more than #:max-fee-per-gas")]
     [else (void)]))
 
-(define (candidate-types rows)
-  (for/fold ([types '(0 1 2)]) ([row (in-list rows)])
+(define (candidate-types order)
+  (for/fold ([types '(0 1 2)]) ([row (in-list (given-rows order))])
     (filter (lambda (type) (memv type (rest row))) types)))
 
 (define (fixed-type order candidates)
@@ -354,7 +361,20 @@
     [else (values priority cap)]))
 
 (define (rpc-gas-price-strategy _tx)
-  (error 'unimplemented))
+  (ask 'rpc-gas-price-strategy "gas price" 256 (current-provider) "eth_gasPrice"))
+
+(define (takes-strategy-price? order)
+  (not (or (fill-order-gas-price order)
+           (eqv? (fixed-type order (candidate-types order)) 2))))
+
+(define (order/strategy address to order)
+  (define strategy (current-gas-price-strategy))
+  (define price
+    (and strategy
+         (takes-strategy-price? order)
+         (parameterize ([current-provider (fill-order-provider order)])
+           (strategy (given-object address to order)))))
+  (if price (fill-order-set order '#:gas-price price) order))
 
 (define (gas-price who order provider)
   (or (fill-order-gas-price order) (ask who "gas price" 256 provider "eth_gasPrice")))
@@ -378,19 +398,18 @@
                          #:gas-price (gas-price who order provider) #:gas-limit gas-limit
                          #:to to #:value value #:data data)]))
 
-(define (checked-rows who order)
-  (define rows (given-rows order))
+(define (check-order who order)
   (check-error-signatures/who who (fill-order-errors order))
-  (check-conflicts who order rows)
-  rows)
+  (check-conflicts who order))
 
-(define (fill who from to order margin)
-  (define provider (fill-order-provider order))
-  (define rows (checked-rows who order))
+(define (fill who from to given margin)
+  (define provider (fill-order-provider given))
+  (check-order who given)
   (define address (sender-address who from))
-  (define candidates (candidate-types rows))
+  (define chain-id (node-chain-id who given provider))
+  (define order (order/strategy address to given))
+  (define candidates (candidate-types order))
   (define fixed (fixed-type order candidates))
-  (define chain-id (node-chain-id who order provider))
   (define gas-limit
     (filled-gas-limit who order margin (order->call-object order address to #f) provider))
   (define nonce (filled-nonce who address order provider))
@@ -472,20 +491,21 @@
 
 ;;;; signed by the node
 
-(define (node-fees who order rows)
+(define (node-fees who order)
   (define provider (fill-order-provider order))
-  (match (fixed-type order (candidate-types rows))
+  (match (fixed-type order (candidate-types order))
     [0 (list 'gas-price (gas-price who order provider))]
     [1 (list 'gas-price (gas-price who order provider)
              'access-list (or (fill-order-access-list order) '()))]
     [(or #f 2) '()]))
 
-(define (send-from-node who address to order margin)
-  (define provider (fill-order-provider order))
-  (define rows (checked-rows who order))
-  (when (fill-order-chain-id order)
-    (node-chain-id who order provider))
-  (define fees (node-fees who order rows))
+(define (send-from-node who address to given margin)
+  (define provider (fill-order-provider given))
+  (check-order who given)
+  (when (fill-order-chain-id given)
+    (node-chain-id who given provider))
+  (define order (order/strategy address to given))
+  (define fees (node-fees who order))
   (define gas
     (filled-gas-limit who order margin (order->call-object order address to #f) provider))
   (define tx (apply order-object address to order 'gas-limit gas fees))
@@ -524,11 +544,11 @@
 
 (define (call-order who from to order request)
   (define provider (fill-order-provider order))
-  (checked-rows who order)
+  (check-order who order)
   (define address (and from (sender-address who from)))
   (when (fill-order-chain-id order)
     (node-chain-id who order provider))
-  (define tx (fields-object address (hash-set (fill-order->hash order) 'to to)))
+  (define tx (given-object address to order))
   (call-raising-reverts (fill-order-errors order) (lambda () (request tx provider))))
 
 (define/filling (call-transaction who from to order #:block [block "latest"])

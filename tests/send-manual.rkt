@@ -40,6 +40,10 @@
                         (value . "0x14d1120d7b160000")
                         (gas . "0x1d8a8"))))))
       ((void)
+       (void)
+       (value 0)
+       (value 10000000000))
+      ((void)
        (value ,(bytes-append (make-bytes 31 0) #"\52"))
        (value (("eth_call"
                 #hasheq((to . "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
