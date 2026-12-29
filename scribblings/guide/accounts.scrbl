@@ -102,8 +102,7 @@ and here the priority fee is the largest of the medians of the last five blocks.
                               #:max-priority-fee-per-gas (recent-fee)))
           (wei->string (transaction-max-priority-fee-per-gas chosen) 'gwei)]
 
-The sends take the same keywords, and so do a contract's procedures, as
-@secref["guide-signer-contracts"] shows.
+The sends take the same keywords.
 
 A legacy transaction pays one gas price instead of the two fees, and some chains take no other.  A
 legacy transaction pays its whole gas price even when the base fee is far below that price, so
@@ -138,7 +137,7 @@ there.
           (receipt-succeeded? (token-transfer gold bob 250))
           (token-balance-of gold bob)]
 
-The keywords that choose a transaction's fee, nonce or access list go to the token's procedures too.
+The token's procedures take a transaction's fee, nonce and access list too.
 
 @examples[#:eval ev
           #:label #f

@@ -40,8 +40,9 @@ up names and signature strings in its ABI, and one it does not hold raises
 for an @racket[abi-function], or a function looked up, that is not
 @tt{payable} raises @racket[exn:fail:web3:abi].
 
-The other fields given go with the call and are checked as by @racket[call-transaction], whose
-@racket[#:gas-limit] is @racket[gas] here; none is filled.
+A transaction's fields, when given, go with the call and are checked as by
+@racket[call-transaction], with @racket[#:gas] for its @racket[#:gas-limit].  Those not given are
+not filled.
 
 @examples[#:eval contract-eval
           (define token "0x5FbDB2315678afecb367f032d93F642f64180aa3")
@@ -86,11 +87,11 @@ The node's refusals are raised unchanged; a send whose outcome is unknown,
 such as one whose receipt never came, raises @racket[exn:fail:web3:sent].
 
 The transaction is the one @racket[send-transaction] sends with the same fields, with
-@racket[gas] for its @racket[#:gas-limit]: a signer signs it and it is sent raw, or the node signs
-it for an address, and the fields not given are filled in the same way.  Fields of two types, such
-as a @racket[gas-price] and a @racket[max-fee-per-gas], raise @racket[exn:fail:contract] before any
-request, and a @racket[chain-id] other than the node's raises @racket[exn:fail:web3:fill].  Calls
-and estimates from a signer use its address.
+@racket[#:gas] for its @racket[#:gas-limit]: a signer signs it and it is sent raw, or the node
+signs it for an address, and the fields not given are filled in the same way.  Fields of two
+transaction types, such as a @racket[gas-price] and a @racket[max-fee-per-gas], raise
+@racket[exn:fail:contract] before any request, and a @racket[chain-id] other than the node's raises
+@racket[exn:fail:web3:fill].  Calls and estimates from a signer use its address.
 
 @racketblock[
 (define receipt
