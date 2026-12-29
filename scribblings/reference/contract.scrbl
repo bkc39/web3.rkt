@@ -181,8 +181,8 @@ receipt.  Senders, the transaction's fields and failures are as for @racket[cont
                   exact-nonnegative-integer?])]{
 @racket[deploy-contract/fill] returns the unsigned transaction of the same @racket[deploy-contract],
 as @racket[contract-fill] does, and @racket[deploy-contract/estimate-gas] returns its gas, as
-@racket[contract-estimate-gas] does.  Neither deploys.  Once the filled transaction is mined, the
-contract is at @racket[create-address] of the sender and the nonce.
+@racket[contract-estimate-gas] does.  Neither deploys.  Once the filled transaction is mined and
+has succeeded, the contract is at @racket[create-address] of the sender and the nonce.
 
 For an ABI read while the program runs, pass its @racket[contract-abi-bytecode], its
 @racket[contract-abi-constructor] unless that is @racket[#f], and its @racket[contract-abi-errors]
