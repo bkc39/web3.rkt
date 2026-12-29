@@ -102,6 +102,9 @@ and here the priority fee is the largest of the medians of the last five blocks.
                               #:max-priority-fee-per-gas (recent-fee)))
           (wei->string (transaction-max-priority-fee-per-gas chosen) 'gwei)]
 
+The sends take the same keywords, and so do a contract's procedures, as
+@secref["guide-signer-contracts"] shows.
+
 A legacy transaction pays one gas price instead of the two fees, and some chains take no other.  A
 legacy transaction pays its whole gas price even when the base fee is far below that price, so
 prefer the two fees on a chain with base fees.
@@ -134,6 +137,16 @@ there.
           (define gold (token-deploy "Gold" "GLD" 1000))
           (receipt-succeeded? (token-transfer gold bob 250))
           (token-balance-of gold bob)]
+
+The keywords that choose a transaction's fee, nonce or access list go to the token's procedures too.
+
+@examples[#:eval ev
+          #:label #f
+          (define paid
+            (token-transfer gold bob 250 #:max-priority-fee-per-gas (gwei->wei 2)))
+          (define mined
+            (eth-get-transaction-by-hash (receipt-transaction-hash paid)))
+          (wei->string (transaction-info-max-priority-fee-per-gas mined) 'gwei)]
 
 A call signs nothing: it uses the signer's address.  @filepath{examples/14-sending.rkt} deploys a
 contract and sends ether from a key anvil does not hold.
