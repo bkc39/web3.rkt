@@ -57,6 +57,9 @@ every request once.
                     #:retry (retry-policy #:attempts 3 #:max-delay 5))
 (url->http-provider (getenv "ETH_RPC_URL") #:retry #f)]
 
+@racket[wait-for-receipt] asks for a receipt about four times a second.  For a node that limits
+requests, its @racket[#:interval] is the seconds between two of them.
+
 @section[#:tag "guide-node-errors"]{Which Error Is Which}
 
 @secref["guide-errors"] lists the exceptions a node's failures raise.  A timeout is a kind of

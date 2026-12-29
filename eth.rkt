@@ -110,7 +110,7 @@
                    (->* () (#:provider (or/c #f provider?)) exact-nonnegative-integer?))]
           [wait-for-receipt
            (->* (hash-argument/c)
-                (#:timeout real? #:interval real? #:provider (or/c #f provider?))
+                (#:timeout real? #:interval (or/c #f (>=/c 0)) #:provider (or/c #f provider?))
                 receipt?)]))
 
 (module* internal #f
@@ -312,13 +312,14 @@
                        (lambda () (eth-max-priority-fee-per-gas #:provider provider))))
                     'eth-max-priority-fee-per-gas))
 
-(define receipt-poll-interval 0.002)
+(define first-receipt-wait 0.002)
+(define longest-receipt-wait 0.25)
 (define current-receipt-sleep (make-parameter sleep))
 
 ;; A node may answer eth_sendTransaction before the receipt is queryable.
 (define (poll-receipt who tx-hash timeout interval provider)
   (define deadline (+ (current-inexact-milliseconds) (* 1000 timeout)))
-  (let loop ([interval interval])
+  (let loop ([wait (or interval first-receipt-wait)])
     (define raw (rpc-call "eth_getTransactionReceipt" (list tx-hash) #:provider provider))
     (cond
       [(not (eq? raw 'null)) raw]
@@ -328,13 +329,13 @@
                (current-continuation-marks)))]
       [else
        (define left (/ (- deadline (current-inexact-milliseconds)) 1000))
-       ((current-receipt-sleep) (min interval (max 0 left)))
-       (loop (max interval (min 0.25 (* 2 interval))))])))
+       ((current-receipt-sleep) (min wait (max 0 left)))
+       (loop (or interval (min longest-receipt-wait (* 2 wait))))])))
 
 (define/who (wait-for-receipt who
                               tx-hash
                               [read-receipt #:public jsexpr->receipt-of]
                               #:timeout [timeout 30.0]
-                              #:interval [interval receipt-poll-interval]
+                              #:interval [interval #f]
                               #:provider [provider (current-provider)])
   (read-receipt who (poll-receipt who tx-hash timeout interval provider) tx-hash))

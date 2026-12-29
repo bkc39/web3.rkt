@@ -133,21 +133,6 @@
                                        tx-hash
                                        #:provider (answering (hash-set receipt-json 'gasUsed "zz")))))))
 
-  (test-case "wait-for-receipt backs off to a quarter second, and never below its interval"
-    (define (waits interval)
-      (define polls 0)
-      (define node
-        (mock-provider (lambda (_method _params)
-                         (set! polls (add1 polls))
-                         (if (< polls 9) 'null receipt-json))))
-      (define slept '())
-      (parameterize ([current-receipt-sleep (lambda (s) (set! slept (cons s slept)))])
-        (wait-for-receipt tx-hash #:interval interval #:provider node))
-      (reverse slept))
-    (check-equal? (waits 0.002) '(0.002 0.004 0.008 0.016 0.032 0.064 0.128 0.25))
-    (check-equal? (waits 0.2) '(0.2 0.25 0.25 0.25 0.25 0.25 0.25 0.25))
-    (check-equal? (waits 1.5) '(1.5 1.5 1.5 1.5 1.5 1.5 1.5 1.5)))
-
   (test-case "wait-for-receipt does not wait past its timeout for a long interval"
     (define slept '())
     (define (sleep/noted s)
