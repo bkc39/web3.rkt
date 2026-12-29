@@ -31,7 +31,7 @@
   (cond
     [(eq? kw '#:gas-margin)
      (refused (if (eq? kind 'estimate) "estimated, not sent" "called, not sent"))]
-    [(and (eq? kw '#:block) (eq? kind 'fill)) (refused "filled, not called")]
+    [(eq? kw '#:block) (refused (if (eq? kind 'fill) "filled, not called" "sent, not called"))]
     [(memq kw all-keywords) (refused (if function mutability "not payable"))]
     [else
      (format "unknown keyword ~a; allowed: ~a"
