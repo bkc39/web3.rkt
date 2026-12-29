@@ -77,7 +77,13 @@
       ((vault-deploy/estimate-gas 1 2)
        "vault-deploy/estimate-gas: takes 1 argument; given 2")
       ((vault-take/fill ,token 1 #:block 5)
-       "vault-take/fill: take is nonpayable; #:block is not allowed" #:block)
+       "vault-take/fill: take is filled, not called; #:block is not allowed" #:block)
+      ((vault-mix/fill ,token 1 #:block 5)
+       "vault-mix/fill: mix is filled, not called; #:block is not allowed" #:block)
+      ((vault-deploy/fill 1 #:block 5)
+       "vault-deploy/fill: the constructor is filled, not called; #:block is not allowed" #:block)
+      ((vault-deploy 1 #:block 5)
+       "vault-deploy: the constructor is not payable; #:block is not allowed" #:block)
       ((vault-take/estimate-gas ,token 1 #:gas-margin 0)
        "vault-take/estimate-gas: take is estimated, not sent; #:gas-margin is not allowed"
        #:gas-margin)
@@ -93,6 +99,7 @@
   (test-case "D7: a mistake where one is applied is a syntax error there"
     (define ns (fresh-namespace))
     (eval '(define-contract vault "function take(uint256)" "constructor(uint256)"
+             "function mix(uint256) view" "function mix(uint256,uint256)"
              #:bytecode #"\x60")
           ns)
     (for ([row (in-list refusal-rows)])
