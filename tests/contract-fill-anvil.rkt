@@ -1,0 +1,115 @@
+#lang racket/base
+
+(module+ test
+  (require (only-in racket/list first last)
+           rackunit
+           web3
+           (only-in "helpers/accounts.rkt" anvil-keys)
+           (only-in "util.rkt" anvil-alice anvil-bob raised))
+
+  (define-contract token #:file "../examples/contracts/out/Token.sol/Token.json")
+  (define-contract counter #:file "../examples/contracts/out/Counter.sol/Counter.json")
+
+  (define key (hex-string->secret-key (first anvil-keys)))
+  (define alice (local-signer key))
+  (define poor "0x00000000000000000000000000000000000000aa")
+
+  (define (send-raw tx)
+    (define signed (signer-sign-transaction alice tx))
+    (define tx-hash (eth-send-raw-transaction (signed-transaction->bytes signed)))
+    (values signed (wait-for-receipt tx-hash)))
+
+  (cond
+    [(not (current-anvil-path))
+     (displayln "skipping contract fill anvil tests: anvil not found")]
+    [else
+     (with-anvil ()
+       (define-values (at deployed)
+         (deploy-contract/receipt (contract-abi-bytecode counter) #:from anvil-alice))
+       (define count-block (receipt-block-number deployed))
+
+       (test-case "V1: an estimate at a block runs on that block's state"
+         (define fresh (counter-increment/estimate-gas at #:from anvil-alice))
+         (define used (receipt-gas-used (counter-increment at #:from anvil-alice)))
+         (define warm (counter-increment/estimate-gas at #:from anvil-alice))
+         (check-true (<= used fresh))
+         ;; the first increment writes a slot that held 0: 20000 gas, where the next writes for 2900
+         (check-equal? (- fresh warm) 17100)
+         (define instance (contract-instance counter at))
+         (for ([block (in-list (list count-block (add1 count-block) "latest" #f))]
+               [expected (in-list (list fresh warm warm warm))])
+           (for ([estimate (in-list (list (lambda ()
+                                            (counter-increment/estimate-gas at #:from anvil-alice
+                                                                            #:block block))
+                                          (lambda ()
+                                            (contract-estimate-gas instance 'increment
+                                                                   #:from alice #:block block))
+                                          (lambda ()
+                                            (contract-estimate-gas at "increment()"
+                                                                   #:from anvil-alice
+                                                                   #:block block))))])
+             (check-equal? (estimate) expected (format "~a" block)))))
+
+       (test-case "V2: a deploy's estimate is the gas the deploy uses, on the state of its block"
+         (check-equal? (counter-deploy/estimate-gas #:from anvil-alice) (receipt-gas-used deployed))
+         (check-equal? (deploy-contract/estimate-gas (contract-abi-bytecode counter) #:from alice)
+                       (receipt-gas-used deployed))
+         (define before (eth-block-number))
+         (send-transaction/receipt anvil-alice poor #:value (ether->wei 2))
+         (define (estimate . block)
+           (keyword-apply deploy-contract/estimate-gas '(#:block #:from #:value)
+                          (list (if (null? block) #f (first block)) poor (ether->wei 1))
+                          '(#"")))
+         (check-true (exact-positive-integer? (estimate)))
+         (check-pred exn:fail:web3:rpc? (raised (lambda () (estimate before)))))
+
+       (test-case "V3: a deploy filled, signed and sent raw is at create-address of its nonce"
+         (for ([fill (in-list (list (lambda () (token-deploy/fill "Gold" "GLD" 1000 #:from alice))
+                                    (lambda ()
+                                      (deploy-contract/fill (contract-abi-bytecode token)
+                                                            "constructor(string,string,uint256)"
+                                                            "Gold" "GLD" 1000 #:from anvil-alice))))])
+           (define tx (fill))
+           (check-false (transaction-to tx))
+           (define expected (create-address anvil-alice (transaction-nonce tx)))
+           (check-equal? (eth-get-code expected) #"")
+           (define-values (_signed receipt) (send-raw tx))
+           (check-true (receipt-succeeded? receipt))
+           (check-equal? (receipt-contract-address receipt) expected)
+           (check-equal? (token-balance-of expected anvil-alice) 1000)))
+
+       (define gold (token-deploy "Gold" "GLD" 1000 #:from alice))
+
+       (test-case "V4: a send filled changes nothing until it is signed and sent raw"
+         (define instance (contract-instance token gold #:from alice))
+         (for ([fill (in-list (list (lambda () (token-transfer/fill gold anvil-bob 250 #:from alice))
+                                    (lambda () (contract-fill instance 'transfer anvil-bob 250))))]
+               [balance (in-list '(250 500))])
+           (define-values (block nonce)
+             (values (eth-block-number) (eth-get-transaction-count anvil-alice "pending")))
+           (define tx (fill))
+           (check-equal? (fill) tx)
+           (check-equal? (list (eth-block-number) (eth-get-transaction-count anvil-alice "pending"))
+                         (list block nonce))
+           (define-values (signed receipt) (send-raw tx))
+           (check-equal? (receipt-transaction-hash receipt) (signed-transaction-hash signed))
+           (check-true (receipt-succeeded? receipt))
+           (check-equal? (token-balance-of gold anvil-bob) balance)
+           (define mined (eth-get-transaction-by-hash (receipt-transaction-hash receipt)))
+           (check-equal? (transaction-info-gas-limit mined) (transaction-gas-limit tx))
+           (check-equal? (- (transaction-gas-limit tx)
+                            (token-transfer/estimate-gas gold anvil-bob 250 #:from alice
+                                                         #:block block))
+                         100000)))
+
+       (test-case "V5: a fill whose estimate reverts names the token's error, and nothing is sent"
+         (define nonce (eth-get-transaction-count anvil-alice "pending"))
+         (for ([use (in-list (list (lambda () (token-transfer/fill gold anvil-bob 5000 #:from alice))
+                                   (lambda ()
+                                     (token-transfer/estimate-gas gold anvil-bob 5000
+                                                                  #:from alice))))])
+           (define e (raised use))
+           (check-pred exn:fail:web3:rpc:revert? e)
+           (check-equal? (abi-revert-name (exn->abi-revert e)) "InsufficientBalance")
+           (check-equal? (last (abi-revert-arguments (exn->abi-revert e))) 5000))
+         (check-equal? (eth-get-transaction-count anvil-alice "pending") nonce)))]))

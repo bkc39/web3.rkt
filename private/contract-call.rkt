@@ -17,8 +17,12 @@
 
 (provide call-function
          current-account
+         deploy-address
          deploy-code
+         estimate-deploy
          estimate-function
+         fill-deploy
+         fill-function
          init-code->bytes
          options-within
          receipt-timeout
@@ -70,6 +74,9 @@
   (define (request tx provider) (rpc-call "eth_estimateGas" (list tx) #:provider provider))
   (node-gas-estimate who (call-order who (sender options) address order request)))
 
+(define (fill-function who address signature args options)
+  (error 'unimplemented))
+
 (define (constructor-signature who constructor)
   (match (string->abi-signature/who who constructor)
     [(and sig (struct* abi-signature ([name "constructor"] [outputs #f]))) sig]
@@ -84,3 +91,13 @@
   (define data (bytes-append (init-code->bytes init-code) (encode-inputs who sig args)))
   (define receipt (send who #f data options))
   (values (receipt-contract-address receipt) receipt))
+
+(define (deploy-address who init-code constructor args options)
+  (define-values (address _receipt) (deploy-code who init-code constructor args options))
+  address)
+
+(define (estimate-deploy who init-code constructor args options)
+  (error 'unimplemented))
+
+(define (fill-deploy who init-code constructor args options)
+  (error 'unimplemented))

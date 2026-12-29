@@ -22,15 +22,18 @@
              '#:block (opaque block-param/c)
              '#:gas-margin (opaque gas-margin/c)))
 
-(define (contract-keyword/c kw)
-  (hash-ref keyword-contracts kw))
+(define estimate-contracts
+  (hash-set keyword-contracts '#:block (opaque (or/c #f block-param/c))))
+
+(define (contract-keyword/c kw [kind #f])
+  (hash-ref (if (eq? kind 'estimate) estimate-contracts keyword-contracts) kw))
 
 (begin-for-syntax
   (define-syntax-class kind
-    #:description "send, call, deploy or estimate"
+    #:description "send, call, deploy, estimate or fill"
     (pattern (~datum send)
              #:attr keywords (keywords-of 'function 'payable))
-    (pattern (~and name:id (~or* (~datum call) (~datum deploy) (~datum estimate)))
+    (pattern (~and name:id (~or* (~datum call) (~datum deploy) (~datum estimate) (~datum fill)))
              #:attr keywords (keywords-of (syntax-e #'name) 'payable)))
 
   (define-syntax-class formal
@@ -38,10 +41,10 @@
     (pattern _:id #:attr required? #t)
     (pattern [_:id _:expr] #:attr required? #f)))
 
-(define-syntax-parse-rule (bound-procedure/c positional:expr ...)
+(define-syntax-parse-rule (bound-procedure/c kind:id positional:expr ...)
   #:with (kw ...) all-keywords
   (->* (positional ...)
-       ((~@ kw (contract-keyword/c 'kw)) ...)
+       ((~@ kw (contract-keyword/c 'kw 'kind)) ...)
        #:rest list?
        any))
 
@@ -50,7 +53,7 @@
   #:with (name ...) (for/list ([kw (in-list (attribute kw))])
                       (format-id #'k "~a" (keyword->string (syntax-e kw))))
   (->i (required ...)
-       (optional ... (~@ kw [name (contract-keyword/c 'kw)]) ...)
+       (optional ... (~@ kw [name (contract-keyword/c 'kw 'k)]) ...)
        #:rest [args list?]
        result))
 

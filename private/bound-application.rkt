@@ -19,10 +19,11 @@
   (pattern _:expr #:attr keyword #f))
 
 (define (check-application self stx)
-  (match-define (struct* bound-procedure-info ([name name] [solidity what] [overloads overloads]
-                                               [kind kind]))
+  (match-define (struct* bound-procedure-info ([name name] [function function]
+                                               [overloads overloads] [kind kind]))
     self)
-  (define deploy? (eq? kind 'deploy))
+  (define deploy? (not function))
+  (define what (or function "the constructor"))
   (define (refuse at message)
     (raise-syntax-error name message stx at))
   (syntax-parse stx
@@ -41,12 +42,13 @@
            (define allowed (keywords-of kind mutability))]
      (for ([kw (in-list keywords)]
            #:unless (memq (syntax-e kw) allowed))
-       (refuse kw (keyword-message (if deploy? "the constructor" what)
+       (refuse kw (keyword-message kind
+                                   what
                                    (if deploy? "not payable" mutability)
                                    (syntax-e kw)
                                    allowed)))]))
 
-(struct bound-procedure-info (reference name solidity overloads kind)
+(struct bound-procedure-info (reference name function overloads kind)
   #:property prop:set!-transformer
   (lambda (self stx)
     (define reference (bound-procedure-info-reference self))

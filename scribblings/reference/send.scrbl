@@ -15,8 +15,9 @@ them.  No error here shows a signer or a key.
                  #:more ([#:gas-margin gas-margin uint64/c 100000])
                  transaction?]{
 A transaction from @racket[from], an address or a signer, to @racket[to] (@racket[#f] creates a
-contract).  It has the fields given; each field given as @racket[#f] comes from the node behind
-@racket[provider]:
+contract).  @racket[contract-fill] fills a call of a contract's function, and
+@racket[deploy-contract/fill] a deploy.  The transaction has the fields given; each field given as
+@racket[#f] comes from the node behind @racket[provider]:
 @itemlist[
  @item{the nonce, from @tt{eth_getTransactionCount} of @racket["pending"];}
  @item{the gas limit, from @tt{eth_estimateGas}, with @racket[gas-margin] added;}

@@ -108,6 +108,38 @@ transaction types, such as a @racket[gas-price] and a @racket[max-fee-per-gas], 
            (contract-send token "transfer(address,uint256)" token 5
                           #:from token #:gas-price 7 #:max-fee-per-gas 9))]}
 
+@defproc/contract[(contract-fill [target (or/c address? contract-instance?)]
+                                 [function (or/c string? symbol? abi-signature?)]
+                                 [arg any/c] ...)
+                  #:more ([#:gas-margin gas-margin uint64/c 100000])
+                  transaction?]{
+The transaction @racket[contract-send] would sign and send from a signer with the same arguments,
+neither signed nor sent: @racket[fill-transaction]'s, for the call of @racket[function].
+@racket[from] is an address or a signer; nothing is signed, so an address need not be an account of
+the node.  Arguments are checked as for @racket[contract-send], and an estimate that reverts raises
+@racket[exn:fail:web3:rpc:revert], decoded against the same errors.
+
+@racket[sign-transaction] and @racket[signer-sign-transaction] sign the transaction, and
+@racket[eth-send-raw-transaction] sends what they give.  Its nonce is fixed when it is filled: when
+the sender has sent another transaction with that nonce, the node refuses it.
+
+@examples[#:eval contract-eval
+          (define alice "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
+          (define filling
+            (mock-provider
+             (hash "eth_chainId" "0x7a69"
+                   "eth_estimateGas" "0xc8d7"
+                   "eth_getTransactionCount" "0x5"
+                   "eth_getBlockByNumber"
+                   (hasheq 'number "0x1" 'baseFeePerGas "0x3b9aca00")
+                   "eth_maxPriorityFeePerGas" "0x3b9aca00")))
+          (define tx
+            (contract-fill token "transfer(address,uint256)" alice 250
+                           #:from alice #:provider filling))
+          (transaction-nonce tx)
+          (transaction-gas-limit tx)
+          (decode-call "transfer(address,uint256)" (transaction-data tx))]}
+
 @deftogether[(
 @defproc/contract[(deploy-contract
                    [init-code (or/c bytes? (and/c string? #px"^0x(?:[0-9a-fA-F]{2})*$"))]
@@ -131,6 +163,37 @@ receipt.  Senders, the transaction's fields and failures are as for @racket[cont
   (deploy-contract token-code "constructor(string,string,uint256)"
                    "Token" "TOK" 1000000))
 ]}
+
+@deftogether[(
+@defproc/contract[(deploy-contract/fill
+                   [init-code (or/c bytes? (and/c string? #px"^0x(?:[0-9a-fA-F]{2})*$"))]
+                   [constructor (or/c string? abi-signature?) "constructor()"]
+                   [arg any/c] ...)
+                  #:more ([#:gas-margin gas-margin uint64/c 100000])
+                  transaction?]
+@defproc/contract[(deploy-contract/estimate-gas
+                   [init-code (or/c bytes? (and/c string? #px"^0x(?:[0-9a-fA-F]{2})*$"))]
+                   [constructor (or/c string? abi-signature?) "constructor()"]
+                   [arg any/c] ...)
+                  #:more ([#:block block (or/c #f block-param/c) #f])
+                  exact-nonnegative-integer?])]{
+The transaction of the deploy @racket[deploy-contract] makes with the same arguments, filled as by
+@racket[contract-fill], and the gas the node estimates for it, as @racket[contract-estimate-gas]
+gives it.  Nothing is deployed.  The contract of a filled deploy, once it is signed and sent, is at
+@racket[create-address] of its sender and its nonce.
+
+For an ABI read while the program runs, @racket[contract-abi-bytecode] gives @racket[init-code],
+@racket[contract-abi-constructor], when it is not @racket[#f], @racket[constructor], and
+@racket[contract-abi-errors] the @racket[errors].
+
+@examples[#:eval contract-eval
+          (define deploy
+            (deploy-contract/fill "0x6080" "constructor(uint256)" 7
+                                  #:from alice #:provider filling))
+          (transaction-to deploy)
+          (create-address alice (transaction-nonce deploy))
+          (deploy-contract/estimate-gas "0x6080" "constructor(uint256)" 7
+                                        #:from alice #:provider filling)]}
 
 @defproc[(create-address [sender address?]
                          [nonce (integer-in 0 (- (expt 2 64) 2))])
@@ -172,7 +235,7 @@ as an address collision, is not reproduced.}
                             [#:from from (or/c #f address? signer?) #f])
          contract-instance?]{
 A contract at @racket[address] described by @racket[abi]:
-@racket[contract-call], @racket[contract-send],
+@racket[contract-call], @racket[contract-send], @racket[contract-fill],
 @racket[contract-estimate-gas] and @racket[contract-logs] take it with a
 function or event name.  Its errors decode every revert; @racket[provider]
 and @racket[from], when given, replace @racket[current-provider] and
@@ -218,8 +281,10 @@ and @racket[from], when given, replace @racket[current-provider] and
 @defproc/contract[(contract-estimate-gas [target (or/c address? contract-instance?)]
                                          [function (or/c string? symbol? abi-signature?)]
                                          [arg any/c] ...)
+                  #:more ([#:block block (or/c #f block-param/c) #f])
                   exact-nonnegative-integer?]{
-The gas the node estimates for a @racket[contract-send] of the same arguments, with no margin.
+The gas the node estimates for a @racket[contract-send] of the same arguments, with no margin, on
+the state of @racket[block].  With @racket[#f] the request names no block, and the node chooses.
 The fields given go with the request, as for @racket[contract-call]; @racket[gas], when given, is
 the most the estimate may use.  A call that would revert raises
 @racket[exn:fail:web3:rpc:revert].}
@@ -275,11 +340,14 @@ artifact @racket[path-string] (relative to the enclosing file) when the
 module is compiled, or written as @tech{items}.  It also binds, for each
 function, a procedure named @racket[id] followed by the function's name in
 the table below; for each function that is not @tt{view} or @tt{pure}, that name
-followed by @racketidfont{/call}, a procedure that calls the function and sends nothing; for each
+followed by @racketidfont{/call}, a procedure that calls the function and sends nothing, by
+@racketidfont{/fill}, one that gives the send's transaction, and by @racketidfont{/estimate-gas},
+one that gives its gas; for each
 event, that name followed by
 @racketidfont{-event}, bound to the @racket[abi-event]; and, when the
 bytecode is known, @racket[id]@racketidfont{-deploy}, which deploys it
-with the constructor's inputs and returns the address.  There is one
+with the constructor's inputs and returns the address, with its own @racketidfont{/fill} and
+@racketidfont{/estimate-gas}.  There is one
 source, @racket[#:file] or the items, which come together, and at most one
 @racket[#:bytecode] and one @racket[#:rename], before or after it.  With
 @racket[#:bytecode], @racket[id]@racketidfont{-deploy} is bound even when
@@ -293,14 +361,17 @@ only for a @tt{payable} function) and the ABI's errors.
 A @racketidfont{/call} procedure takes the same address and inputs and is a
 @racket[contract-call], with its keywords (@racket[#:value] again only for a @tt{payable}
 function): it returns the function's outputs or raises its revert.
+A @racketidfont{/fill} procedure is a @racket[contract-fill] and an @racketidfont{/estimate-gas}
+one a @racket[contract-estimate-gas] in the same way; those of the deployment are
+@racket[deploy-contract/fill] and @racket[deploy-contract/estimate-gas].
 A struct is a list of its fields or, when the item names them, a hash by field name; field names
 change no binding.  Overloads with
 different numbers of inputs share one procedure and, when any of them is not @tt{view} or
-@tt{pure}, one @racketidfont{/call} procedure, which takes the @tt{view} ones too;
+@tt{pure}, one each of the procedures with a suffix, which take the @tt{view} ones too;
 @racket[#:rename] gives a
 function (@racket["name"]), an overload (@racket["name(T,...)"]) or an
 event (@racket["event Name"], or @racket["event Name(T,...)"] when the name
-is overloaded) another name, which @racketidfont{/call} then follows.
+is overloaded) another name, which the suffixes then follow.
 Arity and keywords are checked where a
 procedure is applied, and mistakes in the items are syntax errors at the
 item.  Two events with one signature, which a @racket[contract-abi] allows
@@ -317,8 +388,12 @@ when they index different numbers of parameters, cannot be bound.
                (list @tt{__ERC20_init} @racketidfont{token-erc20-init})
                (list @tt{balanceOf$} @racketidfont{token-balance-of$})
                (list @elem{a call of @tt{transfer}} @racketidfont{token-transfer/call})
+               (list @elem{@tt{transfer} filled, not sent} @racketidfont{token-transfer/fill})
+               (list @elem{the gas of @tt{transfer}} @racketidfont{token-transfer/estimate-gas})
                (list @elem{event @tt{Transfer}} @racketidfont{token-transfer-event})
-               (list "the bytecode" @racketidfont{token-deploy}))]
+               (list "the bytecode" @racketidfont{token-deploy})
+               (list "the deploy filled, not sent" @racketidfont{token-deploy/fill})
+               (list "the gas of the deploy" @racketidfont{token-deploy/estimate-gas}))]
 
 Words split at underscores, before an uppercase letter that follows a
 lowercase letter or a digit, and before the last letter of an uppercase run

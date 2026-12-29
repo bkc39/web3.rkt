@@ -39,19 +39,22 @@
 (define transfer "transfer(address,uint256)")
 (define transfer-data (encode-call transfer anvil-bob 1))
 (define init #"\x60\x80")
+(define counter-code (contract-abi-bytecode counter-abi))
 
 (define ((giving procedure . positional) from fields)
   (apply call-with-fields procedure (list* '#:from from fields) positional))
 
-;; `run` takes a sender and a list of keywords and values.
+;; `kind` is send, deploy, call, estimate or fill.  `run` takes a sender and a list of keywords and
+;; values.
 (struct contract-entry (name who kind payable? run to data))
 
 (define (entry name who kind procedure #:payable? [payable? #f] #:to [to token] #:data data
                . positional)
   (contract-entry name who kind payable? (apply giving procedure positional) to data))
 
-(define (deploy name who procedure #:payable? [payable? #f] #:data [data init] . positional)
-  (apply entry name who 'deploy procedure #:payable? payable? #:to #f #:data data positional))
+(define (deploy name who procedure #:kind [kind 'deploy] #:payable? [payable? #f]
+                #:data [data init] . positional)
+  (apply entry name who kind procedure #:payable? payable? #:to #f #:data data positional))
 
 (define contract-entries
   (list
@@ -99,7 +102,45 @@
           token transfer anvil-bob 1)
    (entry 'instance-estimate 'contract-estimate-gas 'estimate contract-estimate-gas
           #:data transfer-data
-          token-instance 'transfer anvil-bob 1)))
+          token-instance 'transfer anvil-bob 1)
+   (deploy 'deploy-contract/estimate-gas 'deploy-contract/estimate-gas deploy-contract/estimate-gas
+           #:kind 'estimate #:payable? #t
+           init)
+   (entry 'vault-get/estimate-gas 'vault-get/estimate-gas 'estimate vault-get/estimate-gas
+          #:data (encode-call "get(uint256,uint256)" 1 2)
+          token 1 2)
+   (entry 'vault-get-view/estimate-gas 'vault-get/estimate-gas 'estimate vault-get/estimate-gas
+          #:data (encode-call "get(uint256)" 1)
+          token 1)
+   (entry 'vault-pay/estimate-gas 'vault-pay/estimate-gas 'estimate vault-pay/estimate-gas
+          #:payable? #t #:data (encode-call "pay()")
+          token)
+   (deploy 'counter-deploy/estimate-gas 'counter-deploy/estimate-gas counter-deploy/estimate-gas
+           #:kind 'estimate #:data counter-code)
+   (deploy 'vault-deploy/estimate-gas 'vault-deploy/estimate-gas vault-deploy/estimate-gas
+           #:kind 'estimate #:payable? #t)
+   (entry 'contract-fill 'contract-fill 'fill contract-fill #:payable? #t #:data transfer-data
+          token transfer anvil-bob 1)
+   (entry 'instance-fill 'contract-fill 'fill contract-fill #:data transfer-data
+          token-instance 'transfer anvil-bob 1)
+   (deploy 'deploy-contract/fill 'deploy-contract/fill deploy-contract/fill
+           #:kind 'fill #:payable? #t
+           init)
+   (entry 'token-binding-transfer/fill 'token-binding-transfer/fill 'fill
+          token-binding-transfer/fill #:data transfer-data
+          token anvil-bob 1)
+   (entry 'vault-get/fill 'vault-get/fill 'fill vault-get/fill
+          #:data (encode-call "get(uint256,uint256)" 1 2)
+          token 1 2)
+   (entry 'vault-get-view/fill 'vault-get/fill 'fill vault-get/fill
+          #:data (encode-call "get(uint256)" 1)
+          token 1)
+   (entry 'vault-pay/fill 'vault-pay/fill 'fill vault-pay/fill
+          #:payable? #t #:data (encode-call "pay()")
+          token)
+   (deploy 'counter-deploy/fill 'counter-deploy/fill counter-deploy/fill
+           #:kind 'fill #:data counter-code)
+   (deploy 'vault-deploy/fill 'vault-deploy/fill vault-deploy/fill #:kind 'fill #:payable? #t)))
 
 (define ((positioned procedure) from fields)
   (call-with-fields procedure fields from anvil-bob))
@@ -112,7 +153,7 @@
     (send-transaction ,(positioned send-transaction) ,both #:gas-limit)
     (send-transaction/receipt ,(positioned send-transaction/receipt) ,both #:gas-limit)
     ,@(for/list ([e (in-list contract-entries)]
-                 #:when (memq (contract-entry-kind e) '(send deploy)))
+                 #:when (memq (contract-entry-kind e) '(send deploy fill)))
         (list (contract-entry-name e) (contract-entry-run e) both '#:gas))))
 
 ;; Calls check with a name, a procedure of the keywords to pass, and the keyword of a gas limit, for

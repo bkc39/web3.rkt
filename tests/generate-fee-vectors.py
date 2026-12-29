@@ -24,7 +24,11 @@ A run that fails leaves the old file.  Its only node is an anvil it starts and s
         what `way`, a method of the contract's pay(address,uint256) or of its constructor(uint256),
         makes of the dict `given`, on the node of the fill rows: the raw transaction sent
         (transact-signer), the object of the request sent (transact-address, call, estimate_gas),
-        the dict returned (build_transaction), or the name of the exception raised.
+        the dict returned (build_transaction), or the name of the exception raised;
+    (estimate kind name block given made)
+        the parameters of the eth_estimateGas that estimate_gas(given, block_identifier=block) of
+        that function or constructor makes, or the name of the exception; `block` #f is one not
+        given.
 
 `fees` is (type gas-price) or (type priority-fee fee-cap).
 """
@@ -225,15 +229,18 @@ def plain(v):
             return v
 
 
+def contract_method(w3, target):
+    if target == "function":
+        return w3.eth.contract(address=TOKEN, abi=CONTRACT_ABI).functions.pay(BOB, 7)
+    return w3.eth.contract(abi=CONTRACT_ABI, bytecode="0x6080").constructor(7)
+
+
 def made_by(target, way, given):
     provider = Canned(canned([], has_method=True))
     w3 = Web3(provider)
     if way == "transact-signer":
         w3.middleware_onion.inject(SignAndSendRawMiddlewareBuilder.build(KEY), layer=0)
-    if target == "function":
-        method = w3.eth.contract(address=TOKEN, abi=CONTRACT_ABI).functions.pay(BOB, 7)
-    else:
-        method = w3.eth.contract(abi=CONTRACT_ABI, bytecode="0x6080").constructor(7)
+    method = contract_method(w3, target)
     try:
         answer = getattr(method, way.partition("-")[0])({"from": ALICE, **given})
     except (InvalidTransaction, TransactionTypeMismatch, Web3ValidationError) as e:
@@ -253,6 +260,27 @@ def contract_rows():
             for name, given in cases.items():
                 yield (f"(contract {target} {way} {scheme(name)} {scheme(given)}\n"
                        f"          {scheme(made_by(target, way, given))})")
+
+
+def estimate_params(target, block, given):
+    provider = Canned(canned([], has_method=True))
+    try:
+        contract_method(Web3(provider), target).estimate_gas({"from": ALICE, **given}, block)
+    except Web3ValidationError as e:
+        return type(e).__name__
+    return plain([params for method, params in provider.calls if method == "eth_estimateGas"][-1])
+
+
+def estimate_rows():
+    cases = contract_cases()["estimate_gas"]
+    for target in ("function", "constructor"):
+        some = {name: cases[name] for name in ("nothing", "all of type 2's")}
+        rows = [(None, name, given) for name, given in cases.items()]
+        for block in ("latest", "pending", "earliest", "safe", "finalized", 0, 5):
+            rows += [(block, name, given) for name, given in some.items()]
+        for block, name, given in rows:
+            yield (f"(estimate {target} {scheme(name)} {scheme(block)} {scheme(given)}\n"
+                   f"          {scheme(estimate_params(target, block, given))})")
 
 
 def on_anvil(use):
@@ -291,6 +319,7 @@ def rows():
     yield from history_rows()
     yield from fill_rows()
     yield from contract_rows()
+    yield from estimate_rows()
     yield anvil_row([])
     yield anvil_row([GWEI * 6 // 5, GWEI * 7 // 5, GWEI * 6 // 5 + 1])
     yield anvil_row([2 * GWEI] * 12)

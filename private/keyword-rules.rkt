@@ -11,7 +11,7 @@
 (define all-keywords `(#:from ,@contract-fields #:block #:gas-margin ,@contract-options))
 
 (define (calls? kind mutability)
-  (or (eq? kind 'call) (and (memq mutability '(view pure)) #t)))
+  (or (eq? kind 'call) (and (eq? kind 'function) (memq mutability '(view pure)) #t)))
 
 (define (sends? kind mutability)
   (not (or (eq? kind 'estimate) (calls? kind mutability))))
@@ -20,12 +20,12 @@
   (filter (lambda (kw)
             (case kw
               [(#:value) (eq? mutability 'payable)]
-              [(#:block) (calls? kind mutability)]
+              [(#:block) (not (sends? kind mutability))]
               [(#:gas-margin) (sends? kind mutability)]
               [else #t]))
           all-keywords))
 
-(define (keyword-message what how kw allowed)
+(define (keyword-message kind what how kw allowed)
   (cond
     [(eq? kw '#:gas-margin) (format "~a is called, not sent; ~a is not allowed" what kw)]
     [(memq kw all-keywords) (format "~a is ~a; ~a is not allowed" what how kw)]
