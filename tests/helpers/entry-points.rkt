@@ -13,7 +13,8 @@
          both
          contract-entries
          counter-abi
-         for-each-entry)
+         for-each-entry
+         giving)
 
 (define-contract token-binding #:file "../../examples/contracts/out/Token.sol/Token.json")
 (define-contract counter #:file "../../examples/contracts/out/Counter.sol/Counter.json")
@@ -39,17 +40,15 @@
 (define transfer-data (encode-call transfer anvil-bob 1))
 (define init #"\x60\x80")
 
-;; A procedure of web3/contract, or one define-contract bound, that sends, deploys, calls or
-;; estimates.  Its `run` takes a sender and a list of keywords and values; its transaction goes to
-;; `to` and has the data `data`.
+(define ((giving procedure . positional) from fields)
+  (apply call-with-fields procedure (list* '#:from from fields) positional))
+
+;; `run` takes a sender and a list of keywords and values.
 (struct contract-entry (name who kind payable? run to data))
 
 (define (entry name who kind procedure #:payable? [payable? #f] #:to [to token] #:data data
                . positional)
-  (contract-entry name who kind payable?
-                  (lambda (from fields)
-                    (apply call-with-fields procedure (list* '#:from from fields) positional))
-                  to data))
+  (contract-entry name who kind payable? (apply giving procedure positional) to data))
 
 (define (deploy name who procedure #:payable? [payable? #f] #:data [data init] . positional)
   (apply entry name who 'deploy procedure #:payable? payable? #:to #f #:data data positional))

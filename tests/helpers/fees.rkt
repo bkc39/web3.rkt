@@ -48,7 +48,6 @@
           'maxPriorityFeePerGas '#:max-priority-fee-per-gas 'nonce '#:nonce 'chainId '#:chain-id
           'data '#:data 'value '#:value 'accessList '#:access-list))
 
-;; The keywords and values that give what web3.py's transaction dict does.
 (define (json->fields given #:gas gas-keyword)
   (append*
    (for/list ([(key v) (in-hash given)])

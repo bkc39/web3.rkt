@@ -1,7 +1,6 @@
 #lang racket/base
 
-;; The transaction's fields on contract sends, deploys, calls and estimates.  No node:
-;; tests/contract-fields-anvil.rkt has the laws that need one.
+;; No node: tests/contract-fields-anvil.rkt has the laws that need one.
 
 (module+ test
   (require (only-in racket/contract exn:fail:contract:blame?)
@@ -10,6 +9,7 @@
            (only-in racket/string string-prefix?)
            rackunit
            web3
+           (only-in (submod web3/private/fill-keywords names) contract-fields)
            (only-in web3/private/keyword-rules all-keywords keywords-of)
            (only-in web3/private/send
                     [call-transaction unchecked-call]
@@ -27,9 +27,6 @@
   (define node
     (hash-set* (filling #:receipt (hash-set mined 'contractAddress token) #:replay (hex-word 5))
                "eth_sendTransaction" tx-hash))
-
-  (define (entries . kinds)
-    (filter (lambda (e) (memq (contract-entry-kind e) kinds)) contract-entries))
 
   (define (without fields kw)
     (match fields
@@ -52,9 +49,6 @@
     #:bytecode #"\x60\x80")
   (define payments-at (contract-instance payments token))
   (define pay "pay(address,uint256)")
-
-  (define ((giving procedure . positional) from fields)
-    (apply call-with-fields procedure (list* '#:from from fields) positional))
 
   (define pays
     (list (giving contract-send token pay anvil-bob 7)
@@ -221,8 +215,7 @@
         (check-false (exn? result) (entry-label e from result))
         calls)
       (define bare (calls-with '()))
-      (for ([kw (in-list '(#:nonce #:gas #:chain-id #:type #:gas-price #:max-priority-fee-per-gas
-                           #:max-fee-per-gas #:access-list))])
+      (for ([kw (in-list (remq '#:value contract-fields))])
         (check-equal? (calls-with (list kw #f)) bare (entry-label e from kw)))))
 
   ;;;; refusals
@@ -276,6 +269,16 @@
       [(#:gas-margin) (and (memq (contract-entry-kind e) '(send deploy)) #t)]
       [else #t]))
 
+  (define (check-described result calls kw label)
+    (check-pred exn:fail:contract:blame? result label)
+    (when (exn? result)
+      (define message (exn-message result))
+      (check-regexp-match #rx"blaming: [^\n]*tests/helpers/entry-points" message label)
+      (check-regexp-match (format "the (?:#:)?~a argument of" (keyword->string kw)) message label)
+      (check-regexp-match #rx"given: an? " message label)
+      (check-no-leak message label))
+    (check-equal? calls '() label))
+
   (test-case "T5: a refused value blames the caller, is described and never shown (#135)"
     (for ([kw (in-list (remq* '(#:from) all-keywords))])
       (check-not-false (assq kw refused-values) (format "~a has a row" kw)))
@@ -285,15 +288,20 @@
            #:when (takes? e (first row)))
       (define-values (result calls)
         (run-mock node (lambda () ((contract-entry-run e) from row))))
-      (define label (entry-label e from (first row)))
-      (check-pred exn:fail:contract:blame? result label)
-      (when (exn? result)
-        (define message (exn-message result))
-        (check-regexp-match #rx"blaming: [^\n]*tests/helpers/entry-points" message label)
-        (check-regexp-match (regexp-quote (keyword->string (first row))) message label)
-        (check-regexp-match #rx"given: an? " message label)
-        (check-no-leak message label))
-      (check-equal? calls '() label)))
+      (check-described result calls (first row) (entry-label e from (first row)))))
+
+  (test-case "T5: a value for a constructor that is not payable is described and never shown (#135)"
+    (define deploy
+      (findf (lambda (e) (eq? (contract-entry-name e) 'deploy-contract-instance)) contract-entries))
+    (for ([from (in-list both)])
+      (define-values (result calls)
+        (run-mock node (lambda () ((contract-entry-run deploy) from `(#:value ,marker-integer)))))
+      (define label (entry-label deploy from))
+      (check-described result calls '#:value label)
+      (check-regexp-match
+       #rx"the constructor is nonpayable; #:value must be 0\n *given: an exact integer"
+       (exn-message result)
+       label)))
 
   ;;;; one table
 
@@ -301,7 +309,6 @@
     (define-values (_required allowed) (procedure-keywords procedure))
     allowed)
 
-  ;; web3/send's keywords as web3/contract has them
   (define (contract-keywords procedure)
     (sort (cons '#:from (gas-limit->gas (remq '#:data (keywords procedure)))) keyword<?))
 
@@ -444,4 +451,19 @@
                    (lambda ()
                      (use instance 'transfer anvil-bob 1 #:gas-price 7 #:errors '("Other()")
                           #:provider refusing)))))
-    (check-equal? (mock-provider-calls outer) '())))
+    (check-equal? (mock-provider-calls outer) '()))
+
+  (define-contract guarded
+    "constructor()"
+    "error InsufficientBalance(uint256,uint256)"
+    #:bytecode #"\x60\x80")
+
+  (test-case "T9: a deploy decodes a revert with the errors its ABI declares, beside those given"
+    (for* ([deploy (list (giving guarded-deploy) (giving deploy-contract-instance guarded))]
+           [from (in-list both)]
+           [fields (in-list '(() (#:errors ("Other()"))))])
+      (define-values (result _calls)
+        (run-mock (hash-ref nodes 'reverting) (lambda () (deploy from fields))))
+      (define label (format "~a ~s" (if (signer? from) "a signer" "an address") fields))
+      (check-pred exn:fail:web3:rpc:revert? result label)
+      (check-regexp-match #rx"InsufficientBalance\\(0, 5000\\)" (exn-message result) label))))

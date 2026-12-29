@@ -37,11 +37,6 @@
             '#:gas transaction-info-gas-limit
             '#:type transaction-info-type))
 
-  (define (send-with procedure from fields . positional)
-    (define given (apply hasheq '#:from from fields))
-    (define kws (sort (hash-keys given) keyword<?))
-    (keyword-apply procedure kws (map (lambda (kw) (hash-ref given kw)) kws) positional))
-
   (cond
     [(not (current-anvil-path))
      (displayln "skipping contract field anvil tests: anvil not found")]
@@ -70,13 +65,13 @@
            (define (fields)
              (append fee-fields (list '#:gas 200000 '#:chain-id 31337 '#:nonce (next-nonce))))
            (define label (format "~a ~s" (if (signer? from) "a signer" "an address") fee-fields))
-           (for ([send (list (lambda (given) (send-with contract-send from given at "increment()"))
-                             (lambda (given) (send-with counter-increment from given at)))])
+           (for ([send (list (giving contract-send at "increment()")
+                             (giving counter-increment at))])
              (define given (fields))
-             (check-mined (send given) type given label))
+             (check-mined (send from given) type given label))
            (define given (fields))
            (define-values (address deployed)
-             (send-with deploy-contract/receipt from given (contract-abi-bytecode counter)))
+             ((giving deploy-contract/receipt (contract-abi-bytecode counter)) from given))
            (check-mined deployed type given label)
            (check-equal? address (create-address anvil-alice (hash-ref (apply hasheq given) '#:nonce))
                          label)
@@ -96,7 +91,7 @@
 
        (test-case "N3: an access list is charged for: 2400 for an address and 1900 for a key"
          (define (gas-used . fields)
-           (receipt-gas-used (send-with counter-increment alice fields at)))
+           (receipt-gas-used ((giving counter-increment at) alice fields)))
          (counter-increment at #:from alice)
          (check-equal? (- (gas-used '#:access-list listed) (gas-used)) 4300))
 
