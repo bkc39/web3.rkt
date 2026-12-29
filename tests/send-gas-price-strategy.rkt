@@ -49,22 +49,6 @@
         (map fee-fields (append (filter transaction? (if (list? result) result '()))
                                 (raw-transactions calls)))))
 
-  (define json->keyword
-    (hasheq 'type '#:type 'gasPrice '#:gas-price 'maxFeePerGas '#:max-fee-per-gas
-            'maxPriorityFeePerGas '#:max-priority-fee-per-gas 'nonce '#:nonce 'gas '#:gas-limit
-            'chainId '#:chain-id 'data '#:data 'accessList '#:access-list))
-
-  (define (given->fields given)
-    (append* '(#:value 1)
-             (for/list ([(key v) (in-hash given)])
-               (list (hash-ref json->keyword key)
-                     (match key
-                       ['data (hex-string->bytes v)]
-                       ['accessList (for/list ([entry (in-list v)])
-                                      (cons (hash-ref entry 'address)
-                                            (hash-ref entry 'storageKeys)))]
-                       [_ v])))))
-
   (test-case "G1: a send has the fees web3.py gives it, after the same fee requests"
     (define rows (fee-vectors 'fill))
     (check-equal? (length rows) 15)
@@ -84,7 +68,9 @@
       (define-values (result calls)
         (run strategy
              (lambda ()
-               (call-with-fields send-signed-transaction (given->fields given) signer0 anvil-bob))
+               (call-with-fields send-signed-transaction
+                                 (list* '#:value 1 (json->fields given #:gas '#:gas-limit))
+                                 signer0 anvil-bob))
              answers))
       (check-equal? (fees-of result calls) (list fees) name)
       ;; web3.py asks its strategy twice for each send

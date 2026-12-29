@@ -131,16 +131,7 @@
 
 ;;;; contract paths
 
-(define (check-width who kw v bits)
-  (when (>= v (expt 2 bits))
-    (raise-conflict who "~a is more than a transaction's ~a bits hold" kw bits)))
-
-(define (submit who sender #:to to #:data data #:value value #:gas gas #:gas-margin margin
-                #:errors errors #:provider provider)
-  (check-width who '#:value value 256)
-  (check-width who '#:gas (or gas 0) 64)
-  (define order
-    (fill-order #:value value #:data data #:gas-limit gas #:errors errors #:provider provider))
+(define (submit who sender to order margin)
   (if (signer? sender)
       (send-raw/receipt who sender to order margin #:creates? (not to))
       (send-from-node/receipt who sender to order margin #:creates? (not to))))

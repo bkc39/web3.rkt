@@ -406,11 +406,11 @@
     (check-blames-here (contract-call 42 "f()()"))
     (check-blames-here (contract-call token 'f))
     (check-blames-here (contract-call token "f()()" #:value -1))
-    (check-blames-here (contract-call token "f()()" #:gas 0))
+    (check-blames-here (contract-call token "f()()" #:gas -1))
     (check-blames-here (contract-call token "f()()" #:block "newest"))
     (check-blames-here (contract-call token "f()()" #:errors "Foo()"))
     (check-blames-here (contract-call token "f()()" #:from "alice"))
-    (check-blames-here (contract-send token "f()" #:gas 0))
+    (check-blames-here (contract-send token "f()" #:gas -1))
     (check-blames-here (deploy-contract "602a"))
     (check-blames-here (deploy-contract "0x6"))
     (define bad-init-code (raised (lambda () (deploy-contract "0x1"))))
@@ -476,6 +476,8 @@
         (values "Token" 18)
         (void)
         (raises "eth_call: reverted with InsufficientBalance(0, 5)"))
+       ((raises ,(string-append "contract-send: #:gas-price and #:max-fee-per-gas "
+                                "are for different transaction types")))
        ((value ,token))
        ((value "0x4D1A2e2bB4F88F0250f26Ffff098B0b30B26BF38")))))
 

@@ -20,7 +20,6 @@
          call-raising-reverts
          check-order
          current-gas-price-strategy
-         estimate-gas
          fill
          fill-reason/c
          fill-reasons
@@ -33,7 +32,6 @@
          order->call-object
          order-object
          order/strategy
-         raise-conflict
          rpc-gas-price-strategy
          sender-address)
 

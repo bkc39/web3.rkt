@@ -7,10 +7,10 @@
                      (only-in "../abi/type.rkt" abi-signature-name)
                      "define-contract.rkt")
          racket/contract/base
+         (only-in racket/match match-define)
          syntax/parse/define
          "../abi.rkt"
          (only-in (submod "../abi/description.rkt" private) bytecode/c)
-         (only-in "../rpc.rkt" current-provider)
          (only-in "argument.rkt" address/c)
          "binding-rules.rkt"
          "contract-call.rkt"
@@ -69,29 +69,11 @@
     (unless f
       (raise-arity name (arity-message what (map inputs functions) given)))
     (define mutability (abi-function-state-mutability f))
-    (define opts (options name what mutability (keywords-of kind mutability) kws kw-args))
-    (define (opt kw default)
-      (hash-ref opts kw default))
-    (define address (car positional))
-    (define args (cdr positional))
-    (define all-errors (append errors (opt '#:errors '())))
-    (cond
-      [(calls? kind mutability)
-       (call-function name address f args
-                      #:from (opt '#:from current-account)
-                      #:value (opt '#:value 0)
-                      #:gas (opt '#:gas #f)
-                      #:block (opt '#:block "latest")
-                      #:errors all-errors
-                      #:provider (opt '#:provider current-provider))]
-      [else
-       (send-function name address f args
-                      #:from (opt '#:from current-account)
-                      #:value (opt '#:value 0)
-                      #:gas (opt '#:gas #f)
-                      #:gas-margin (opt '#:gas-margin default-gas-margin)
-                      #:errors all-errors
-                      #:provider (opt '#:provider current-provider))]))
+    (define given-options
+      (options name what mutability (keywords-of kind mutability) kws kw-args))
+    (match-define (cons address args) positional)
+    (define run-function (if (calls? kind mutability) call-function send-function))
+    (run-function name address f args (options-within given-options errors)))
   (procedure-rename (make-keyword-procedure (lambda (kws kw-args . positional)
                                               (run kws kw-args positional)))
                     name))
@@ -108,18 +90,11 @@
       (raise (exn:fail:web3 (format "~a: no bytecode" name) (current-continuation-marks))))
     (unless (= (length args) arity)
       (raise-arity name (arity-message "the constructor" (list arity) (length args) #:deploy? #t)))
-    (define opts
+    (define given-options
       (options name "the constructor" "not payable" (keywords-of 'deploy mutability) kws kw-args))
-    (define (opt kw default)
-      (hash-ref opts kw default))
     (define-values (address _receipt)
       (deploy-code name bytecode (or constructor "constructor()") args
-                   #:from (opt '#:from current-account)
-                   #:value (opt '#:value 0)
-                   #:gas (opt '#:gas #f)
-                   #:gas-margin (opt '#:gas-margin default-gas-margin)
-                   #:errors (append errors (opt '#:errors '()))
-                   #:provider (opt '#:provider current-provider)))
+                   (options-within given-options errors)))
     address)
   (procedure-rename (make-keyword-procedure (lambda (kws kw-args . args) (run kws kw-args args)))
                     name))

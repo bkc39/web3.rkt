@@ -7,7 +7,6 @@
            rackunit
            (only-in libsecp256k1 integer->secret-key)
            web3
-           (only-in web3/private/binding-rules all-keywords)
            "helpers/mock.rkt"
            (only-in "helpers/secrets.rkt" check-no-leak marker marker-hex marker-integer)
            "helpers/signers.rkt"
@@ -96,8 +95,8 @@
       (check-equal? (map transaction-value (raw-transactions calls)) '(7) (format "~a" result))))
 
   (define width-rows
-    `((#:gas ,(expt 2 64) "#:gas is more than a transaction's 64 bits hold")
-      (#:value ,(expt 2 256) "#:value is more than a transaction's 256 bits hold")))
+    `((#:gas ,(expt 2 64) "expected: (or/c #f uint64/c)")
+      (#:value ,(expt 2 256) "expected: uint256/c")))
 
   (test-case "K14: a send refuses what a transaction cannot hold, before any request"
     (for* ([from (list signer0 anvil-alice)]
@@ -108,8 +107,9 @@
         (run-mock node (lambda ()
                          (call-with-fields contract-send `(#:from ,from ,kw ,v)
                                            token "transfer(address,uint256)" anvil-bob 1))))
-      (check-true (and (exn:fail:contract? e) (not (exn:fail:contract:blame? e))) name)
-      (check-equal? (and (exn? e) (exn-message e)) (string-append "contract-send: " text) name)
+      (check-pred exn:fail:contract:blame? e name)
+      (check-regexp-match #rx"^contract-send: contract violation" (exn-message e) name)
+      (check-regexp-match (regexp-quote text) (exn-message e) name)
       (check-equal? calls '() name)))
 
   (test-case "K6: calls and estimates from a signer use its address and sign nothing"
@@ -263,7 +263,6 @@
         (when (exn? e)
           (check-no-leak (exn-message e) (format "~a" (first row)))))))
 
-  (test-case "K12, K13: bound keywords are a contract send's and a call's, and an instance keeps its signer"
-    (check-equal? all-keywords '(#:from #:value #:block #:gas #:gas-margin #:errors #:provider))
+  (test-case "K13: an instance keeps its signer"
     (check-eq? (contract-instance-from (contract-instance token-abi token #:from signer0))
                signer0)))

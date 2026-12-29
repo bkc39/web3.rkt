@@ -183,48 +183,27 @@
     (raise-abi-error who "~a is ~a; #:value must be 0"
                      (abi-signature-name f) (abi-function-state-mutability f))))
 
-(define (request who target function args options)
-  (define (opt kw default)
-    (hash-ref options kw (lambda () default)))
-  (define from (opt '#:from unset))
-  (define value (opt '#:value 0))
-  (define errors (opt '#:errors '()))
-  (define provider (opt '#:provider unset))
-  (define-values (address f sender errors* node)
+(define (run-at run who target function args options)
+  (define-values (address f within)
     (match target
-      [(struct* contract-instance-struct ([abi d] [address address] [provider p] [from f]))
+      [(struct* contract-instance-struct ([abi d] [address address] [provider p] [from from]))
        (values address
                (if (abi-signature? function)
                    function
                    (resolve-function who d function (length args)))
-               (given from (lambda () (or f (current-account))))
-               (append (contract-abi-errors d) errors)
-               (given provider (lambda () (or p (current-provider)))))]
-      [_ (values target
-                 function
-                 (given from current-account)
-                 errors
-                 (given provider current-provider))]))
-  (check-value who f value)
-  (values address f sender value errors* node))
+               (options-within options (contract-abi-errors d) #:from from #:provider p))]
+      [_ (values target function options)]))
+  (check-value who f (hash-ref options '#:value 0))
+  (run who address f args within))
 
 (define/options (contract-call who call options target function . args)
-  (define-values (address f sender value errors node) (request who target function args options))
-  (call-function who address f args
-                 #:from sender #:value value #:gas (hash-ref options '#:gas #f)
-                 #:block (hash-ref options '#:block "latest") #:errors errors #:provider node))
+  (run-at call-function who target function args options))
 
 (define/options (contract-send who function options target function . args)
-  (define-values (address f sender value errors node) (request who target function args options))
-  (send-function who address f args
-                 #:from sender #:value value #:gas (hash-ref options '#:gas #f)
-                 #:gas-margin (hash-ref options '#:gas-margin default-gas-margin)
-                 #:errors errors #:provider node))
+  (run-at send-function who target function args options))
 
 (define/options (contract-estimate-gas who estimate options target function . args)
-  (define-values (address f sender value errors node) (request who target function args options))
-  (estimate-function who address f args
-                     #:from sender #:value value #:errors errors #:provider node))
+  (run-at estimate-function who target function args options))
 
 (define (target-event who target event)
   (match* (target event)
@@ -261,24 +240,15 @@
             #:chunk chunk
             #:provider node))
 
-(define (deploy who init-code constructor args options #:abi-errors [abi-errors '()])
-  (deploy-code who init-code constructor args
-               #:from (hash-ref options '#:from current-account)
-               #:value (hash-ref options '#:value 0)
-               #:gas (hash-ref options '#:gas #f)
-               #:gas-margin (hash-ref options '#:gas-margin default-gas-margin)
-               #:errors (append abi-errors (hash-ref options '#:errors '()))
-               #:provider (hash-ref options '#:provider current-provider)))
-
 (define/options (deploy-contract-instance who deploy options d . args)
   (define provider (hash-ref options '#:provider #f))
   (define-values (address _receipt)
-    (deploy who
-            (contract-abi-bytecode d)
-            (or (contract-abi-constructor d) "constructor()")
-            args
-            (hash-set options '#:provider (or provider (current-provider)))
-            #:abi-errors (contract-abi-errors d)))
+    (deploy-code who
+                 (contract-abi-bytecode d)
+                 (or (contract-abi-constructor d) "constructor()")
+                 args
+                 (options-within (if provider options (hash-remove options '#:provider))
+                                 (contract-abi-errors d))))
   (contract-instance d address #:provider provider))
 
 (define (read-contract-abi [in (current-input-port)])
@@ -289,11 +259,11 @@
 
 (define/options (deploy-contract/receipt who deploy options
                                          init-code [constructor "constructor()"] . args)
-  (deploy who init-code constructor args options))
+  (deploy-code who init-code constructor args options))
 
 (define/options (deploy-contract who deploy options
                                  init-code [constructor "constructor()"] . args)
-  (define-values (address _receipt) (deploy who init-code constructor args options))
+  (define-values (address _receipt) (deploy-code who init-code constructor args options))
   address)
 
 (define (create-address sender nonce)

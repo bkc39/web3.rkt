@@ -79,7 +79,10 @@
     (define (options->order options)
       (new-order (hash-ref options 'key.in-contracts (lambda () key.unset)) ...))
     (define table-contracts
-      (hasheq (~@ 'key.in-contracts (opaque key.contract)) ...))
+      (for/hasheq ([kw (in-list '(key.in-contracts ...))]
+                   [contract (in-list (list key.contract ...))]
+                   #:when kw)
+        (values kw (opaque contract))))
     (define-syntax-parse-rule (define/filling (name:id who:id from:id to:id fields:id
                                                (~seq extra-kw:keyword [extra:id default:expr])
                                                (... ...))
