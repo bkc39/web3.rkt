@@ -256,8 +256,8 @@ A hash that lacks a field or has another key, and a hash where the fields have n
 have the same one, raise @racket[exn:fail:web3:abi:value].  For missing and other keys the message
 lists the fields; no message shows the hash.
 
-The names are those of the item given to @racket[encode-call], @racket[contract-call],
-@racket[contract-send], @racket[contract-estimate-gas] or @racket[deploy-contract], of the event
+The names are those of the item given to @racket[encode-call] or to a procedure of
+@secref["contracts"], such as @racket[contract-send] or @racket[deploy-contract], of the event
 given to @racket[event-topics], @racket[log-filter] or @racket[contract-logs], and of the ABI that
 @racket[define-contract] binds or @racket[deploy-contract-instance] deploys.  A
 @racket[contract-instance] looks up a name, a string or an @racket[abi-event] in its ABI and takes

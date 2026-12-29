@@ -19,8 +19,8 @@ built-in @tt{Error} and @tt{Panic}.
 
 @defparam[current-account account (or/c #f address? signer?) #:value #f]{
 The sender when no @racket[#:from] is given: an address the node sends from, or a signer.
-Sending with no sender raises
-@racket[exn:fail:web3]; a call with none has no @tt{from}.}
+Sending or filling with no sender raises @racket[exn:fail:web3]; a call or an estimate with none
+has no @tt{from}.}
 
 @defproc/contract[(contract-call [target (or/c address? contract-instance?)]
                                  [function (or/c string? symbol? abi-signature?)]

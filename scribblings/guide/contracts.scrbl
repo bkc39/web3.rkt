@@ -66,6 +66,10 @@ result and changes nothing.  Here the transfer would succeed, and bob still hold
           (token-transfer/call gold bob 250)
           (token-balance-of gold bob)]
 
+Two more procedures send nothing: with @racketidfont{/estimate-gas} the name gives the gas the send
+would need, and with @racketidfont{/fill} its transaction, to sign and send later, as
+@secref["guide-build-sign-send"] shows.
+
 See @filepath{examples/08-contract-bindings.rkt}.
 
 A struct is given as a list of its fields or as a hash by field name, as @secref["abi-structs"] in
