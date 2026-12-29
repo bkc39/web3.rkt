@@ -1,7 +1,7 @@
 #lang racket/base
 
 (require (only-in racket/match match)
-         "../abi.rkt"
+         (only-in "../abi.rkt" abi-revert->string rpc-exn->revert)
          (only-in "../address.rkt" address->checksum-string)
          (only-in "../eth.rkt" eth-call)
          (only-in (submod "../eth.rkt" internal) wait-for-receipt/who)
@@ -20,12 +20,9 @@
 
 (provide call-order
          call-transaction
-         call-transaction/who
          receipt-timeout
          send-signed-transaction
-         send-signed-transaction/who
          send-signed-transaction/receipt
-         send-signed-transaction/receipt/who
          send-transaction
          send-transaction/receipt
          submit)

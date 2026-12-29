@@ -25,7 +25,6 @@
          fill-reason/c
          fill-reasons
          fill-transaction
-         fill-transaction/who
          filled-gas-limit
          given-object
          node-chain-id
@@ -105,8 +104,6 @@
                      (call-raising-reverts
                       errors
                       (lambda () (rpc-call "eth_estimateGas" (list tx) #:provider provider)))))
-
-;;;; filling
 
 (define (given-rows order)
   (filter (match-lambda [(cons kw _) (fill-order-ref order kw)]) field-types))
