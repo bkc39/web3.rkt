@@ -7,12 +7,13 @@
          (only-in "../eth.rkt" eth-call)
          (only-in "../eth/receipt.rkt" receipt-contract-address)
          "../rpc.rkt"
+         (only-in "eth-params.rkt" block-param->string)
          "exn.rkt"
          (only-in "fill-keywords.rkt"
                   contract-options->order
                   default-gas-margin
                   fill-order-set)
-         (only-in "fill.rkt" node-gas-estimate)
+         (only-in "fill.rkt" fill node-gas-estimate)
          (only-in "send.rkt" call-order receipt-timeout submit))
 
 (provide call-function
@@ -64,18 +65,29 @@
             (hash-ref options '#:gas-margin default-gas-margin)))
   receipt)
 
+(define (estimate who to data options)
+  (define block (hash-ref options '#:block #f))
+  (define at (if block (list (block-param->string block)) '()))
+  (define (request tx provider) (rpc-call "eth_estimateGas" (cons tx at) #:provider provider))
+  (node-gas-estimate who (call-order who (sender options) to (order-with-data options data) request)))
+
+(define (filled who to data options)
+  (define-values (_address tx)
+    (fill who (required-sender who options) to (order-with-data options data)
+          (hash-ref options '#:gas-margin default-gas-margin)))
+  tx)
+
+(define (function-data who signature args)
+  (apply encode-call/who who (string->abi-signature/who who signature) args))
+
 (define (send-function who address signature args options)
-  (define sig (string->abi-signature/who who signature))
-  (send who address (apply encode-call/who who sig args) options))
+  (send who address (function-data who signature args) options))
 
 (define (estimate-function who address signature args options)
-  (define sig (string->abi-signature/who who signature))
-  (define order (order-with-data options (apply encode-call/who who sig args)))
-  (define (request tx provider) (rpc-call "eth_estimateGas" (list tx) #:provider provider))
-  (node-gas-estimate who (call-order who (sender options) address order request)))
+  (estimate who address (function-data who signature args) options))
 
 (define (fill-function who address signature args options)
-  (error 'unimplemented))
+  (filled who address (function-data who signature args) options))
 
 (define (constructor-signature who constructor)
   (match (string->abi-signature/who who constructor)
@@ -86,10 +98,12 @@
 (define (init-code->bytes code)
   (if (bytes? code) code (hex-string->bytes code)))
 
-(define (deploy-code who init-code constructor args options)
+(define (deploy-data who init-code constructor args)
   (define sig (constructor-signature who constructor))
-  (define data (bytes-append (init-code->bytes init-code) (encode-inputs who sig args)))
-  (define receipt (send who #f data options))
+  (bytes-append (init-code->bytes init-code) (encode-inputs who sig args)))
+
+(define (deploy-code who init-code constructor args options)
+  (define receipt (send who #f (deploy-data who init-code constructor args) options))
   (values (receipt-contract-address receipt) receipt))
 
 (define (deploy-address who init-code constructor args options)
@@ -97,7 +111,7 @@
   address)
 
 (define (estimate-deploy who init-code constructor args options)
-  (error 'unimplemented))
+  (estimate who #f (deploy-data who init-code constructor args) options))
 
 (define (fill-deploy who init-code constructor args options)
-  (error 'unimplemented))
+  (filled who #f (deploy-data who init-code constructor args) options))
