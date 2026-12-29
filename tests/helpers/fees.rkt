@@ -1,6 +1,6 @@
 #lang racket/base
 
-(require (only-in racket/list filter-map make-list)
+(require (only-in racket/list append* filter-map make-list)
          racket/match
          (only-in racket/port port->list)
          racket/runtime-path
@@ -11,6 +11,7 @@
          fee-requests
          fee-vectors
          history-of
+         json->fields
          without-method)
 
 (define-runtime-path vectors-path "../vectors/fees.rktd")
@@ -41,6 +42,22 @@
             [(cons (or "eth_maxPriorityFeePerGas" "eth_feeHistory" "eth_gasPrice") _) #t]
             [_ #f])
           calls))
+
+(define json->keyword
+  (hasheq 'type '#:type 'gasPrice '#:gas-price 'maxFeePerGas '#:max-fee-per-gas
+          'maxPriorityFeePerGas '#:max-priority-fee-per-gas 'nonce '#:nonce 'chainId '#:chain-id
+          'data '#:data 'value '#:value 'accessList '#:access-list))
+
+(define (json->fields given #:gas gas-keyword)
+  (append*
+   (for/list ([(key v) (in-hash given)])
+     (list (if (eq? key 'gas) gas-keyword (hash-ref json->keyword key))
+           (match key
+             ['data (hex-string->bytes v)]
+             ['accessList (for/list ([entry (in-list v)])
+                            (match-define (hash-table ['address address] ['storageKeys keys]) entry)
+                            (cons address (map hex-string->bytes keys)))]
+             [_ v])))))
 
 (define (fee-fields tx)
   (match (transaction-type tx)

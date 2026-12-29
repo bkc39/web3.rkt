@@ -8,72 +8,67 @@
          (only-in "../eth/receipt.rkt" receipt-contract-address)
          "../rpc.rkt"
          "exn.rkt"
-         (only-in "fill-keywords.rkt" default-gas-margin)
-         (only-in "fill.rkt" call-object call-raising-reverts estimate-gas sender-address)
-         (only-in "send.rkt" receipt-timeout submit)
-         (only-in "signer.rkt" signer?))
+         (only-in "fill-keywords.rkt"
+                  contract-options->order
+                  default-gas-margin
+                  fill-order-set)
+         (only-in "fill.rkt" node-gas-estimate)
+         (only-in "send.rkt" call-order receipt-timeout submit))
 
 (provide call-function
          current-account
-         default-gas-margin
          deploy-code
          estimate-function
          init-code->bytes
+         options-within
          receipt-timeout
          send-function)
 
 (define current-account (make-parameter #f))
 
-(define (required-sender who from)
-  (or from
+(define (options-within options errors #:from [from #f] #:provider [provider #f])
+  (hash-set* options
+             '#:from (hash-ref options '#:from (lambda () (or from (current-account))))
+             '#:provider (hash-ref options '#:provider (lambda () (or provider (current-provider))))
+             '#:errors (append errors (hash-ref options '#:errors '()))))
+
+(define (sender options)
+  (hash-ref options '#:from current-account))
+
+(define (required-sender who options)
+  (or (sender options)
       (raise (exn:fail:web3 (format "~a: no sender; pass #:from or set current-account" who)
                             (current-continuation-marks)))))
 
-(define (from-address who from)
-  (if (signer? from) (sender-address who from) from))
+(define (order-with-data options data)
+  (fill-order-set (contract-options->order options) '#:data data))
 
-(define (call-function who address signature args
-                       #:from from
-                       #:value value
-                       #:gas gas
-                       #:block block
-                       #:errors errors
-                       #:provider provider)
+(define (call-function who address signature args options)
   (define sig (result-signature/who who signature))
-  (check-error-signatures/who who errors)
-  (define tx (call-object #:to address
-                           #:from (from-address who from)
-                           #:data (apply encode-call/who who sig args)
-                           #:value value
-                           #:gas gas))
-  (define result (call-raising-reverts errors (lambda () (eth-call tx block #:provider provider))))
+  (define order (order-with-data options (apply encode-call/who who sig args)))
+  (define block (hash-ref options '#:block "latest"))
+  (define (request tx provider) (eth-call tx block #:provider provider))
+  (define result (call-order who (sender options) address order request))
   (apply values
          (cond
            [(null? (abi-signature-outputs sig)) '()]
            [else (decode-result/who who sig result)])))
 
-(define (send-function who address signature args
-                       #:from from #:value value #:gas gas #:gas-margin margin
-                       #:errors errors #:provider provider)
-  (define sig (string->abi-signature/who who signature))
-  (check-error-signatures/who who errors)
-  (define data (apply encode-call/who who sig args))
+(define (send who to data options)
   (define-values (_tx-hash receipt)
-    (submit who (required-sender who from)
-            #:to address #:data data #:value value #:gas gas #:gas-margin margin
-            #:errors errors #:provider provider))
+    (submit who (required-sender who options) to (order-with-data options data)
+            (hash-ref options '#:gas-margin default-gas-margin)))
   receipt)
 
-(define (estimate-function who address signature args
-                           #:from from #:value value #:errors errors #:provider provider)
+(define (send-function who address signature args options)
   (define sig (string->abi-signature/who who signature))
-  (check-error-signatures/who who errors)
-  (define data (apply encode-call/who who sig args))
-  (estimate-gas who
-                (call-object #:to address #:from (from-address who from) #:data data #:value value
-                             #:gas #f)
-                errors
-                provider))
+  (send who address (apply encode-call/who who sig args) options))
+
+(define (estimate-function who address signature args options)
+  (define sig (string->abi-signature/who who signature))
+  (define order (order-with-data options (apply encode-call/who who sig args)))
+  (define (request tx provider) (rpc-call "eth_estimateGas" (list tx) #:provider provider))
+  (node-gas-estimate who (call-order who (sender options) address order request)))
 
 (define (constructor-signature who constructor)
   (match (string->abi-signature/who who constructor)
@@ -84,16 +79,8 @@
 (define (init-code->bytes code)
   (if (bytes? code) code (hex-string->bytes code)))
 
-(define (deploy-code who init-code constructor args
-                     #:from from #:value value #:gas gas #:gas-margin margin
-                     #:errors errors #:provider provider)
+(define (deploy-code who init-code constructor args options)
   (define sig (constructor-signature who constructor))
-  (check-error-signatures/who who errors)
-  (define data
-    (bytes-append (init-code->bytes init-code)
-                  (encode-inputs who sig args)))
-  (define-values (_tx-hash receipt)
-    (submit who (required-sender who from)
-            #:to #f #:data data #:value value #:gas gas #:gas-margin margin
-            #:errors errors #:provider provider))
+  (define data (bytes-append (init-code->bytes init-code) (encode-inputs who sig args)))
+  (define receipt (send who #f data options))
   (values (receipt-contract-address receipt) receipt))

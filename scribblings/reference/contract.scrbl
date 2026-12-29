@@ -22,16 +22,11 @@ The sender when no @racket[#:from] is given: an address the node sends from, or 
 Sending with no sender raises
 @racket[exn:fail:web3]; a call with none has no @tt{from}.}
 
-@defproc[(contract-call [target (or/c address? contract-instance?)]
-                        [function (or/c string? symbol? abi-signature?)]
-                        [arg any/c] ...
-                        [#:from from (or/c #f address? signer?) (current-account)]
-                        [#:value value exact-nonnegative-integer? 0]
-                        [#:gas gas (or/c #f exact-positive-integer?) #f]
-                        [#:block block block-param/c "latest"]
-                        [#:errors errors (listof (or/c string? abi-signature?)) '()]
-                        [#:provider provider (or/c #f provider?) (current-provider)])
-         any]{
+@defproc/contract[(contract-call [target (or/c address? contract-instance?)]
+                                 [function (or/c string? symbol? abi-signature?)]
+                                 [arg any/c] ...)
+                  #:more ([#:block block block-param/c "latest"])
+                  any]{
 Calls @racket[function] at @racket[target] with @racket[eth-call] and
 returns its outputs as multiple values: one value per output, none for
 @tt{()}.  @racket[function] must give its outputs.  Nothing is sent.  With
@@ -44,6 +39,10 @@ up names and signature strings in its ABI, and one it does not hold raises
 @racket[abi-function] value is used as given.  A @racket[value] above 0
 for an @racket[abi-function], or a function looked up, that is not
 @tt{payable} raises @racket[exn:fail:web3:abi].
+
+A transaction's fields, when given, go with the call and are checked as by
+@racket[call-transaction], with @racket[#:gas] for its @racket[#:gas-limit].  Those not given are
+not filled.
 
 @examples[#:eval contract-eval
           (define token "0x5FbDB2315678afecb367f032d93F642f64180aa3")
@@ -64,16 +63,11 @@ for an @racket[abi-function], or a function looked up, that is not
                           #:errors '("InsufficientBalance(uint256,uint256)")
                           #:provider refusing))]}
 
-@defproc[(contract-send [target (or/c address? contract-instance?)]
-                        [function (or/c string? symbol? abi-signature?)]
-                        [arg any/c] ...
-                        [#:from from (or/c #f address? signer?) (current-account)]
-                        [#:value value exact-nonnegative-integer? 0]
-                        [#:gas gas (or/c #f exact-positive-integer?) #f]
-                        [#:gas-margin gas-margin uint64/c 100000]
-                        [#:errors errors (listof (or/c string? abi-signature?)) '()]
-                        [#:provider provider (or/c #f provider?) (current-provider)])
-         receipt?]{
+@defproc/contract[(contract-send [target (or/c address? contract-instance?)]
+                                 [function (or/c string? symbol? abi-signature?)]
+                                 [arg any/c] ...)
+                  #:more ([#:gas-margin gas-margin uint64/c 100000])
+                  receipt?]{
 Sends a transaction calling @racket[function] from @racket[from], and
 returns its receipt once mined.  Outputs in
 @racket[function] are ignored.  With a @racket[contract-instance],
@@ -92,47 +86,45 @@ Once the transaction is sent, the receipt is awaited for up to 30 seconds.
 The node's refusals are raised unchanged; a send whose outcome is unknown,
 such as one whose receipt never came, raises @racket[exn:fail:web3:sent].
 
-From a signer, the transaction is completed as by @racket[fill-transaction], with @racket[gas]
-as its gas limit and @racket[value] its value, so a @racket[gas] of 2@superscript{64} or more or
-a @racket[value] of 2@superscript{256} or more raises @racket[exn:fail:contract] before any
-request.  It is then signed by the signer and sent with @tt{eth_sendRawTransaction}.  From an
-address, the node signs it (@tt{eth_sendTransaction}).  Calls and estimates from a signer use its
-address.
+The transaction is the one @racket[send-transaction] sends with the same fields, with
+@racket[#:gas] for its @racket[#:gas-limit]: a signer signs it and it is sent raw, or the node
+signs it for an address, and the fields not given are filled in the same way.  Fields of two
+transaction types, such as a @racket[gas-price] and a @racket[max-fee-per-gas], raise
+@racket[exn:fail:contract] before any request, and a @racket[chain-id] other than the node's raises
+@racket[exn:fail:web3:fill].  Calls and estimates from a signer use its address.
 
 @racketblock[
 (define receipt
   (contract-send token "transfer(address,uint256)" bob 250 #:from alice))
 (receipt-succeeded? receipt)
 (contract-send token "transfer(address,uint256)" bob 250
-               #:from (local-signer key))
-]}
+               #:from (local-signer key)
+               #:max-priority-fee-per-gas (gwei->wei 2))
+]
+
+@examples[#:eval contract-eval
+          #:label #f
+          (eval:error
+           (contract-send token "transfer(address,uint256)" token 5
+                          #:from token #:gas-price 7 #:max-fee-per-gas 9))]}
 
 @deftogether[(
-@defproc[(deploy-contract [init-code (or/c bytes? (and/c string? #px"^0x(?:[0-9a-fA-F]{2})*$"))]
-                          [constructor (or/c string? abi-signature?) "constructor()"]
-                          [arg any/c] ...
-                          [#:from from (or/c #f address? signer?) (current-account)]
-                          [#:value value exact-nonnegative-integer? 0]
-                          [#:gas gas (or/c #f exact-positive-integer?) #f]
-                          [#:gas-margin gas-margin uint64/c 100000]
-                          [#:errors errors (listof (or/c string? abi-signature?)) '()]
-                          [#:provider provider (or/c #f provider?) (current-provider)])
-         checksum-address?]
-@defproc[(deploy-contract/receipt
-          [init-code (or/c bytes? (and/c string? #px"^0x(?:[0-9a-fA-F]{2})*$"))]
-          [constructor (or/c string? abi-signature?) "constructor()"]
-          [arg any/c] ...
-          [#:from from (or/c #f address? signer?) (current-account)]
-          [#:value value exact-nonnegative-integer? 0]
-          [#:gas gas (or/c #f exact-positive-integer?) #f]
-          [#:gas-margin gas-margin uint64/c 100000]
-          [#:errors errors (listof (or/c string? abi-signature?)) '()]
-          [#:provider provider (or/c #f provider?) (current-provider)])
-         (values checksum-address? receipt?)])]{
+@defproc/contract[(deploy-contract
+                   [init-code (or/c bytes? (and/c string? #px"^0x(?:[0-9a-fA-F]{2})*$"))]
+                   [constructor (or/c string? abi-signature?) "constructor()"]
+                   [arg any/c] ...)
+                  #:more ([#:gas-margin gas-margin uint64/c 100000])
+                  checksum-address?]
+@defproc/contract[(deploy-contract/receipt
+                   [init-code (or/c bytes? (and/c string? #px"^0x(?:[0-9a-fA-F]{2})*$"))]
+                   [constructor (or/c string? abi-signature?) "constructor()"]
+                   [arg any/c] ...)
+                  #:more ([#:gas-margin gas-margin uint64/c 100000])
+                  (values checksum-address? receipt?)])]{
 Deploys @racket[init-code] with the @racket[arg]s encoded as the inputs of
 @racket[constructor], a signature named @tt{constructor}, and returns the
 new contract's address, and with @racket[deploy-contract/receipt] its
-receipt.  Gas, senders and failures are as for @racket[contract-send].
+receipt.  Senders, the transaction's fields and failures are as for @racket[contract-send].
 
 @racketblock[
 (define token
@@ -223,17 +215,14 @@ and @racket[from], when given, replace @racket[current-provider] and
               @defproc[(contract-instance-from [i contract-instance?])
                        (or/c #f address? signer?)])]{}
 
-@defproc[(contract-estimate-gas [target (or/c address? contract-instance?)]
-                                [function (or/c string? symbol? abi-signature?)]
-                                [arg any/c] ...
-                                [#:from from
-                                 (or/c #f address? signer?) (current-account)]
-                                [#:value value exact-nonnegative-integer? 0]
-                                [#:errors errors (listof (or/c string? abi-signature?)) '()]
-                                [#:provider provider (or/c #f provider?) (current-provider)])
-         exact-nonnegative-integer?]{
-The gas the node estimates for a @racket[contract-send] of the same arguments, with no margin.  A
-call that would revert raises @racket[exn:fail:web3:rpc:revert].}
+@defproc/contract[(contract-estimate-gas [target (or/c address? contract-instance?)]
+                                         [function (or/c string? symbol? abi-signature?)]
+                                         [arg any/c] ...)
+                  exact-nonnegative-integer?]{
+The gas the node estimates for a @racket[contract-send] of the same arguments, with no margin.
+The fields given go with the request, as for @racket[contract-call]; @racket[gas], when given, is
+the most the estimate may use.  A call that would revert raises
+@racket[exn:fail:web3:rpc:revert].}
 
 @defproc[(contract-logs [target (or/c address? contract-instance?)]
                         [event (or/c #f abi-event-spec/c symbol?) #f]
@@ -253,16 +242,10 @@ ABI, whose field names a struct in @racket[where] takes.  A name the instance's 
 that names no indexed parameter of @racket[event], raise
 @racket[exn:fail:web3:abi].}
 
-@defproc[(deploy-contract-instance [abi (and/c contract-abi? contract-abi-bytecode)]
-                                   [arg any/c] ...
-                                   [#:from from
-                                    (or/c #f address? signer?) (current-account)]
-                                   [#:value value exact-nonnegative-integer? 0]
-                                   [#:gas gas (or/c #f exact-positive-integer?) #f]
-                                   [#:gas-margin gas-margin uint64/c 100000]
-                                   [#:errors errors (listof (or/c string? abi-signature?)) '()]
-                                   [#:provider provider (or/c #f provider?) (current-provider)])
-         contract-instance?]{
+@defproc/contract[(deploy-contract-instance [abi (and/c contract-abi? contract-abi-bytecode)]
+                                            [arg any/c] ...)
+                  #:more ([#:gas-margin gas-margin uint64/c 100000])
+                  contract-instance?]{
 Deploys @racket[abi]'s bytecode with the @racket[arg]s for its
 constructor, as @racket[deploy-contract] does, and returns the new contract
 as an instance.  A @racket[value] above 0 for a constructor that is not
@@ -363,7 +346,8 @@ and a name with no words, such as @tt{_}, needs @racket[#:rename].
 @racketblock[
 (define-contract token #:file "contracts/out/Token.sol/Token.json")
 (define gold (token-deploy "Gold" "GLD" 1000000))
-(token-balance-of gold alice)
+(token-transfer gold bob 250 #:max-priority-fee-per-gas (gwei->wei 2))
+(token-balance-of gold bob)
 ]}
 
 @defform[(contract-bindings-out id ...)]{

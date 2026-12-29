@@ -294,6 +294,10 @@
 
   ;;;; refusals
 
+  (define field-keywords
+    (string-append "#:nonce #:gas #:chain-id #:type #:gas-price #:max-priority-fee-per-gas "
+                   "#:max-fee-per-gas #:access-list #:block #:errors #:provider"))
+
   (define refusal-rows
     `(((vault-take/call)
        "vault-take/call: the address is missing; take takes it, then 1 argument")
@@ -315,12 +319,13 @@
        "vault-put/call: put is called, not sent; #:gas-margin is not allowed" #:gas-margin)
       ((vault-fee ,token 1 #:gas-margin 0)
        "vault-fee: fee is called, not sent; #:gas-margin is not allowed" #:gas-margin)
-      ((vault-take/call ,token 1 #:nonce 1)
-       "vault-take/call: unknown keyword #:nonce; allowed: #:from #:block #:gas #:errors #:provider"
-       #:nonce)
-      ((vault-put/call ,token 1 #:nonce 1)
-       "vault-put/call: unknown keyword #:nonce; allowed: #:from #:value #:block #:gas #:errors #:provider"
-       #:nonce)
+      ((vault-take/call ,token 1 #:data #"")
+       ,(string-append "vault-take/call: unknown keyword #:data; allowed: #:from " field-keywords)
+       #:data)
+      ((vault-put/call ,token 1 #:gas-limit 1)
+       ,(string-append "vault-put/call: unknown keyword #:gas-limit; allowed: #:from #:value "
+                       field-keywords)
+       #:gas-limit)
       ((vault-take/call ,token . 5)
        "vault-take/call: bad syntax")
       ((set! vault-take/call 5)
@@ -347,39 +352,35 @@
     (check-pred exn:fail:contract:arity? arity)
     (check-equal? (exn-message arity)
                   "vault-take/call: take takes 1 argument after the address; given 0")
-    (for ([procedure (in-list (list vault-mix/call vault-fee/call))]
+    (for ([procedure (in-list (list vault-mix/call vault-fee/call vault-take/call))]
           [message (in-list '("vault-mix/call: mix is view; #:value is not allowed"
-                              "vault-fee/call: fee is pure; #:value is not allowed"))])
+                              "vault-fee/call: fee is pure; #:value is not allowed"
+                              "vault-take/call: take is nonpayable; #:value is not allowed"))])
       (define value (refused (lambda () (keyword-apply procedure '(#:value) '(4) (list token 1)))))
       (check-pred exn:fail:contract? value message)
       (check-equal? (exn-message value) message))
     (for ([procedure (in-list (list vault-take/call vault-put/call))])
-      (define nonce (refused (lambda () (keyword-apply procedure '(#:nonce) '(4) (list token 1)))))
-      (check-pred exn:fail:contract? nonce)
-      (check-regexp-match #rx"^vault-(take|put)/call: contract violation\n.*#:nonce"
-                          (exn-message nonce)))
-    (check-regexp-match
-     #rx"^vault-take/call: contract violation\n.*unexpected keyword argument #:value"
-     (exn-message (refused (lambda () (keyword-apply vault-take/call '(#:value) '(4) (list token 1))))))
+      (define limit (refused (lambda ()
+                               (keyword-apply procedure '(#:gas-limit) '(4) (list token 1)))))
+      (check-pred exn:fail:contract? limit)
+      (check-regexp-match #rx"^vault-(take|put)/call: contract violation\n.*#:gas-limit"
+                          (exn-message limit)))
     (define (margin-refusal procedure)
       (define e (refused (lambda () (procedure token 1 #:gas-margin 0))))
       (check-pred exn:fail:contract? e)
       (exn-message e))
-    (check-equal? (margin-refusal vault-mix)
-                  "vault-mix: mix is called, not sent; #:gas-margin is not allowed")
-    (for ([only-calls (in-list (list vault-peek vault-mix/call))]
-          [name (in-list '("vault-peek" "vault-mix/call"))])
-      (check-regexp-match
-       (regexp (string-append "^" name ": contract violation\n.*"
-                              "unexpected keyword argument #:gas-margin"))
-       (margin-refusal only-calls))))
+    (for ([procedure (in-list (list vault-mix vault-mix/call vault-peek))]
+          [message (in-list '("vault-mix: mix is called" "vault-mix/call: mix is called"
+                              "vault-peek: peek is called"))])
+      (check-equal? (margin-refusal procedure)
+                    (string-append message ", not sent; #:gas-margin is not allowed"))))
 
   (test-case "bad values given to a call procedure blame the module applying it"
     (check-blames-here (vault-take/call 42 1))
     (check-blames-here (vault-take/call "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD" 1))
     (check-blames-here (vault-take/call token 1 #:from "alice"))
     (check-blames-here (vault-take/call token 1 #:block -1))
-    (check-blames-here (vault-take/call token 1 #:gas 0))
+    (check-blames-here (vault-take/call token 1 #:gas -1))
     (check-blames-here (vault-take/call token 1 #:errors "E()"))
     (check-blames-here (vault-take/call token 1 #:provider 5))
     (check-blames-here (vault-put/call token 1 #:value -1)))

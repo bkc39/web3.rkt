@@ -367,7 +367,7 @@ MESSAGE
     (define ns (fresh-namespace))
     (eval use-definition ns)
     (eval `(define A ,token-address) ns)
-    (for ([row (in-list '(#s(use-row (c-f) "^c-f: the address is missing; f takes it, then 1 argument\n")
+    (for ([row (in-list `(#s(use-row (c-f) "^c-f: the address is missing; f takes it, then 1 argument\n")
                           #s(use-row (c-g) "^c-g: the address is missing; g takes it, then 0 arguments\n")
                           #s(use-row (c-g A 1) "^c-g: g takes 0 arguments after the address; given 1\n")
                           #s(use-row (c-f A 1 2) "given 2")
@@ -376,7 +376,11 @@ MESSAGE
                           #s(use-row (c-transfer A A 1 #:value 1) "transfer is nonpayable; #:value is not allowed")
                           #s(use-row (c-transfer A A 1 #:block 5) "#:block is not allowed")
                           #s(use-row (c-f A 1 #:valu 1)
-                                     "unknown keyword #:valu; allowed: #:from #:block #:gas #:errors #:provider")
+                                     ,(string-append
+                                       "unknown keyword #:valu; allowed: #:from #:nonce #:gas "
+                                       "#:chain-id #:type #:gas-price #:max-priority-fee-per-gas "
+                                       "#:max-fee-per-gas #:access-list #:block #:errors "
+                                       "#:provider"))
                           #s(use-row (c-deploy #:value 1) "not payable")
                           #s(use-row (c-deploy 1) "^c-deploy: takes 0 arguments; given 1")
                           #s(use-row (c-f A 1 #:from)
@@ -395,7 +399,7 @@ MESSAGE
 
   (test-case "bad values given to a bound procedure blame the module applying it"
     (check-blames-here (c-f 42 1))
-    (check-blames-here (c-f token-address 1 #:gas 0))
+    (check-blames-here (c-f token-address 1 #:gas -1))
     (check-blames-here (c-f token-address 1 #:from "alice"))
     (check-blames-here (c-f "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD" 1))
     (check-blames-here (c-f token-address 1 #:from "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD"))

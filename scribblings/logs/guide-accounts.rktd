@@ -76,6 +76,19 @@
 ((define gold (token-deploy "Gold" "GLD" 1000)) (values "") "" "")
 ((receipt-succeeded? (token-transfer gold bob 250)) (values "#t\n") "" "")
 ((token-balance-of gold bob) (values "250\n") "" "")
+((define paid
+   (token-transfer gold bob 250 #:max-priority-fee-per-gas (gwei->wei 2)))
+ (values "")
+ ""
+ "")
+((define mined (eth-get-transaction-by-hash (receipt-transaction-hash paid)))
+ (values "")
+ ""
+ "")
+((wei->string (transaction-info-max-priority-fee-per-gas mined) 'gwei)
+ (values "\"2\"\n")
+ ""
+ "")
 ((define node (current-provider)) (values "") "" "")
 ((define (forward method params)
    (define answer (rpc-call method params #:provider node))
@@ -102,7 +115,7 @@
  "")
 ((exn:fail:web3:sent-tx-hash lost)
  (values
-  "\"0x28063f74c6a4eebaef757541cac23d884456240054b677cb2ea3359f914d8a00\"\n")
+  "\"0x854dcb982705b757ee72cdafb72744e67858077420a67e6d32a7343e1c4a2920\"\n")
  ""
  "")
 ((define signed (exn:fail:web3:sent-transaction lost)) (values "") "" "")

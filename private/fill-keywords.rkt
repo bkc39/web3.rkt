@@ -7,11 +7,12 @@
          (only-in "../rpc.rkt" current-provider)
          (only-in "../transaction.rkt" access-list/c uint256/c uint64/c)
          (only-in "contracts.rkt" errors/c provider/c to/c)
-         (only-in "opaque.rkt" opaque->)
+         (only-in "opaque.rkt" opaque opaque->)
          syntax/parse/define
          (only-in "who.rkt" define/who))
 
-(provide default-gas-margin
+(provide contract-options->order
+         default-gas-margin
          define/filling
          define/sending
          fill-order
@@ -30,17 +31,24 @@
          fill-order-set
          fill-order-type
          fill-order-value
+         fill-table-contracts
          filling->
+         gas-margin/c
          sending->)
 
 (define default-gas-margin 100000)
+(define gas-margin/c uint64/c)
 
 (begin-for-syntax
   (define-syntax-class fill-keyword
-    #:description "[#:keyword field contract unset]"
-    (pattern [kw:keyword field:id contract:expr unset:expr])))
+    #:description (string-append "[#:keyword field contract unset], optionally with "
+                                 "#:contract-keyword and a keyword or #f")
+    (pattern [kw:keyword field:id contract:expr unset:expr
+              (~optional (~seq #:contract-keyword (~and other (~or* _:keyword #f))))]
+             #:with contract-keyword #'(~? other kw))))
 
 (define-syntax-parse-rule (define-fill-keywords order:id define/filling:id filling->:id
+                            options->order:id table-contracts:id
                             #:fields (sent:fill-keyword ...)
                             #:options (option:fill-keyword ...))
   #:with (key:fill-keyword ...) #'(sent ... option ...)
@@ -67,6 +75,17 @@
                    [unset (in-list (list sent.unset ...))]
                    #:unless (equal? value unset))
         (values name value)))
+    (module names racket/base
+      (provide contract-fields contract-options)
+      (define contract-fields (filter values '(sent.contract-keyword ...)))
+      (define contract-options '(option.contract-keyword ...)))
+    (define (options->order options)
+      (new-order (hash-ref options 'key.contract-keyword (lambda () key.unset)) ...))
+    (define table-contracts
+      (for/hasheq ([kw (in-list '(key.contract-keyword ...))]
+                   [contract (in-list (list key.contract ...))]
+                   #:when kw)
+        (values kw (opaque contract))))
     (define-syntax-parse-rule (define/filling (name:id who:id from:id to:id fields:id
                                                (~seq extra-kw:keyword [extra:id default:expr])
                                                (... ...))
@@ -80,11 +99,12 @@
       (opaque-> first/c to/c [key.kw key.contract] ... [extra-kw extra/c] (... ...) result/c))))
 
 (define-fill-keywords fill-order define/filling filling->
+  contract-options->order fill-table-contracts
   #:fields
   ([#:value value uint256/c 0]
-   [#:data data bytes? #""]
+   [#:data data bytes? #"" #:contract-keyword #f]
    [#:nonce nonce (or/c #f uint64/c) #f]
-   [#:gas-limit gas-limit (or/c #f uint64/c) #f]
+   [#:gas-limit gas-limit (or/c #f uint64/c) #f #:contract-keyword #:gas]
    [#:chain-id chain-id (or/c #f uint64/c) #f]
    [#:type type (or/c #f 0 1 2) #f]
    [#:gas-price gas-price (or/c #f uint256/c) #f]
@@ -101,4 +121,4 @@
     body ...))
 
 (define-syntax-parse-rule (sending-> first/c:expr result/c:expr)
-  (filling-> first/c [#:gas-margin uint64/c] result/c))
+  (filling-> first/c [#:gas-margin gas-margin/c] result/c))

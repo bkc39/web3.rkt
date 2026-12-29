@@ -1,4 +1,5 @@
-"""Writes tests/vectors/fees.rktd: the fees web3.py gives a transaction, from the same answers.
+"""Writes tests/vectors/fees.rktd: the fees web3.py gives a transaction, from the same answers,
+and what it makes of the transaction dict of a contract's function and constructor.
 
 From the repository's root, with the dev shell's anvil and the web3.py 7.16.0 of the nixpkgs that
 flake.lock names:
@@ -18,7 +19,12 @@ A run that fails leaves the old file.  Its only node is an anvil it starts and s
         the fee requests web3.py made for it.  `strategy` is none, rpc, or (price wei), or
         (price #f) for one that returns None; `seen` is the transaction it was given first, or #f;
     (anvil (tip ...) (reward ...) fees)
-        the same on an anvil that has mined one transfer with each tip.
+        the same on an anvil that has mined one transfer with each tip;
+    (contract kind way name given made)
+        what `way`, a method of the contract's pay(address,uint256) or of its constructor(uint256),
+        makes of the dict `given`, on the node of the fill rows: the raw transaction sent
+        (transact-signer), the object of the request sent (transact-address, call, estimate_gas),
+        the dict returned (build_transaction), or the name of the exception raised.
 
 `fees` is (type gas-price) or (type priority-fee fee-cap).
 """
@@ -33,6 +39,7 @@ from pathlib import Path
 import rlp
 import web3
 from web3 import HTTPProvider, Web3
+from web3.exceptions import InvalidTransaction, TransactionTypeMismatch, Web3ValidationError
 from web3.gas_strategies.rpc import rpc_gas_price_strategy
 from web3.middleware import SignAndSendRawMiddlewareBuilder
 from web3.providers.base import JSONBaseProvider
@@ -43,6 +50,12 @@ ALICE = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
 BOB = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
 GWEI = 10**9
 NO_METHOD = {"error": {"code": -32601, "message": "Method not found"}}
+TOKEN = "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+CONTRACT_ABI = [
+    {"type": "function", "name": "pay", "stateMutability": "payable", "outputs": [],
+     "inputs": [{"name": "to", "type": "address"}, {"name": "amount", "type": "uint256"}]},
+    {"type": "constructor", "stateMutability": "payable",
+     "inputs": [{"name": "amount", "type": "uint256"}]}]
 FEE_METHODS = ("eth_maxPriorityFeePerGas", "eth_feeHistory", "eth_gasPrice")
 
 warnings.filterwarnings("ignore", message="There was an issue with the method eth_maxPriorityFee")
@@ -59,7 +72,8 @@ def canned(rewards, has_method=False):
     answers = {"eth_chainId": "0x7a69", "eth_estimateGas": "0x5208",
                "eth_getTransactionCount": "0x0", "eth_getBlockByNumber": block,
                "eth_gasPrice": hex(2 * GWEI), "eth_feeHistory": history(rewards),
-               "eth_sendRawTransaction": "0x" + "aa" * 32}
+               "eth_sendRawTransaction": "0x" + "aa" * 32,
+               "eth_sendTransaction": "0x" + "aa" * 32, "eth_call": "0x"}
     return answers | ({"eth_maxPriorityFeePerGas": hex(3 * GWEI)} if has_method else {})
 
 
@@ -173,6 +187,74 @@ def fill_rows():
                f"       {scheme(seen[0] if seen else None)})")
 
 
+def contract_cases():
+    listed = {"accessList": [{"address": BOB, "storageKeys": ["0x" + "01" * 32]}]}
+    price, tip = {"gasPrice": 3 * GWEI}, {"maxPriorityFeePerGas": 5}
+    cap, both = {"maxFeePerGas": 4 * GWEI}, {"maxPriorityFeePerGas": 5, "maxFeePerGas": 2 * GWEI}
+    others = {"value": 7, "gas": 50000, "nonce": 9, "chainId": 31337}
+    everywhere = {"nothing": {}, "a gas price": price, "both fees": both, "a nonce": {"nonce": 9},
+                  "a chain id": {"chainId": 31337}, "another chain id": {"chainId": 1},
+                  "a list": listed, "a list and a price": listed | price,
+                  "type 1 and a price": {"type": 1} | price,
+                  "type 1, a price and a list": {"type": 1} | price | listed,
+                  "type 2": {"type": 2}, "type 2 and a list": {"type": 2} | listed,
+                  "a gas limit": {"gas": 50000}, "a gas limit of 0": {"gas": 0},
+                  "a value": {"value": 7}, "all of type 1's": {"type": 1} | others | price | listed,
+                  "all of type 2's": {"type": 2} | others | both | listed}
+    refused = {"a price and a fee cap": price | cap,
+               "a fee cap below the tip": {"maxPriorityFeePerGas": 9, "maxFeePerGas": 5}}
+    legacy, alone = {"type 0 and a price": {"type": 0} | price}, {"a tip": tip}
+    return {"transact-signer": everywhere | refused | alone,
+            "transact-address": everywhere | refused | legacy,
+            "build_transaction": everywhere | legacy | alone | {"a fee cap": cap},
+            "call": everywhere | legacy | alone | {"a fee cap": cap},
+            "estimate_gas": everywhere | legacy | alone | {"a fee cap": cap}}
+
+
+def plain(v):
+    match v:
+        case bytes():
+            return "0x" + v.hex()
+        case int():
+            return hex(v)
+        case dict():
+            return {k: plain(x) for k, x in v.items()}
+        case list() | tuple():
+            return [plain(x) for x in v]
+        case _:
+            return v
+
+
+def made_by(target, way, given):
+    provider = Canned(canned([], has_method=True))
+    w3 = Web3(provider)
+    if way == "transact-signer":
+        w3.middleware_onion.inject(SignAndSendRawMiddlewareBuilder.build(KEY), layer=0)
+    if target == "function":
+        method = w3.eth.contract(address=TOKEN, abi=CONTRACT_ABI).functions.pay(BOB, 7)
+    else:
+        method = w3.eth.contract(abi=CONTRACT_ABI, bytecode="0x6080").constructor(7)
+    try:
+        answer = getattr(method, way.partition("-")[0])({"from": ALICE, **given})
+    except (InvalidTransaction, TransactionTypeMismatch, Web3ValidationError) as e:
+        return type(e).__name__
+    if way == "build_transaction":
+        return plain({k: v for k, v in answer.items() if k != "to" or v})
+    sent = {"transact-signer": "eth_sendRawTransaction", "transact-address": "eth_sendTransaction",
+            "call": "eth_call", "estimate_gas": "eth_estimateGas"}[way]
+    return plain([params[0] for method, params in provider.calls if method == sent][-1])
+
+
+def contract_rows():
+    for target in ("function", "constructor"):
+        for way, cases in contract_cases().items():
+            if target == "constructor" and way in ("call", "estimate_gas"):
+                continue
+            for name, given in cases.items():
+                yield (f"(contract {target} {way} {scheme(name)} {scheme(given)}\n"
+                       f"          {scheme(made_by(target, way, given))})")
+
+
 def on_anvil(use):
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
@@ -204,10 +286,11 @@ def anvil_row(tips):
 
 
 def rows():
-    made_by = "python3 -I tests/generate-fee-vectors.py"
-    yield f'(source (web3 "{web3.__version__}") (generated-by "{made_by}"))'
+    generator = "python3 -I tests/generate-fee-vectors.py"
+    yield f'(source (web3 "{web3.__version__}") (generated-by "{generator}"))'
     yield from history_rows()
     yield from fill_rows()
+    yield from contract_rows()
     yield anvil_row([])
     yield anvil_row([GWEI * 6 // 5, GWEI * 7 // 5, GWEI * 6 // 5 + 1])
     yield anvil_row([2 * GWEI] * 12)

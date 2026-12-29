@@ -96,6 +96,15 @@
     (check-eq? (contract-instance-abi deployed) token-abi)
     (check-false (contract-instance-from deployed)))
 
+  (test-case "deploy-contract-instance with a provider of #f deploys to current-provider"
+    (define-values (result _calls)
+      (run-mock (sending #:receipt created)
+                (lambda ()
+                  (deploy-contract-instance token-abi "Token" "TOK" 1 #:from anvil-alice
+                                            #:provider #f))))
+    (match-define (list deployed) result)
+    (check-false (contract-instance-provider deployed)))
+
   (test-case "an instance's sender and provider are the defaults, and keywords override them"
     (define (senders-and-node thunk)
       (define here (mock-provider (sending)))

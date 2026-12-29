@@ -5,7 +5,6 @@
          (only-in keccak keccak256)
          (only-in racket/match match match* struct*)
          (only-in racket/string string-contains? string-join)
-         syntax/parse/define
          "abi.rkt"
          (submod "abi/description.rkt" private)
          (only-in (submod "abi/event.rkt" internal) no-where/c where-failure)
@@ -24,21 +23,13 @@
          "private/exn.rkt"
          (only-in "private/hex.rkt" hex-data-string?)
          (only-in "private/argument.rkt" address/c address-or/c)
-         (only-in "private/contracts.rkt" errors/c from/c provider/c)
-         (only-in "private/field-contracts.rkt" uint64/c)
+         (only-in "private/contract-keywords.rkt"
+                  contract-keyword/c
+                  contract-procedure/c
+                  define/options)
+         (only-in "private/contracts.rkt" from/c provider/c)
+         (only-in "private/opaque.rkt" describe-kind)
          "private/who.rkt")
-
-(define-syntax-parse-rule (transaction->* (required:expr ...) (optional ...) result:expr)
-  (->* (required ...)
-       (optional ...
-        #:from from/c
-        #:value exact-nonnegative-integer?
-        #:gas (or/c #f exact-positive-integer?)
-        #:gas-margin uint64/c
-        #:errors errors/c
-        #:provider (or/c #f provider?))
-       #:rest list?
-       result))
 
 (provide (struct-out exn:break:web3:sent)
          (struct-out exn:fail:web3:transaction)
@@ -47,9 +38,21 @@
          contract-bindings-out
          (contract-out
           [current-account (parameter/c from/c)]
-          [contract-call call/c]
-          [contract-send send/c]
-          [contract-estimate-gas estimate/c]
+          [contract-call
+           (contract-procedure/c call
+                                 ([target target/c] [function (target) (function/c target)])
+                                 ()
+                                 any)]
+          [contract-send
+           (contract-procedure/c send
+                                 ([target target/c] [function (target) (function/c target)])
+                                 ()
+                                 [_ receipt?])]
+          [contract-estimate-gas
+           (contract-procedure/c estimate
+                                 ([target target/c] [function (target) (function/c target)])
+                                 ()
+                                 [_ exact-nonnegative-integer?])]
           [contract-instance (->* (contract-abi? address/c)
                                   (#:provider (or/c #f provider?)
                                    #:from from/c)
@@ -71,20 +74,22 @@
                 (ordered-range? from to)
                 [_ (listof log?)])]
           [deploy-contract-instance
-           (->i ([d deployable-abi/c])
-                (#:from [from from/c]
-                 #:value [value (d) (value/c d)]
-                 #:gas [gas (or/c #f exact-positive-integer?)]
-                 #:gas-margin [gas-margin uint64/c]
-                 #:errors [errors errors/c]
-                 #:provider [provider provider/c])
-                #:rest [args list?]
-                [_ contract-instance?])]
+           (contract-procedure/c deploy
+                                 ([d deployable-abi/c])
+                                 (#:value [value (d) (value/c d)])
+                                 [_ contract-instance?])]
           [read-contract-abi (->* () (input-port?) contract-abi?)]
           [file->contract-abi (-> path-string? contract-abi?)]
-          [deploy-contract (transaction->* (init-code/c) (signature/c) checksum-address?)]
+          [deploy-contract
+           (contract-procedure/c deploy
+                                 ([init-code init-code/c])
+                                 ([constructor signature/c])
+                                 [_ checksum-address?])]
           [deploy-contract/receipt
-           (transaction->* (init-code/c) (signature/c) (values checksum-address? receipt?))]
+           (contract-procedure/c deploy
+                                 ([init-code init-code/c])
+                                 ([constructor signature/c])
+                                 (values [_address checksum-address?] [_receipt receipt?]))]
           [create-address (-> address/c nonce/c checksum-address?)]
           [create2-address (-> address/c salt/c init-code/c checksum-address?)]))
 
@@ -143,53 +148,21 @@
    (lambda (v)
      (or (eqv? v 0)
          (lambda (blame)
-           (raise-blame-error blame v '("~a" given: "~e")
-                              "the constructor is nonpayable; #:value must be 0" v))))
+           (raise-blame-error blame v '("~a" given: "~a")
+                              "the constructor is nonpayable; #:value must be 0"
+                              (describe-kind v)))))
    #:name 'constructor-value/c))
 
 (define (value/c d)
+  (define amount/c (contract-keyword/c '#:value))
   (define constructor (and (contract-abi? d) (contract-abi-constructor d)))
   (if (and constructor (eq? (abi-constructor-state-mutability constructor) 'payable))
-      exact-nonnegative-integer?
-      (and/c exact-nonnegative-integer? constructor-value/c)))
+      amount/c
+      (and/c amount/c constructor-value/c)))
 
 (define deployable-abi/c
   (flat-named-contract 'deployable-abi/c
                        (lambda (v) (and (contract-abi? v) (contract-abi-bytecode v) #t))))
-
-(define call/c
-  (->i ([target target/c]
-        [function (target) (function/c target)])
-       (#:from [from from/c]
-        #:value [value exact-nonnegative-integer?]
-        #:gas [gas (or/c #f exact-positive-integer?)]
-        #:block [block block-param/c]
-        #:errors [errors errors/c]
-        #:provider [provider provider/c])
-       #:rest [args list?]
-       any))
-
-(define send/c
-  (->i ([target target/c]
-        [function (target) (function/c target)])
-       (#:from [from from/c]
-        #:value [value exact-nonnegative-integer?]
-        #:gas [gas (or/c #f exact-positive-integer?)]
-        #:gas-margin [gas-margin uint64/c]
-        #:errors [errors errors/c]
-        #:provider [provider provider/c])
-       #:rest [args list?]
-       [_ receipt?]))
-
-(define estimate/c
-  (->i ([target target/c]
-        [function (target) (function/c target)])
-       (#:from [from from/c]
-        #:value [value exact-nonnegative-integer?]
-        #:errors [errors errors/c]
-        #:provider [provider provider/c])
-       #:rest [args list?]
-       [_ exact-nonnegative-integer?]))
 
 (define (contract-instance abi address #:provider [provider #f] #:from [from #f])
   (raw-contract-instance abi (address->checksum-string address) provider from))
@@ -210,63 +183,27 @@
     (raise-abi-error who "~a is ~a; #:value must be 0"
                      (abi-signature-name f) (abi-function-state-mutability f))))
 
-(define (request who target function args from value errors provider)
-  (define-values (address f sender errors* node)
+(define (run-at run who target function args options)
+  (define-values (address f merged)
     (match target
-      [(struct* contract-instance-struct ([abi d] [address address] [provider p] [from f]))
+      [(struct* contract-instance-struct ([abi d] [address address] [provider p] [from from]))
        (values address
                (if (abi-signature? function)
                    function
                    (resolve-function who d function (length args)))
-               (given from (lambda () (or f (current-account))))
-               (append (contract-abi-errors d) errors)
-               (given provider (lambda () (or p (current-provider)))))]
-      [_ (values target
-                 function
-                 (given from current-account)
-                 errors
-                 (given provider current-provider))]))
-  (check-value who f value)
-  (values address f sender errors* node))
+               (options-within options (contract-abi-errors d) #:from from #:provider p))]
+      [_ (values target function options)]))
+  (check-value who f (hash-ref options '#:value 0))
+  (run who address f args merged))
 
-(define/who (contract-call who target function
-                           #:from [from unset]
-                           #:value [value 0]
-                           #:gas [gas #f]
-                           #:block [block "latest"]
-                           #:errors [errors '()]
-                           #:provider [provider unset]
-                           . args)
-  (define-values (address f sender errors* node)
-    (request who target function args from value errors provider))
-  (call-function who address f args
-                 #:from sender #:value value #:gas gas #:block block #:errors errors*
-                 #:provider node))
+(define/options (contract-call who call options target function . args)
+  (run-at call-function who target function args options))
 
-(define/who (contract-send who target function
-                           #:from [from unset]
-                           #:value [value 0]
-                           #:gas [gas #f]
-                           #:gas-margin [margin default-gas-margin]
-                           #:errors [errors '()]
-                           #:provider [provider unset]
-                           . args)
-  (define-values (address f sender errors* node)
-    (request who target function args from value errors provider))
-  (send-function who address f args
-                 #:from sender #:value value #:gas gas #:gas-margin margin
-                 #:errors errors* #:provider node))
+(define/options (contract-send who send options target function . args)
+  (run-at send-function who target function args options))
 
-(define/who (contract-estimate-gas who target function
-                                   #:from [from unset]
-                                   #:value [value 0]
-                                   #:errors [errors '()]
-                                   #:provider [provider unset]
-                                   . args)
-  (define-values (address f sender errors* node)
-    (request who target function args from value errors provider))
-  (estimate-function who address f args
-                     #:from sender #:value value #:errors errors* #:provider node))
+(define/options (contract-estimate-gas who estimate options target function . args)
+  (run-at estimate-function who target function args options))
 
 (define (target-event who target event)
   (match* (target event)
@@ -303,25 +240,16 @@
             #:chunk chunk
             #:provider node))
 
-(define (deploy-contract-instance d
-                                  #:from [from (current-account)]
-                                  #:value [value 0]
-                                  #:gas [gas #f]
-                                  #:gas-margin [margin default-gas-margin]
-                                  #:errors [errors '()]
-                                  #:provider [provider #f]
-                                  . args)
+(define/options (deploy-contract-instance who deploy options d . args)
+  (define provider (hash-ref options '#:provider #f))
   (define-values (address _receipt)
-    (deploy-code 'deploy-contract-instance
+    (deploy-code who
                  (contract-abi-bytecode d)
                  (or (contract-abi-constructor d) "constructor()")
                  args
-                 #:from from
-                 #:value value
-                 #:gas gas
-                 #:gas-margin margin
-                 #:errors (append (contract-abi-errors d) errors)
-                 #:provider (or provider (current-provider))))
+                 (options-within (hash-remove options '#:provider)
+                                 (contract-abi-errors d)
+                                 #:provider provider)))
   (contract-instance d address #:provider provider))
 
 (define (read-contract-abi [in (current-input-port)])
@@ -330,30 +258,13 @@
 (define (file->contract-abi path)
   (file->contract-abi/who 'file->contract-abi path))
 
-(define/who (deploy-contract/receipt who init-code [constructor "constructor()"]
-                                     #:from [from (current-account)]
-                                     #:value [value 0]
-                                     #:gas [gas #f]
-                                     #:gas-margin [margin default-gas-margin]
-                                     #:errors [errors '()]
-                                     #:provider [provider (current-provider)]
-                                     . args)
-  (deploy-code who init-code constructor args
-               #:from from #:value value #:gas gas #:gas-margin margin
-               #:errors errors #:provider provider))
+(define/options (deploy-contract/receipt who deploy options
+                                         init-code [constructor "constructor()"] . args)
+  (deploy-code who init-code constructor args options))
 
-(define/who (deploy-contract who init-code [constructor "constructor()"]
-                             #:from [from (current-account)]
-                             #:value [value 0]
-                             #:gas [gas #f]
-                             #:gas-margin [margin default-gas-margin]
-                             #:errors [errors '()]
-                             #:provider [provider (current-provider)]
-                             . args)
-  (define-values (address _receipt)
-    (deploy-code who init-code constructor args
-                 #:from from #:value value #:gas gas #:gas-margin margin
-                 #:errors errors #:provider provider))
+(define/options (deploy-contract who deploy options
+                                 init-code [constructor "constructor()"] . args)
+  (define-values (address _receipt) (deploy-code who init-code constructor args options))
   address)
 
 (define (create-address sender nonce)
