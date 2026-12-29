@@ -34,6 +34,7 @@
 (provide describe-kind
          digest/c
          message/c
+         opaque
          opaque->
          (rename-out [opaque-contract opaque/c])
          secret-key/c)

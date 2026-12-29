@@ -102,6 +102,7 @@
          account-eval
          contract-eval
          data-argument-contract
+         defproc/contract
          defproc/filling
          event-eval
          guide-introduction
@@ -313,22 +314,49 @@
 (define hash-argument-contract (racket (and/c string? #px"^0x[0-9a-fA-F]{64}$")))
 (define data-argument-contract (racket (or/c bytes? (and/c string? #px"^0x(?:[0-9a-fA-F]{2})*$"))))
 
-(define-syntax-parse-rule (defproc/filling (name:id positional ...)
-                            (~optional (~seq #:more (more ...)) #:defaults ([(more 1) '()]))
+(define-syntax-parse-rule (defproc/fields (name:id positional ...)
+                            #:data (data ...)
+                            #:gas [gas-kw:keyword gas:id]
+                            #:before-options (before ...)
+                            #:after-options (after ...)
                             result:expr body ...)
   (defproc (name positional ...
             [#:value value uint256/c 0]
-            [#:data data bytes? #""]
+            data ...
             [#:nonce nonce (or/c #f uint64/c) #f]
-            [#:gas-limit gas-limit (or/c #f uint64/c) #f]
+            [gas-kw gas (or/c #f uint64/c) #f]
             [#:chain-id chain-id (or/c #f uint64/c) #f]
             [#:type type (or/c #f 0 1 2) #f]
             [#:gas-price gas-price (or/c #f uint256/c) #f]
             [#:max-priority-fee-per-gas max-priority-fee-per-gas (or/c #f uint256/c) #f]
             [#:max-fee-per-gas max-fee-per-gas (or/c #f uint256/c) #f]
             [#:access-list access-list (or/c #f access-list/c) #f]
+            before ...
             [#:errors errors (listof (or/c string? abi-signature?)) '()]
             [#:provider provider (or/c #f provider?) (current-provider)]
-            more ...)
+            after ...)
+    result
+    body ...))
+
+(define-syntax-parse-rule (defproc/contract (name:id positional ...)
+                            (~optional (~seq #:more (more ...)) #:defaults ([(more 1) '()]))
+                            result:expr body ...)
+  (defproc/fields (name positional ...
+                   [#:from from (or/c #f address? signer?) (current-account)])
+    #:data ()
+    #:gas [#:gas gas]
+    #:before-options (more ...)
+    #:after-options ()
+    result
+    body ...))
+
+(define-syntax-parse-rule (defproc/filling (name:id positional ...)
+                            (~optional (~seq #:more (more ...)) #:defaults ([(more 1) '()]))
+                            result:expr body ...)
+  (defproc/fields (name positional ...)
+    #:data ([#:data data bytes? #""])
+    #:gas [#:gas-limit gas-limit]
+    #:before-options ()
+    #:after-options (more ...)
     result
     body ...))

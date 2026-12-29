@@ -20,7 +20,8 @@
                   parameter-name? raw-abi-fallback raw-abi-parameter raw-abi-receive
                   string->abi-item/who)
          "abi-json.rkt"
-         "binding-rules.rkt")
+         "binding-rules.rkt"
+         "keyword-rules.rkt")
 
 (provide (struct-out binding)
          (struct-out bound-procedure-info)

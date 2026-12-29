@@ -5,72 +5,24 @@
                      syntax/parse
                      "../abi/description.rkt"
                      (only-in "../abi/type.rkt" abi-signature-name)
-                     "binding-rules.rkt"
                      "define-contract.rkt")
          racket/contract/base
          syntax/parse/define
          "../abi.rkt"
          (only-in (submod "../abi/description.rkt" private) bytecode/c)
          (only-in "../rpc.rkt" current-provider)
+         (only-in "argument.rkt" address/c)
          "binding-rules.rkt"
          "contract-call.rkt"
-         (only-in "eth-params.rkt" block-param/c)
+         (only-in "contract-keywords.rkt" bound-procedure/c)
          "exn.rkt"
-         (only-in "argument.rkt" address/c)
-         (only-in "contracts.rkt" errors/c from/c provider/c)
-         (only-in "field-contracts.rkt" uint64/c))
+         "keyword-rules.rkt")
 
 (provide contract-bindings-out
          define-contract)
 
-(define value/c exact-nonnegative-integer?)
-(define gas/c (or/c #f exact-positive-integer?))
-
-(define view-procedure/c
-  (->* (address/c)
-       (#:from from/c #:block block-param/c #:gas gas/c #:errors errors/c #:provider provider/c)
-       #:rest list?
-       any))
-
-(define nonpayable-procedure/c
-  (->* (address/c)
-       (#:from from/c #:gas gas/c #:gas-margin uint64/c #:errors errors/c #:provider provider/c)
-       #:rest list?
-       any))
-
-(define payable-procedure/c
-  (->* (address/c)
-       (#:from from/c #:value value/c #:gas gas/c #:gas-margin uint64/c #:errors errors/c
-        #:provider provider/c)
-       #:rest list?
-       any))
-
-(define payable-call/c
-  (->* (address/c)
-       (#:from from/c #:value value/c #:block block-param/c #:gas gas/c #:errors errors/c
-        #:provider provider/c)
-       #:rest list?
-       any))
-
-(define any-procedure/c
-  (->* (address/c)
-       (#:from from/c #:value value/c #:block block-param/c #:gas gas/c #:gas-margin uint64/c
-        #:errors errors/c #:provider provider/c)
-       #:rest list?
-       any))
-
-(define nonpayable-deploy/c
-  (->* ()
-       (#:from from/c #:gas gas/c #:gas-margin uint64/c #:errors errors/c #:provider provider/c)
-       #:rest list?
-       any))
-
-(define payable-deploy/c
-  (->* ()
-       (#:from from/c #:value value/c #:gas gas/c #:gas-margin uint64/c #:errors errors/c
-        #:provider provider/c)
-       #:rest list?
-       any))
+(define function-procedure/c (bound-procedure/c (function call) (address/c)))
+(define deploy-procedure/c (bound-procedure/c (deploy call) ()))
 
 (struct bound (procedure contract positive name uses))
 
@@ -173,20 +125,6 @@
                     name))
 
 (begin-for-syntax
-  (define (procedure-contract keywords)
-    (cond
-      [(equal? keywords (keywords-of 'function 'view)) #'view-procedure/c]
-      [(equal? keywords (keywords-of 'function 'nonpayable)) #'nonpayable-procedure/c]
-      [(equal? keywords (keywords-of 'function 'payable)) #'payable-procedure/c]
-      [(equal? keywords (keywords-of 'call 'payable)) #'payable-call/c]
-      [else #'any-procedure/c]))
-
-  (define (keyword-union kind overloads)
-    (filter (lambda (kw)
-              (for/or ([o (in-list overloads)])
-                (memq kw (keywords-of kind (overload-mutability o)))))
-            all-keywords))
-
   (define (binding-definition b d abi)
     (define id (binding-id b))
     (define indices (binding-indices b))
@@ -199,7 +137,7 @@
        (define mutability
          (if constructor (abi-constructor-state-mutability constructor) 'nonpayable))
        #`(define-bound #,id (deploy-procedure '#,id #,abi)
-           #,(if (eq? mutability 'payable) #'payable-deploy/c #'nonpayable-deploy/c)
+           deploy-procedure/c
            "the constructor" (#,(overload arity mutability)) deploy)]
       [else
        (define functions (for/list ([k (in-list indices)]) (list-ref items k)))
@@ -208,7 +146,7 @@
            (overload (length (abi-function-parameters f)) (abi-function-state-mutability f))))
        (define kind (binding-kind b))
        #`(define-bound #,id (function-procedure '#,id #,abi '#,indices '#,kind)
-           #,(procedure-contract (keyword-union kind overloads))
+           function-procedure/c
            #,(abi-signature-name (car functions)) #,overloads #,kind)])))
 
 (define-syntax (define-contract stx)
