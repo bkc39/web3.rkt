@@ -23,7 +23,6 @@
                                                [overloads overloads] [kind kind]))
     self)
   (define deploy? (not function))
-  (define what (or function "the constructor"))
   (define (refuse at message)
     (raise-syntax-error name message stx at))
   (syntax-parse stx
@@ -37,16 +36,13 @@
                            [else (sub1 positional)]))
            (define chosen (and given (findf (lambda (o) (= (overload-arity o) given)) overloads)))]
      #:fail-unless chosen
-     (arity-message what (map overload-arity overloads) given #:deploy? deploy?)
+     (arity-message (or function "the constructor") (map overload-arity overloads) given
+                    #:deploy? deploy?)
      #:do [(define mutability (overload-mutability chosen))
            (define allowed (keywords-of kind mutability))]
      (for ([kw (in-list keywords)]
            #:unless (memq (syntax-e kw) allowed))
-       (refuse kw (keyword-message kind
-                                   what
-                                   (if deploy? "not payable" mutability)
-                                   (syntax-e kw)
-                                   allowed)))]))
+       (refuse kw (keyword-message kind function mutability (syntax-e kw))))]))
 
 (struct bound-procedure-info (reference name function overloads kind)
   #:property prop:set!-transformer

@@ -25,13 +25,14 @@
               [else #t]))
           all-keywords))
 
-(define (keyword-message kind what how kw allowed)
+(define (keyword-message kind function mutability kw)
+  (define (refused how)
+    (format "~a is ~a; ~a is not allowed" (or function "the constructor") how kw))
   (cond
     [(eq? kw '#:gas-margin)
-     (format "~a is ~a, not sent; ~a is not allowed"
-             what (if (eq? kind 'estimate) "estimated" "called") kw)]
-    [(memq kw all-keywords) (format "~a is ~a; ~a is not allowed" what how kw)]
+     (refused (if (eq? kind 'estimate) "estimated, not sent" "called, not sent"))]
+    [(memq kw all-keywords) (refused (if function mutability "not payable"))]
     [else
      (format "unknown keyword ~a; allowed: ~a"
              kw
-             (string-join (map (lambda (k) (format "~a" k)) allowed) " "))]))
+             (string-join (map (lambda (k) (format "~a" k)) (keywords-of kind mutability)) " "))]))

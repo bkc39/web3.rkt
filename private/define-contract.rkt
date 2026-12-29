@@ -372,15 +372,28 @@
              (format "two events share the signature ~a, so they cannot be bound: ~a and ~a"
                      signature (abi-event->string other) (abi-event->string e)))])))
 
+(struct variant (kind suffix label deployment?))
+
+(define variants
+  (list (variant 'call "call" "call procedure" #f)
+        (variant 'fill "fill" "fill procedure" #t)
+        (variant 'estimate "estimate-gas" "estimate procedure" #t)))
+
+(define (variants-of b)
+  (define id (binding-id b))
+  (for/list ([v (in-list variants)]
+             #:when (or (variant-deployment? v) (not (deployment? b))))
+    (define name (string->symbol (format "~a/~a" (syntax-e id) (variant-suffix v))))
+    (struct-copy binding b [id (datum->syntax id name id)] [kind (variant-kind v)])))
+
 (define (binding-label b items)
   (define what
     (match (binding-indices b)
       ['() "the deployment"]
       [(cons i _) (abi-signature-name (list-ref items i))]
       [i (format "event ~a" (abi-event-name (list-ref items i)))]))
-  (case (binding-kind b)
-    [(call estimate fill) (format "~a's ~a procedure" what (binding-kind b))]
-    [else what]))
+  (define v (findf (lambda (v) (eq? (variant-kind v) (binding-kind b))) variants))
+  (if v (format "~a's ~a" what (variant-label v)) what))
 
 (define (check-collisions form bindings items)
   (define (position b)
@@ -402,15 +415,6 @@
   (and (eq? (binding-kind b) 'function)
        (for/or ([i (in-list (binding-indices b))])
          (not (calls? 'function (abi-function-state-mutability (list-ref items i)))))))
-
-(define (binding/suffix b suffix kind)
-  (define id (binding-id b))
-  (struct-copy binding b
-               [id (datum->syntax id (string->symbol (format "~a/~a" (syntax-e id) suffix)) id)]
-               [kind kind]))
-
-(define (fill-and-estimate b)
-  (list (binding/suffix b 'fill 'fill) (binding/suffix b 'estimate-gas 'estimate)))
 
 (define (description-bindings form name d where renames deploy?)
   (define items (contract-abi-items d))
@@ -442,13 +446,11 @@
   (define deployment (binding (named "deploy") 'deploy '() form))
   (define bindings
     (append procedures
-            (append-map (lambda (b)
-                          (cons (binding/suffix b 'call 'call) (fill-and-estimate b)))
-                        (filter (lambda (b) (sends? b items)) procedures))
+            (append-map variants-of (filter (lambda (b) (sends? b items)) procedures))
             (for/list ([e (in-list (contract-abi-events d))]
                        #:unless (memq e taken))
               (binding-of (named (format "~a-event" (racket-name e))) (list e)))
-            (if deploy? (cons deployment (fill-and-estimate deployment)) '())))
+            (if deploy? (cons deployment (variants-of deployment)) '())))
   (check-collisions form bindings items)
   bindings)
 
