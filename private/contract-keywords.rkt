@@ -1,16 +1,14 @@
 #lang racket/base
 
 (require (for-syntax racket/base
-                     (only-in racket/list append* remove-duplicates)
                      (only-in racket/syntax format-id)
                      syntax/parse
-                     (only-in "keyword-rules.rkt" keywords-of))
+                     (only-in "keyword-rules.rkt" all-keywords keywords-of))
          racket/contract/base
          syntax/parse/define
          (only-in "contracts.rkt" from/c)
          (only-in "eth-params.rkt" block-param/c)
-         (only-in "field-contracts.rkt" uint64/c)
-         (only-in "fill-keywords.rkt" fill-table-contracts)
+         (only-in "fill-keywords.rkt" fill-table-contracts gas-margin/c)
          (only-in "opaque.rkt" opaque))
 
 (provide bound-procedure/c
@@ -22,15 +20,17 @@
   (hash-set* fill-table-contracts
              '#:from from/c
              '#:block (opaque block-param/c)
-             '#:gas-margin (opaque uint64/c)))
+             '#:gas-margin (opaque gas-margin/c)))
 
 (define (contract-keyword/c kw)
   (hash-ref keyword-contracts kw))
 
 (begin-for-syntax
   (define-syntax-class kind
-    #:description "function, call, deploy or estimate"
-    (pattern (~and name:id (~or* (~datum function) (~datum call) (~datum deploy) (~datum estimate)))
+    #:description "send, call, deploy or estimate"
+    (pattern (~datum send)
+             #:attr keywords (keywords-of 'function 'payable))
+    (pattern (~and name:id (~or* (~datum call) (~datum deploy) (~datum estimate)))
              #:attr keywords (keywords-of (syntax-e #'name) 'payable)))
 
   (define-syntax-class formal
@@ -38,8 +38,8 @@
     (pattern _:id #:attr required? #t)
     (pattern [_:id _:expr] #:attr required? #f)))
 
-(define-syntax-parse-rule (bound-procedure/c (k:kind ...) (positional ...))
-  #:with (kw ...) (remove-duplicates (append* (attribute k.keywords)))
+(define-syntax-parse-rule (bound-procedure/c positional:expr ...)
+  #:with (kw ...) all-keywords
   (->* (positional ...)
        ((~@ kw (contract-keyword/c 'kw)) ...)
        #:rest list?

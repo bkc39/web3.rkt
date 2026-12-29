@@ -22,8 +22,8 @@
 (provide contract-bindings-out
          define-contract)
 
-(define function-procedure/c (bound-procedure/c (function call) (address/c)))
-(define deploy-procedure/c (bound-procedure/c (deploy call) ()))
+(define function-procedure/c (bound-procedure/c address/c))
+(define deploy-procedure/c (bound-procedure/c))
 
 (struct bound (procedure contract positive name uses))
 

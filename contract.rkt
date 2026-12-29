@@ -44,7 +44,7 @@
                                  ()
                                  any)]
           [contract-send
-           (contract-procedure/c function
+           (contract-procedure/c send
                                  ([target target/c] [function (target) (function/c target)])
                                  ()
                                  [_ receipt?])]
@@ -184,7 +184,7 @@
                      (abi-signature-name f) (abi-function-state-mutability f))))
 
 (define (run-at run who target function args options)
-  (define-values (address f within)
+  (define-values (address f merged)
     (match target
       [(struct* contract-instance-struct ([abi d] [address address] [provider p] [from from]))
        (values address
@@ -194,12 +194,12 @@
                (options-within options (contract-abi-errors d) #:from from #:provider p))]
       [_ (values target function options)]))
   (check-value who f (hash-ref options '#:value 0))
-  (run who address f args within))
+  (run who address f args merged))
 
 (define/options (contract-call who call options target function . args)
   (run-at call-function who target function args options))
 
-(define/options (contract-send who function options target function . args)
+(define/options (contract-send who send options target function . args)
   (run-at send-function who target function args options))
 
 (define/options (contract-estimate-gas who estimate options target function . args)
@@ -247,8 +247,9 @@
                  (contract-abi-bytecode d)
                  (or (contract-abi-constructor d) "constructor()")
                  args
-                 (options-within (if provider options (hash-remove options '#:provider))
-                                 (contract-abi-errors d))))
+                 (options-within (hash-remove options '#:provider)
+                                 (contract-abi-errors d)
+                                 #:provider provider)))
   (contract-instance d address #:provider provider))
 
 (define (read-contract-abi [in (current-input-port)])
