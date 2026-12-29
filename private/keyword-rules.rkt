@@ -27,7 +27,9 @@
 
 (define (keyword-message kind what how kw allowed)
   (cond
-    [(eq? kw '#:gas-margin) (format "~a is called, not sent; ~a is not allowed" what kw)]
+    [(eq? kw '#:gas-margin)
+     (format "~a is ~a, not sent; ~a is not allowed"
+             what (if (eq? kind 'estimate) "estimated" "called") kw)]
     [(memq kw all-keywords) (format "~a is ~a; ~a is not allowed" what how kw)]
     [else
      (format "unknown keyword ~a; allowed: ~a"

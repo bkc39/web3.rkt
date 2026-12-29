@@ -54,17 +54,18 @@
       (define names
         (contract-names '#:file (path->string (path->complete-path (artifact-path contract)))))
       (check-true (pair? expected) contract)
-      (check-equal? (filter (lambda (name) (string-contains? (symbol->string name) "/")) names)
+      (check-equal? (filter (lambda (name) (string-suffix? (symbol->string name) "/call")) names)
                     (sort expected symbol<?)
                     contract)))
 
   (test-case "a view or pure function, an event and the deployment have no call procedure"
     (check-equal? (contract-names "function a() view" "function b() pure" "event E()" "error R()"
                                   "constructor() payable" '#:bytecode #"\x60")
-                  '(c c-a c-b c-deploy c-e-event)))
+                  '(c c-a c-b c-deploy c-deploy/estimate-gas c-deploy/fill c-e-event)))
 
   (test-case "contract-bindings-out and all-defined-out export the call procedures"
-    (define expected '(c c-f c-f/call c-g c-g/call c-v))
+    (define expected
+      '(c c-f c-f/call c-f/estimate-gas c-f/fill c-g c-g/call c-g/estimate-gas c-g/fill c-v))
     (define items '("function f()" "function g() payable" "function v() view"))
     (check-equal? (apply contract-names items) expected)
     (check-equal? (module-exports `(module m racket/base
@@ -76,7 +77,8 @@
   (test-case "a renamed function's call procedure is the new name followed by /call"
     (check-equal? (contract-names "function f()" "function f(address)" "function v() view" "event E()"
                                   '#:rename '(["f(address)" to] ["v" w] ["event E" e]))
-                  '(c c-f c-f/call e to to/call w)))
+                  '(c c-f c-f/call c-f/estimate-gas c-f/fill e
+                      to to/call to/estimate-gas to/fill w)))
 
   (test-case "a renamed function's call procedure is bound where the new name is"
     (define ns (fresh-namespace))
@@ -238,7 +240,7 @@
   (test-case "a renamed overload leaves its call procedure with it"
     (check-equal? (contract-names "function f() view" "function f(address)"
                                   '#:rename '(["f(address)" to]))
-                  '(c c-f to to/call)))
+                  '(c c-f to to/call to/estimate-gas to/fill)))
 
 
   ;;;; two bindings with one name
