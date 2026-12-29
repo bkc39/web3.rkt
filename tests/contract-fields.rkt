@@ -29,15 +29,6 @@
     (hash-set* (filling #:receipt (hash-set mined 'contractAddress token) #:replay (hex-word 5))
                "eth_sendTransaction" tx-hash))
 
-  (define (without fields kw)
-    (match fields
-      ['() '()]
-      [(list* (== kw) _ rest) (without rest kw)]
-      [(list* other v rest) (list* other v (without rest kw))]))
-
-  (define (gas-limit->gas fields)
-    (map (lambda (x) (if (eq? x '#:gas-limit) '#:gas x)) fields))
-
   (define (entry-label e from [detail ""])
     (format "~a from ~a ~s" (contract-entry-name e) (if (signer? from) "a signer" "an address")
             detail))
@@ -85,9 +76,6 @@
         [_ (hasheq)]))
     (for/hasheq ([key (in-hash-keys built)])
       (values key (hash-ref sent key #f))))
-
-  (define (without-chain-id object)
-    (and object (hash-remove object 'chainId)))
 
   (define python-errors
     (hash "Web3ValidationError" exn:fail:web3:fill?

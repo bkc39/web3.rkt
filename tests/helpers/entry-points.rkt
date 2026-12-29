@@ -14,7 +14,10 @@
          contract-entries
          counter-abi
          for-each-entry
-         giving)
+         gas-limit->gas
+         giving
+         without
+         without-chain-id)
 
 (define-contract token-binding #:file "../../examples/contracts/out/Token.sol/Token.json")
 (define-contract counter #:file "../../examples/contracts/out/Counter.sol/Counter.json")
@@ -44,8 +47,19 @@
 (define ((giving procedure . positional) from fields)
   (apply call-with-fields procedure (list* '#:from from fields) positional))
 
-;; `kind` is send, deploy, call, estimate or fill.  `run` takes a sender and a list of keywords and
-;; values.
+(define (without fields kw)
+  (match fields
+    ['() '()]
+    [(list* (== kw) _ rest) (without rest kw)]
+    [(list* other v rest) (list* other v (without rest kw))]))
+
+(define (gas-limit->gas fields)
+  (map (lambda (x) (if (eq? x '#:gas-limit) '#:gas x)) fields))
+
+(define (without-chain-id object)
+  (and object (hash-remove object 'chainId)))
+
+;; `run` takes a sender and a list of keywords and values.
 (struct contract-entry (name who kind payable? run to data))
 
 (define (entry name who kind procedure #:payable? [payable? #f] #:to [to token] #:data data
@@ -68,7 +82,7 @@
    (deploy 'deploy-contract/receipt 'deploy-contract/receipt deploy-contract/receipt #:payable? #t
            init)
    (deploy 'deploy-contract-instance 'deploy-contract-instance deploy-contract-instance
-           #:data (contract-abi-bytecode counter-abi)
+           #:data counter-code
            counter-abi)
    (deploy 'deploy-vault-instance 'deploy-contract-instance deploy-contract-instance #:payable? #t
            vault)
@@ -78,8 +92,7 @@
    (entry 'token-binding-deposit 'token-binding-deposit 'send token-binding-deposit #:payable? #t
           #:data (encode-call "deposit(string)" "memo")
           token "memo")
-   (deploy 'counter-deploy 'counter-deploy counter-deploy
-           #:data (contract-abi-bytecode counter-abi))
+   (deploy 'counter-deploy 'counter-deploy counter-deploy #:data counter-code)
    (deploy 'vault-deploy 'vault-deploy vault-deploy #:payable? #t)
    (entry 'vault-get 'vault-get 'send vault-get #:data (encode-call "get(uint256,uint256)" 1 2)
           token 1 2)

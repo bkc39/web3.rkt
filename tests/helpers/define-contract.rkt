@@ -1,12 +1,15 @@
 #lang racket/base
 
-(require (only-in racket/list last)
+(require (only-in racket/list first last)
          (only-in racket/match match match-define)
+         (only-in racket/string string-split)
          rackunit
          (only-in web3)
          (only-in "../modules.rkt" exported-names))
 
 (provide check-srcloc
+         check-syntax-error
+         contract-names
          expand-text
          fresh-namespace
          module-exports
@@ -32,6 +35,12 @@
     (eval datum)
     (sort (exported-names `',(cadr datum)) symbol<?)))
 
+(define (contract-names . clauses)
+  (module-exports `(module m racket/base
+                     (require web3)
+                     (provide (contract-bindings-out c))
+                     (define-contract c ,@clauses))))
+
 (define (expand-text text #:dir [dir #f])
   (define source (if dir (build-path dir "m.rkt") 'm))
   (when dir
@@ -45,6 +54,12 @@
         (expand stx))
       #f))
   (values e text))
+
+(define (check-syntax-error e message at)
+  (check-pred exn:fail:syntax? e message)
+  (when e
+    (check-equal? (first (string-split (exn-message e) "\n")) message)
+    (check-equal? (syntax->datum (first (exn:fail:syntax-exprs e))) at message)))
 
 (define (check-srcloc e text needle nth message)
   (define label (format "~a ~s" needle message))

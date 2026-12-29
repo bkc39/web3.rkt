@@ -1,24 +1,12 @@
 #lang racket/base
 
-;; The names of the procedures define-contract binds for a send or a deploy filled and not sent, and
-;; for its estimate: NAME/fill and NAME/estimate-gas (#195).  What they do is in
-;; tests/contract-fill.rkt and tests/contract-fields.rkt.
-
 (module+ test
-  (require (only-in racket/list first)
-           racket/match
-           (only-in racket/string string-split)
+  (require racket/match
            rackunit
            web3
            "helpers/define-contract.rkt")
 
   (define token "0x5FbDB2315678afecb367f032d93F642f64180aa3")
-
-  (define (contract-names . clauses)
-    (module-exports `(module m racket/base
-                       (require web3)
-                       (provide (contract-bindings-out c))
-                       (define-contract c ,@clauses))))
 
   (test-case "D1: a function that is not view or pure, and the deployment, have both procedures"
     (check-equal? (contract-names "function f()" "function p() payable" "function v() view"
@@ -46,12 +34,6 @@
           [name (in-list '(vault-take/fill vault-take/estimate-gas vault-deploy/fill
                                            vault-deploy/estimate-gas))])
       (check-equal? (object-name procedure) name)))
-
-  (define (check-syntax-error e message at)
-    (check-pred exn:fail:syntax? e message)
-    (when e
-      (check-equal? (first (string-split (exn-message e) "\n")) message)
-      (check-equal? (syntax->datum (first (exn:fail:syntax-exprs e))) at message)))
 
   (define collision-rows
     '((("function f()" "function g()" #:rename (["g" c-f/fill]))

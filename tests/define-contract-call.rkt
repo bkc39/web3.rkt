@@ -29,19 +29,6 @@
     "function fee(uint256 a) pure returns (uint256)"
     "function fee(uint256 a, uint256 b) payable returns (uint256)")
 
-  (define (contract-names . clauses)
-    (module-exports `(module m racket/base
-                       (require web3)
-                       (provide (contract-bindings-out c))
-                       (define-contract c ,@clauses))))
-
-  (define (check-syntax-error e message at)
-    (check-pred exn:fail:syntax? e message)
-    (when e
-      (check-equal? (first (string-split (exn-message e) "\n")) message)
-      (check-equal? (syntax->datum (first (exn:fail:syntax-exprs e))) at message)))
-
-
   ;;;; names
 
   (test-case "in every fixture, the functions solc calls nonpayable or payable have a call procedure"

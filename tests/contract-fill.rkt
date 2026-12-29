@@ -1,9 +1,5 @@
 #lang racket/base
 
-;; A contract send or deploy filled and not sent, and the gas estimates of both (#195).  No node:
-;; tests/contract-fill-anvil.rkt has the laws that need one, and tests/contract-fields.rkt runs its
-;; own laws over these procedures too.
-
 (module+ test
   (require (only-in racket/contract exn:fail:contract:blame?)
            racket/list
@@ -54,9 +50,6 @@
   (define (run-one answers thunk)
     (define-values (result calls) (run-mock answers thunk))
     (values (match result [(list v) v] [_ result]) calls))
-
-  (define (without-chain-id object)
-    (hash-remove object 'chainId))
 
   ;;;; web3.py
 
@@ -160,13 +153,7 @@
                  [strategy (in-list (list #f (lambda (_tx) 123456789)))]
                  [_ (in-range 40)])
         (match-define (list send fill) pair)
-        (define fields
-          (for/list ([x (in-list (random-partial prng))])
-            (if (eq? x '#:gas-limit) '#:gas x)))
-        (define given
-          (match (memq '#:data fields)
-            [#f fields]
-            [(list* _ v _) (remq '#:data (remq v fields))]))
+        (define given (without (gas-limit->gas (random-partial prng)) '#:data))
         (parameterize ([current-gas-price-strategy strategy])
           (define-values (sent sent-calls) (run-one node (lambda () (send signer0 given))))
           (define-values (tx fill-calls) (run-one node (lambda () (fill signer0 given))))
@@ -283,7 +270,7 @@
       (check-regexp-match (string-append "^" who ": a constructor signature is ") (exn-message e))
       (check-equal? calls '() who)))
 
-  (test-case "F9: a bad argument blames the module that gave it"
+  (test-case "F10: a bad argument blames the module that gave it"
     (check-blames-here (contract-fill "0x12" pay anvil-bob 7))
     (check-blames-here (contract-fill token 'pay anvil-bob 7))
     (check-blames-here (deploy-contract/fill "602a"))
@@ -292,14 +279,14 @@
     (check-blames-here (payments-pay/fill 42 anvil-bob 7))
     (check-blames-here (payments-pay/estimate-gas token anvil-bob 7 #:block "now")))
 
-  (test-case "F10: a deploy with no bytecode is refused under each procedure's name"
+  (test-case "F11: a deploy with no bytecode is refused under each procedure's name"
     (define-contract bare "constructor()" #:bytecode #f)
     (check-refused (lambda () (bare-deploy/fill #:from anvil-alice))
                    exn:fail:web3? "bare-deploy/fill: no bytecode")
     (check-refused (lambda () (bare-deploy/estimate-gas))
                    exn:fail:web3? "bare-deploy/estimate-gas: no bytecode"))
 
-  (test-case "F11: an estimate that reverts, a fill's too, is decoded with the ABI's errors"
+  (test-case "F12: an estimate that reverts, a fill's too, is decoded with the ABI's errors"
     (define (check-reverts thunk label)
       (define-values (e calls) (run-one refusing thunk))
       (check-pred exn:fail:web3:rpc:revert? e label)
@@ -321,7 +308,7 @@
       (check-reverts (lambda () (use anvil-alice (list '#:errors (list insufficient-balance))))
                      (format "~a" use))))
 
-  (test-case "F12: an estimate of 0 or one malformed is refused under the procedure's name"
+  (test-case "F13: an estimate of 0 or one malformed is refused under the procedure's name"
     (for* ([e (in-list (entries-of 'fill 'estimate))]
            [row (in-list '(("0x0" "the node estimated 0 gas")
                            ("5208" "malformed gas estimate from the node: ")))])

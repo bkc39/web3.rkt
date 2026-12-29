@@ -5,6 +5,7 @@
            rackunit
            web3
            (only-in "helpers/accounts.rkt" anvil-keys)
+           (only-in "helpers/mock.rkt" call-with-fields)
            (only-in "util.rkt" anvil-alice anvil-bob raised))
 
   (define-contract token #:file "../examples/contracts/out/Token.sol/Token.json")
@@ -15,9 +16,8 @@
   (define poor "0x00000000000000000000000000000000000000aa")
 
   (define (send-raw tx)
-    (define signed (signer-sign-transaction alice tx))
-    (define tx-hash (eth-send-raw-transaction (signed-transaction->bytes signed)))
-    (values signed (wait-for-receipt tx-hash)))
+    (eth-send-raw-transaction
+     (signed-transaction->bytes (signer-sign-transaction alice tx))))
 
   (cond
     [(not (current-anvil-path))
@@ -56,10 +56,10 @@
                        (receipt-gas-used deployed))
          (define before (eth-block-number))
          (send-transaction/receipt anvil-alice poor #:value (ether->wei 2))
-         (define (estimate . block)
-           (keyword-apply deploy-contract/estimate-gas '(#:block #:from #:value)
-                          (list (if (null? block) #f (first block)) poor (ether->wei 1))
-                          '(#"")))
+         (define (estimate [block #f])
+           (call-with-fields deploy-contract/estimate-gas
+                             (list '#:block block '#:from poor '#:value (ether->wei 1))
+                             #""))
          (check-true (exact-positive-integer? (estimate)))
          (check-pred exn:fail:web3:rpc? (raised (lambda () (estimate before)))))
 
@@ -73,7 +73,7 @@
            (check-false (transaction-to tx))
            (define expected (create-address anvil-alice (transaction-nonce tx)))
            (check-equal? (eth-get-code expected) #"")
-           (define-values (_signed receipt) (send-raw tx))
+           (define receipt (wait-for-receipt (send-raw tx)))
            (check-true (receipt-succeeded? receipt))
            (check-equal? (receipt-contract-address receipt) expected)
            (check-equal? (token-balance-of expected anvil-alice) 1000)))
@@ -91,8 +91,9 @@
            (check-equal? (fill) tx)
            (check-equal? (list (eth-block-number) (eth-get-transaction-count anvil-alice "pending"))
                          (list block nonce))
-           (define-values (signed receipt) (send-raw tx))
-           (check-equal? (receipt-transaction-hash receipt) (signed-transaction-hash signed))
+           (define receipt (wait-for-receipt (send-raw tx)))
+           (check-equal? (receipt-transaction-hash receipt)
+                         (signed-transaction-hash (signer-sign-transaction alice tx)))
            (check-true (receipt-succeeded? receipt))
            (check-equal? (token-balance-of gold anvil-bob) balance)
            (define mined (eth-get-transaction-by-hash (receipt-transaction-hash receipt)))
