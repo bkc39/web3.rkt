@@ -114,9 +114,10 @@ transaction types, such as a @racket[gas-price] and a @racket[max-fee-per-gas], 
                   #:more ([#:gas-margin gas-margin uint64/c 100000])
                   transaction?]{
 Fills the transaction @racket[contract-send] would send from a signer with the same arguments, as
-@racket[fill-transaction] does, and returns it unsigned.  @racket[from] is an address or a signer; nothing is signed, so an
-address need not be an account of the node.  Arguments are checked as for @racket[contract-send], and
-an estimate that reverts raises @racket[exn:fail:web3:rpc:revert], decoded against the same errors.
+@racket[fill-transaction] does, and returns it unsigned.  @racket[from] is an address or a signer;
+nothing is signed, so an address need not be an account of the node.  Arguments are checked as for
+@racket[contract-send], and an estimate that reverts raises @racket[exn:fail:web3:rpc:revert],
+decoded against the same errors.
 
 Sign it with @racket[sign-transaction] or @racket[signer-sign-transaction], and pass the
 @racket[signed-transaction->bytes] of the result to @racket[eth-send-raw-transaction].  The nonce is
