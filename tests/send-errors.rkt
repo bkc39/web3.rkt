@@ -7,7 +7,7 @@
            rackunit
            (only-in libsecp256k1 integer->secret-key)
            web3
-           (only-in web3/private/send fill-reason/c)
+           (only-in web3/private/fill fill-reason/c)
            "helpers/mock.rkt"
            (only-in "helpers/secrets.rkt" check-no-leak marker marker-hex marker-integer)
            "helpers/signers.rkt"

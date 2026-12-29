@@ -5,9 +5,9 @@
            racket/match
            rackunit
            web3
+           (only-in web3/private/fill [fill-transaction unchecked-fill])
            (only-in web3/private/send
                     [call-transaction unchecked-call]
-                    [fill-transaction unchecked-fill]
                     [send-signed-transaction unchecked-send-signed]
                     [send-signed-transaction/receipt unchecked-send-signed/receipt]
                     [send-transaction unchecked-send]

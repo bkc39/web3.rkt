@@ -6,8 +6,9 @@
          (only-in "private/argument.rkt" hash-argument/c)
          (only-in "private/contracts.rkt" from/c provider/c)
          (only-in "private/eth-params.rkt" block-param/c)
+         (only-in "private/fill-keywords.rkt" define/filling filling->)
          (only-in "private/opaque.rkt" opaque->)
-         (only-in "private/send.rkt" call-order define/filling filling->)
+         (only-in "private/send.rkt" call-order)
          "private/trace-endpoints.rkt"
          (only-in "rpc.rkt" current-provider))
 

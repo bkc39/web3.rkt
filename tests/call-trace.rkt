@@ -265,7 +265,8 @@
 
   (test-case "T8: web3/anvil loads neither web3/trace nor the send stack"
     (define loaded (filter-map module-name (import-closure 'web3/anvil)))
-    (for ([unloaded (in-list '("web3/trace" "web3/private/send" "web3/send" "web3/signer"
+    (for ([unloaded (in-list '("web3/trace" "web3/private/send" "web3/private/fill"
+                               "web3/private/fill-keywords" "web3/send" "web3/signer"
                                "web3/halt"))])
       (check-false (member unloaded loaded) unloaded)))
 
