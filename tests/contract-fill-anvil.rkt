@@ -113,4 +113,28 @@
            (check-pred exn:fail:web3:rpc:revert? e)
            (check-equal? (abi-revert-name (exn->abi-revert e)) "InsufficientBalance")
            (check-equal? (last (abi-revert-arguments (exn->abi-revert e))) 5000))
-         (check-equal? (eth-get-transaction-count anvil-alice "pending") nonce)))]))
+         (check-equal? (eth-get-transaction-count anvil-alice "pending") nonce))
+
+       (test-case "V6: anvil refuses a second transaction with a nonce, or replaces a pending one if dearer"
+         (define (refusal tx)
+           (define e (raised (lambda () (send-raw tx))))
+           (check-pred exn:fail:web3:rpc? e)
+           (exn:fail:web3:rpc-rpc-message e))
+         (rpc-call "evm_setAutomine" '(#f))
+         (define draft (token-transfer/fill gold anvil-bob 250 #:from alice))
+         (define dearer
+           (token-transfer/fill gold anvil-bob 1 #:from alice
+                                #:max-priority-fee-per-gas (gwei->wei 9)))
+         (define pending (fill-transaction alice anvil-bob #:value 1))
+         (define pending-hash (send-raw pending))
+         (for ([field (in-list (list transaction-nonce transaction-max-fee-per-gas
+                                     transaction-max-priority-fee-per-gas))])
+           (check-equal? (field draft) (field pending)))
+         (check-equal? (transaction-nonce dearer) (transaction-nonce pending))
+         (check-regexp-match #rx"(?i:underpriced)" (refusal draft))
+         (define dearer-hash (send-raw dearer))
+         (anvil-mine)
+         (check-false (eth-get-transaction-receipt pending-hash))
+         (check-true (receipt-succeeded? (eth-get-transaction-receipt dearer-hash)))
+         (rpc-call "evm_setAutomine" '(#t))
+         (check-regexp-match #rx"(?i:nonce)" (refusal draft))))]))

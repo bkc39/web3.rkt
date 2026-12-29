@@ -253,6 +253,12 @@
     (check-refused (lambda () (contract-fill payments-at 'take 1 #:from anvil-alice #:value 1))
                    exn:fail:web3:abi?
                    "contract-fill: take is nonpayable; #:value must be 0")
+    (for ([use (in-list (list contract-send contract-fill contract-estimate-gas))])
+      (check-refused (lambda ()
+                       (use token (string->abi-item "function take(uint256)") 1
+                            #:from anvil-alice #:value 1))
+                     exn:fail:web3:abi?
+                     (format "~a: take is nonpayable; #:value must be 0" (object-name use))))
     (check-refused (lambda () (contract-fill payments-at 'nope #:from anvil-alice))
                    exn:fail:web3:abi?
                    "contract-fill: no function nope in this ABI")
