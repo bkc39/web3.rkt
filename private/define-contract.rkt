@@ -1,9 +1,8 @@
 #lang racket/base
 
-(require (for-template (only-in racket/base set!))
-         (only-in compiler/cm-accomplice register-external-file)
+(require (only-in compiler/cm-accomplice register-external-file)
          (only-in racket/list append-map filter-not index-of remove-duplicates)
-         (only-in racket/match match match-define struct*)
+         (only-in racket/match match struct*)
          (only-in racket/string string-contains? string-join string-prefix?)
          syntax/parse
          "../abi/description.rkt"
@@ -20,13 +19,11 @@
                   parameter-name? raw-abi-fallback raw-abi-parameter raw-abi-receive
                   string->abi-item/who)
          "abi-json.rkt"
-         "binding-rules.rkt"
-         "keyword-rules.rkt")
+         (only-in "binding-rules.rkt" count-of)
+         (only-in "keyword-rules.rkt" calls?))
 
 (provide (struct-out binding)
-         (struct-out bound-procedure-info)
          (struct-out contract-binding-info)
-         (struct-out overload)
          description-bindings
          rename-clause
          solidity-name->racket-name
@@ -301,8 +298,6 @@
   #:attributes (key new)
   (pattern [(~describe #:opaque "a key string" key:str) new:id]))
 
-(struct overload (arity mutability) #:prefab)
-
 (struct binding (id kind indices at))
 
 (define (fail form at reason)
@@ -455,51 +450,3 @@
       [_:id (contract-binding-info-reference self)]
       [(_ . args)
        (datum->syntax stx (cons (contract-binding-info-reference self) #'args) stx stx)])))
-
-(define-splicing-syntax-class argument
-  #:description "an argument"
-  #:attributes (keyword)
-  (pattern (~seq kw:keyword (~describe "a value after the keyword" _:expr))
-           #:attr keyword #'kw)
-  (pattern _:expr #:attr keyword #f))
-
-(define (check-application self stx)
-  (match-define (struct* bound-procedure-info ([name name] [solidity what] [overloads overloads]
-                                               [kind kind]))
-    self)
-  (define deploy? (eq? kind 'deploy))
-  (define (refuse at message)
-    (raise-syntax-error name message stx at))
-  (syntax-parse stx
-    [(_ . (~not (_ ...))) (refuse #f "bad syntax")]
-    [(_ arg:argument ...)
-     #:do [(define keywords (filter values (attribute arg.keyword)))
-           (define positional (- (length (attribute arg.keyword)) (length keywords)))
-           (define given (cond
-                           [deploy? positional]
-                           [(zero? positional) #f]
-                           [else (sub1 positional)]))
-           (define chosen (and given (findf (lambda (o) (= (overload-arity o) given)) overloads)))]
-     #:fail-unless chosen
-     (arity-message what (map overload-arity overloads) given #:deploy? deploy?)
-     #:do [(define mutability (overload-mutability chosen))
-           (define allowed (keywords-of kind mutability))]
-     (for ([kw (in-list keywords)]
-           #:unless (memq (syntax-e kw) allowed))
-       (refuse kw (keyword-message (if deploy? "the constructor" what)
-                                   (if deploy? "not payable" mutability)
-                                   (syntax-e kw)
-                                   allowed)))]))
-
-(struct bound-procedure-info (reference name solidity overloads kind)
-  #:property prop:set!-transformer
-  (lambda (self stx)
-    (define reference (bound-procedure-info-reference self))
-    (syntax-parse stx
-      #:literals (set!)
-      [(set! _ _)
-       (raise-syntax-error (bound-procedure-info-name self) "cannot mutate a bound procedure" stx)]
-      [_:id reference]
-      [(_ . args)
-       (check-application self stx)
-       (datum->syntax stx (cons reference #'args) stx stx)])))

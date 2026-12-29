@@ -5,6 +5,7 @@
                      syntax/parse
                      "../abi/description.rkt"
                      (only-in "../abi/type.rkt" abi-signature-name)
+                     "bound-application.rkt"
                      "define-contract.rkt")
          racket/contract/base
          (only-in racket/match match-define)
