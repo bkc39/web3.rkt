@@ -625,4 +625,7 @@
                                 " safeTransferFrom(address,address,uint256,bytes)")))
        ((value (#hasheq((type . "function") (name . "count") (inputs . ())
                         (outputs . (#hasheq((name . "") (type . "uint256"))))
-                        (stateMutability . "view")))))))))
+                        (stateMutability . "view")))))
+       ((value balance-of)
+        (value on-erc721-received)
+        (value #f))))))

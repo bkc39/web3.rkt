@@ -13,7 +13,7 @@
          "../abi.rkt"
          (only-in (submod "../abi/description.rkt" private) bytecode/c)
          (only-in "argument.rkt" address/c)
-         "binding-rules.rkt"
+         (only-in "binding-rules.rkt" arity-message)
          "contract-call.rkt"
          (only-in "contract-keywords.rkt" bound-procedure/c)
          "exn.rkt"

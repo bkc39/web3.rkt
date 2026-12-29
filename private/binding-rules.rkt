@@ -4,9 +4,19 @@
          (only-in racket/match match)
          (only-in racket/string string-join))
 
-(provide arity-message
+(provide abi-name->symbol
+         arity-message
          count-of
          or-list)
+
+(define (abi-name->symbol name)
+  (define words
+    (for*/list ([chunk (in-list (regexp-split #rx"_+" name))]
+                #:unless (string=? chunk "")
+                [word (in-list (regexp-split #px"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"
+                                             chunk))])
+      (string-downcase word)))
+  (and (pair? words) (string->symbol (string-join words "-"))))
 
 (define (count-of n what)
   (format "~a ~a~a" n what (if (= n 1) "" "s")))

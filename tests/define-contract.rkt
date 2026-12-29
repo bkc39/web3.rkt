@@ -14,7 +14,7 @@
            racket/string
            rackunit
            web3
-           (only-in web3/private/define-contract solidity-name->racket-name syntax->abi-item)
+           (only-in web3/private/define-contract syntax->abi-item)
            "../examples/common.rkt"
            "abi-gen.rkt"
            "helpers/define-contract.rkt"
@@ -106,7 +106,7 @@
   (test-case "Solidity names become kebab-case Racket names"
     (for ([row (in-list name-rows)])
       (match-define (struct* name-row ([solidity s] [racket r])) row)
-      (check-equal? (solidity-name->racket-name s) r s))
+      (check-equal? (abi-name->symbol s) (string->symbol r) s))
     (define ns (fresh-namespace))
     (eval `(define-contract nm ,@(for/list ([row (in-list name-rows)]
                                             #:unless (equal? (name-row-solidity row) "name_"))
@@ -123,8 +123,9 @@
       (define s (list->string (cons (list-ref (string->list "aB_$") (random 4 prng))
                                     (for/list ([_ (in-range (random 12 prng))])
                                       (list-ref alphabet (random (length alphabet) prng))))))
-      (define r (with-handlers ([exn:fail? (lambda (_) #f)]) (solidity-name->racket-name s)))
-      (when r
+      (define name (abi-name->symbol s))
+      (when name
+        (define r (symbol->string name))
         (check-regexp-match #px"^[a-z0-9$]+(-[a-z0-9$]+)*$" r s)
         (check-equal? (string-replace r "-" "") (string-replace (string-downcase s) "_" "") s))))
 

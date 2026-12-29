@@ -402,6 +402,7 @@ lowercase letter or a digit, and before the last letter of an uppercase run
 followed by a lowercase letter; they are lowercased and joined with
 @litchar{-}.  Two bindings with one name are a syntax error naming both,
 and a name with no words, such as @tt{_}, needs @racket[#:rename].
+@racket[abi-name->symbol] is this rule as a procedure, for a library that binds the same names.
 
 @examples[#:eval instance-eval
  (define-contract erc20
