@@ -32,6 +32,11 @@ more.  @racket[gas-margin] allows for that.  With the margin the gas limit is at
 the most EIP-7825 allows a transaction; an estimate of that or more is the gas limit as it is.  A
 @racket[gas-limit] given is kept, with no margin.
 
+No send checks a @racket[gas-limit] it is given.  A node refuses one below the transaction's
+@racket[intrinsic-gas], or its @racket[floor-gas] on a chain with EIP-7623.  anvil refuses only one
+below 21000.  It answers any other with a hash and never mines the transaction, so a send that waits
+for its receipt raises @racket[exn:fail:web3:sent].
+
 Ethereum charges for the gas a transaction uses, not for its gas limit, so the margin costs nothing
 unless the transaction, or a call it makes, spends all the gas it is given, as one that halts does.
 A chain that charges for the gas limit charges for the margin.  A node takes a transaction only when
