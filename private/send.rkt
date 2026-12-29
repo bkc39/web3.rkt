@@ -20,6 +20,7 @@
 
 (provide call-order
          call-transaction
+         estimate-order
          receipt-timeout
          send-signed-transaction
          send-signed-transaction/receipt
@@ -189,6 +190,10 @@
     (node-chain-id who order provider))
   (define tx (given-object address to order))
   (call-raising-reverts (fill-order-errors order) (lambda () (request tx provider))))
+
+(define (estimate-order who from to order block)
+  (define (request tx provider) (node-gas-estimate who tx block provider))
+  (call-order who from to order request))
 
 (define/filling (call-transaction who from to order #:block [block "latest"])
   (define (request tx provider) (eth-call tx block #:provider provider))

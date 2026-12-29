@@ -16,6 +16,7 @@
          (only-in (submod "event.rkt" internal) log-filter/who ordered-range?)
          (only-in "rlp.rkt" natural->rlp-scalar rlp-encode)
          "rpc.rkt"
+         (only-in "transaction.rkt" transaction?)
          "private/abi-json.rkt"
          "private/bindings.rkt"
          "private/contract-call.rkt"
@@ -53,6 +54,11 @@
                                  ([target target/c] [function (target) (function/c target)])
                                  ()
                                  [_ exact-nonnegative-integer?])]
+          [contract-fill
+           (contract-procedure/c fill
+                                 ([target target/c] [function (target) (function/c target)])
+                                 ()
+                                 [_ transaction?])]
           [contract-instance (->* (contract-abi? address/c)
                                   (#:provider (or/c #f provider?)
                                    #:from from/c)
@@ -90,6 +96,16 @@
                                  ([init-code init-code/c])
                                  ([constructor signature/c])
                                  (values [_address checksum-address?] [_receipt receipt?]))]
+          [deploy-contract/estimate-gas
+           (contract-procedure/c estimate
+                                 ([init-code init-code/c])
+                                 ([constructor signature/c])
+                                 [_ exact-nonnegative-integer?])]
+          [deploy-contract/fill
+           (contract-procedure/c fill
+                                 ([init-code init-code/c])
+                                 ([constructor signature/c])
+                                 [_ transaction?])]
           [create-address (-> address/c nonce/c checksum-address?)]
           [create2-address (-> address/c salt/c init-code/c checksum-address?)]))
 
@@ -205,6 +221,9 @@
 (define/options (contract-estimate-gas who estimate options target function . args)
   (run-at estimate-function who target function args options))
 
+(define/options (contract-fill who fill options target function . args)
+  (run-at fill-function who target function args options))
+
 (define (target-event who target event)
   (match* (target event)
     [((struct* contract-instance-struct ([abi d])) (or (? symbol?) (? string?) (? abi-event?)))
@@ -242,14 +261,14 @@
 
 (define/options (deploy-contract-instance who deploy options d . args)
   (define provider (hash-ref options '#:provider #f))
-  (define-values (address _receipt)
-    (deploy-code who
-                 (contract-abi-bytecode d)
-                 (or (contract-abi-constructor d) "constructor()")
-                 args
-                 (options-within (hash-remove options '#:provider)
-                                 (contract-abi-errors d)
-                                 #:provider provider)))
+  (define address
+    (deploy-address who
+                    (contract-abi-bytecode d)
+                    (or (contract-abi-constructor d) "constructor()")
+                    args
+                    (options-within (hash-remove options '#:provider)
+                                    (contract-abi-errors d)
+                                    #:provider provider)))
   (contract-instance d address #:provider provider))
 
 (define (read-contract-abi [in (current-input-port)])
@@ -264,8 +283,15 @@
 
 (define/options (deploy-contract who deploy options
                                  init-code [constructor "constructor()"] . args)
-  (define-values (address _receipt) (deploy-code who init-code constructor args options))
-  address)
+  (deploy-address who init-code constructor args options))
+
+(define/options (deploy-contract/estimate-gas who estimate options
+                                              init-code [constructor "constructor()"] . args)
+  (estimate-deploy who init-code constructor args options))
+
+(define/options (deploy-contract/fill who fill options
+                                      init-code [constructor "constructor()"] . args)
+  (fill-deploy who init-code constructor args options))
 
 (define (create-address sender nonce)
   (digest->address

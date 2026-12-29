@@ -22,8 +22,26 @@
 (provide contract-bindings-out
          define-contract)
 
-(define function-procedure/c (bound-procedure/c address/c))
-(define deploy-procedure/c (bound-procedure/c))
+(define function/c (bound-procedure/c function address/c))
+(define deploy/c (bound-procedure/c deploy))
+
+(define (call-or-send who address f args options)
+  (define run
+    (if (calls? 'function (abi-function-state-mutability f)) call-function send-function))
+  (run who address f args options))
+
+(struct role (run contract))
+
+(define function-roles
+  (hasheq 'function (role call-or-send function/c)
+          'call (role call-function function/c)
+          'fill (role fill-function function/c)
+          'estimate (role estimate-function (bound-procedure/c estimate address/c))))
+
+(define deploy-roles
+  (hasheq 'deploy (role deploy-address deploy/c)
+          'fill (role fill-deploy deploy/c)
+          'estimate (role estimate-deploy (bound-procedure/c estimate))))
 
 (struct bound (procedure contract positive name uses))
 
@@ -37,23 +55,26 @@
 (define-syntax-parse-rule (here)
   (variable-reference->module-source (#%variable-reference)))
 
-(define-syntax-parse-rule (define-bound id:id procedure:expr procedure/c:id solidity:str
+(define-syntax-parse-rule (define-bound id:id procedure:expr roles:id
+                            (~and function (~or* _:str #f))
                             (overload ...) kind:id)
   #:with (record) (generate-temporaries #'(id))
   (begin
-    (define record (bound procedure procedure/c (here) 'id (make-hash)))
+    (define record
+      (bound procedure (role-contract (hash-ref roles 'kind)) (here) 'id (make-hash)))
     (define-syntax id
       (bound-procedure-info (quote-syntax (bound-reference record (here)))
-                            'id solidity '(overload ...) 'kind))))
+                            'id 'function '(overload ...) 'kind))))
 
 (define (raise-arity name message)
   (raise (exn:fail:contract:arity (format "~a: ~a" name message) (current-continuation-marks))))
 
-(define (options name what how allowed kws kw-args)
+(define (options name kind function mutability kws kw-args)
+  (define allowed (keywords-of kind mutability))
   (for/hasheq ([kw (in-list kws)]
                [v (in-list kw-args)])
     (unless (memq kw allowed)
-      (raise (exn:fail:contract (format "~a: ~a" name (keyword-message what how kw allowed))
+      (raise (exn:fail:contract (format "~a: ~a" name (keyword-message kind function mutability kw))
                                 (current-continuation-marks))))
     (values kw v)))
 
@@ -61,25 +82,25 @@
   (define items (contract-abi-items d))
   (define functions (for/list ([k (in-list indices)]) (list-ref items k)))
   (define errors (contract-abi-errors d))
-  (define what (abi-signature-name (car functions)))
+  (define function (abi-signature-name (car functions)))
+  (define run-function (role-run (hash-ref function-roles kind)))
   (define (inputs f)
     (length (abi-signature-inputs f)))
   (define (run kws kw-args positional)
     (define given (max 0 (sub1 (length positional))))
     (define f (and (pair? positional) (findf (lambda (f) (= (inputs f) given)) functions)))
     (unless f
-      (raise-arity name (arity-message what (map inputs functions) given)))
-    (define mutability (abi-function-state-mutability f))
+      (raise-arity name (arity-message function (map inputs functions) given)))
     (define given-options
-      (options name what mutability (keywords-of kind mutability) kws kw-args))
+      (options name kind function (abi-function-state-mutability f) kws kw-args))
     (match-define (cons address args) positional)
-    (define run-function (if (calls? kind mutability) call-function send-function))
     (run-function name address f args (options-within given-options errors)))
   (procedure-rename (make-keyword-procedure (lambda (kws kw-args . positional)
                                               (run kws kw-args positional)))
                     name))
 
-(define (deploy-procedure name d)
+(define (deploy-procedure name d kind)
+  (define run-deploy (role-run (hash-ref deploy-roles kind)))
   (define constructor (contract-abi-constructor d))
   (define arity (if constructor (length (abi-signature-inputs constructor)) 0))
   (define mutability
@@ -91,12 +112,9 @@
       (raise (exn:fail:web3 (format "~a: no bytecode" name) (current-continuation-marks))))
     (unless (= (length args) arity)
       (raise-arity name (arity-message "the constructor" (list arity) (length args) #:deploy? #t)))
-    (define given-options
-      (options name "the constructor" "not payable" (keywords-of 'deploy mutability) kws kw-args))
-    (define-values (address _receipt)
-      (deploy-code name bytecode (or constructor "constructor()") args
-                   (options-within given-options errors)))
-    address)
+    (define given-options (options name kind #f mutability kws kw-args))
+    (run-deploy name bytecode (or constructor "constructor()") args
+                (options-within given-options errors)))
   (procedure-rename (make-keyword-procedure (lambda (kws kw-args . args) (run kws kw-args args)))
                     name))
 
@@ -105,24 +123,22 @@
     (define id (binding-id b))
     (define indices (binding-indices b))
     (define items (contract-abi-items d))
-    (case (binding-kind b)
-      [(event) #`(define #,id (list-ref (contract-abi-items #,abi) #,indices))]
-      [(deploy)
+    (define kind (binding-kind b))
+    (cond
+      [(eq? kind 'event) #`(define #,id (list-ref (contract-abi-items #,abi) #,indices))]
+      [(deployment? b)
        (define constructor (contract-abi-constructor d))
        (define arity (if constructor (length (abi-constructor-parameters constructor)) 0))
        (define mutability
          (if constructor (abi-constructor-state-mutability constructor) 'nonpayable))
-       #`(define-bound #,id (deploy-procedure '#,id #,abi)
-           deploy-procedure/c
-           "the constructor" (#,(overload arity mutability)) deploy)]
+       #`(define-bound #,id (deploy-procedure '#,id #,abi '#,kind) deploy-roles
+           #f (#,(overload arity mutability)) #,kind)]
       [else
        (define functions (for/list ([k (in-list indices)]) (list-ref items k)))
        (define overloads
          (for/list ([f (in-list functions)])
            (overload (length (abi-function-parameters f)) (abi-function-state-mutability f))))
-       (define kind (binding-kind b))
-       #`(define-bound #,id (function-procedure '#,id #,abi '#,indices '#,kind)
-           function-procedure/c
+       #`(define-bound #,id (function-procedure '#,id #,abi '#,indices '#,kind) function-roles
            #,(abi-signature-name (car functions)) #,overloads #,kind)])))
 
 (define-syntax (define-contract stx)

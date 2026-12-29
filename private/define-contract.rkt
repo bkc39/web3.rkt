@@ -2,7 +2,7 @@
 
 (require (only-in compiler/cm-accomplice register-external-file)
          (only-in racket/list append-map filter-not index-of remove-duplicates)
-         (only-in racket/match match struct*)
+         (only-in racket/match match)
          (only-in racket/string string-contains? string-join string-prefix?)
          syntax/parse
          "../abi/description.rkt"
@@ -24,6 +24,7 @@
 
 (provide (struct-out binding)
          (struct-out contract-binding-info)
+         deployment?
          description-bindings
          rename-clause
          solidity-name->racket-name
@@ -300,6 +301,9 @@
 
 (struct binding (id kind indices at))
 
+(define (deployment? b)
+  (null? (binding-indices b)))
+
 (define (fail form at reason)
   (raise-syntax-error 'define-contract reason form at))
 
@@ -368,14 +372,28 @@
              (format "two events share the signature ~a, so they cannot be bound: ~a and ~a"
                      signature (abi-event->string other) (abi-event->string e)))])))
 
+(struct variant (kind suffix label deployment?))
+
+(define variants
+  (list (variant 'call "call" "call procedure" #f)
+        (variant 'fill "fill" "fill procedure" #t)
+        (variant 'estimate "estimate-gas" "estimate procedure" #t)))
+
+(define (variants-of b)
+  (define id (binding-id b))
+  (for/list ([v (in-list variants)]
+             #:when (or (variant-deployment? v) (not (deployment? b))))
+    (define name (string->symbol (format "~a/~a" (syntax-e id) (variant-suffix v))))
+    (struct-copy binding b [id (datum->syntax id name id)] [kind (variant-kind v)])))
+
 (define (binding-label b items)
-  (match b
-    [(struct* binding ([kind 'deploy])) "the deployment"]
-    [(struct* binding ([kind 'call] [indices (cons i _)]))
-     (format "~a's call procedure" (abi-signature-name (list-ref items i)))]
-    [(struct* binding ([kind 'event] [indices i]))
-     (format "event ~a" (abi-event-name (list-ref items i)))]
-    [(struct* binding ([indices (cons i _)])) (abi-signature-name (list-ref items i))]))
+  (define what
+    (match (binding-indices b)
+      ['() "the deployment"]
+      [(cons i _) (abi-signature-name (list-ref items i))]
+      [i (format "event ~a" (abi-event-name (list-ref items i)))]))
+  (define v (findf (lambda (v) (eq? (variant-kind v) (binding-kind b))) variants))
+  (if v (format "~a's ~a" what (variant-label v)) what))
 
 (define (check-collisions form bindings items)
   (define (position b)
@@ -389,7 +407,7 @@
     (match (assq key seen)
       [#f (cons (cons key b) seen)]
       [(cons _ other)
-       (fail form (if (eq? (binding-kind b) 'deploy) (binding-at other) (binding-at b))
+       (fail form (if (deployment? b) (binding-at other) (binding-at b))
              (format "two bindings are named ~a: ~a and ~a; use #:rename"
                      key (binding-label other items) (binding-label b items)))])))
 
@@ -397,12 +415,6 @@
   (and (eq? (binding-kind b) 'function)
        (for/or ([i (in-list (binding-indices b))])
          (not (calls? 'function (abi-function-state-mutability (list-ref items i)))))))
-
-(define (call-binding b)
-  (define id (binding-id b))
-  (struct-copy binding b
-               [id (datum->syntax id (string->symbol (format "~a/call" (syntax-e id))) id)]
-               [kind 'call]))
 
 (define (description-bindings form name d where renames deploy?)
   (define items (contract-abi-items d))
@@ -431,15 +443,14 @@
               (binding-of (named (racket-name (car group))) group))
             (for/list ([r (in-list renamed)])
               (binding-of (car r) (cdr r)))))
+  (define deployment (binding (named "deploy") 'deploy '() form))
   (define bindings
     (append procedures
-            (for/list ([b (in-list procedures)]
-                       #:when (sends? b items))
-              (call-binding b))
+            (append-map variants-of (filter (lambda (b) (sends? b items)) procedures))
             (for/list ([e (in-list (contract-abi-events d))]
                        #:unless (memq e taken))
               (binding-of (named (format "~a-event" (racket-name e))) (list e)))
-            (if deploy? (list (binding (named "deploy") 'deploy '() form)) '())))
+            (if deploy? (cons deployment (variants-of deployment)) '())))
   (check-collisions form bindings items)
   bindings)
 

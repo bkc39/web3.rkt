@@ -150,6 +150,47 @@ The token's procedures take a transaction's fee, nonce and access list too.
 A call signs nothing: it uses the signer's address.  @filepath{examples/14-sending.rkt} deploys a
 contract and sends ether from a key anvil does not hold.
 
+@section[#:tag "guide-build-sign-send"]{Build, Sign and Send}
+
+The sends above build a transaction, sign it and send it in one call.  Each step is also a
+procedure, so a transaction can be read before it is signed, signed on another machine or sent
+later.  The name of a contract's procedure that sends, followed by @racketidfont{/fill}, gives the
+transaction that procedure would send.
+
+@examples[#:eval ev
+          #:label #f
+          (define draft (token-transfer/fill gold bob 250))
+          (transaction-nonce draft)
+          (transaction-gas-limit draft)
+          (token-transfer/estimate-gas gold bob 250)
+          (token-balance-of gold bob)]
+
+Nothing was sent, and the gas limit is the estimate with the margin.  The transaction
+holds alice's next nonce from when it was filled.  If she sends another first, fill this one again:
+once the other is mined, the node refuses this one; while the other is pending, the node refuses
+this one or, when its fees are high enough, replaces the other with it.
+
+Alice signs the transaction, and @racket[eth-send-raw-transaction] hands its bytes to the node and
+returns its hash.
+
+@examples[#:eval ev
+          #:label #f
+          (define signed-draft (signer-sign-transaction alice draft))
+          (define draft-hash
+            (eth-send-raw-transaction (signed-transaction->bytes signed-draft)))
+          (receipt-succeeded? (wait-for-receipt draft-hash))
+          (token-balance-of gold bob)]
+
+@racket[wait-for-receipt] returns the receipt of a failed transaction too, so check it with
+@racket[receipt-succeeded?].
+
+A deploy has a @racketidfont{/fill} as well, and its nonce tells where the contract will be.
+
+@examples[#:eval ev
+          #:label #f
+          (define silver (token-deploy/fill "Silver" "SLV" 500))
+          (create-address (signer-address alice) (transaction-nonce silver))]
+
 @section[#:tag "guide-lost-sends"]{A Send Whose Answer Was Lost}
 
 A send can reach the node and its answer be lost on the way back.  The send does not know whether

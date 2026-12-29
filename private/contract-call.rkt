@@ -6,19 +6,23 @@
          (only-in (submod "../abi/type.rkt" private) raise-abi-type-error)
          (only-in "../eth.rkt" eth-call)
          (only-in "../eth/receipt.rkt" receipt-contract-address)
-         "../rpc.rkt"
+         (only-in "../rpc.rkt" current-provider hex-string->bytes)
          "exn.rkt"
          (only-in "fill-keywords.rkt"
                   contract-options->order
                   default-gas-margin
                   fill-order-set)
-         (only-in "fill.rkt" node-gas-estimate)
-         (only-in "send.rkt" call-order receipt-timeout submit))
+         (only-in "fill.rkt" fill)
+         (only-in "send.rkt" call-order estimate-order receipt-timeout submit))
 
 (provide call-function
          current-account
+         deploy-address
          deploy-code
+         estimate-deploy
          estimate-function
+         fill-deploy
+         fill-function
          init-code->bytes
          options-within
          receipt-timeout
@@ -60,15 +64,23 @@
             (hash-ref options '#:gas-margin default-gas-margin)))
   receipt)
 
-(define (send-function who address signature args options)
-  (define sig (string->abi-signature/who who signature))
-  (send who address (apply encode-call/who who sig args) options))
+(define (estimate who to data options)
+  (estimate-order who (sender options) to (order-with-data options data)
+                  (hash-ref options '#:block #f)))
 
-(define (estimate-function who address signature args options)
+(define (filled who to data options)
+  (define-values (_address tx)
+    (fill who (required-sender who options) to (order-with-data options data)
+          (hash-ref options '#:gas-margin default-gas-margin)))
+  tx)
+
+(define ((on-function run) who address signature args options)
   (define sig (string->abi-signature/who who signature))
-  (define order (order-with-data options (apply encode-call/who who sig args)))
-  (define (request tx provider) (rpc-call "eth_estimateGas" (list tx) #:provider provider))
-  (node-gas-estimate who (call-order who (sender options) address order request)))
+  (run who address (apply encode-call/who who sig args) options))
+
+(define send-function (on-function send))
+(define estimate-function (on-function estimate))
+(define fill-function (on-function filled))
 
 (define (constructor-signature who constructor)
   (match (string->abi-signature/who who constructor)
@@ -79,8 +91,18 @@
 (define (init-code->bytes code)
   (if (bytes? code) code (hex-string->bytes code)))
 
-(define (deploy-code who init-code constructor args options)
+(define ((on-constructor run) who init-code constructor args options)
   (define sig (constructor-signature who constructor))
-  (define data (bytes-append (init-code->bytes init-code) (encode-inputs who sig args)))
-  (define receipt (send who #f data options))
+  (run who #f (bytes-append (init-code->bytes init-code) (encode-inputs who sig args)) options))
+
+(define send-deploy (on-constructor send))
+(define estimate-deploy (on-constructor estimate))
+(define fill-deploy (on-constructor filled))
+
+(define (deploy-code who init-code constructor args options)
+  (define receipt (send-deploy who init-code constructor args options))
   (values (receipt-contract-address receipt) receipt))
+
+(define (deploy-address who init-code constructor args options)
+  (define-values (address _receipt) (deploy-code who init-code constructor args options))
+  address)

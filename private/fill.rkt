@@ -11,6 +11,7 @@
          (only-in (submod "../signer.rkt" internal) signer-address/who)
          "../transaction.rkt"
          (only-in (submod "../transaction.rkt" internal) field->jsexpr field-json-key)
+         (only-in "eth-params.rkt" block-param->string)
          "exn.rkt"
          "fill-keywords.rkt"
          "node.rkt"
@@ -91,17 +92,13 @@
                    (lambda (e) (raise (or (rpc-exn->revert-exn e #:errors errors) e)))])
     (thunk)))
 
-(define (node-gas-estimate who answer)
+(define (node-gas-estimate who tx block provider)
+  (define at (if block (list (block-param->string block)) '()))
+  (define answer (rpc-call "eth_estimateGas" (cons tx at) #:provider provider))
   (match (node-natural who "gas estimate" answer 64)
     [0 (raise (exn:fail:web3 (format "~a: the node estimated 0 gas" who)
                              (current-continuation-marks)))]
     [gas gas]))
-
-(define (estimate-gas who tx errors provider)
-  (node-gas-estimate who
-                     (call-raising-reverts
-                      errors
-                      (lambda () (rpc-call "eth_estimateGas" (list tx) #:provider provider)))))
 
 (define (given-rows order)
   (filter (match-lambda [(cons kw _) (fill-order-ref order kw)]) field-types))
@@ -168,7 +165,9 @@
   (cond
     [(fill-order-gas-limit order)]
     [else
-     (define estimate (estimate-gas who estimated (fill-order-errors order) provider))
+     (define estimate
+       (call-raising-reverts (fill-order-errors order)
+                             (lambda () (node-gas-estimate who estimated #f provider))))
      (max estimate (min transaction-gas-cap (+ estimate margin)))]))
 
 (define (filled-nonce who address order provider)

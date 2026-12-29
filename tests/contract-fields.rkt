@@ -11,6 +11,7 @@
            web3
            (only-in (submod web3/private/fill-keywords names) contract-fields)
            (only-in web3/private/keyword-rules all-keywords keywords-of)
+           (only-in web3/private/fill [fill-transaction unchecked-fill])
            (only-in web3/private/send
                     [call-transaction unchecked-call]
                     [send-transaction unchecked-send])
@@ -27,15 +28,6 @@
   (define node
     (hash-set* (filling #:receipt (hash-set mined 'contractAddress token) #:replay (hex-word 5))
                "eth_sendTransaction" tx-hash))
-
-  (define (without fields kw)
-    (match fields
-      ['() '()]
-      [(list* (== kw) _ rest) (without rest kw)]
-      [(list* other v rest) (list* other v (without rest kw))]))
-
-  (define (gas-limit->gas fields)
-    (map (lambda (x) (if (eq? x '#:gas-limit) '#:gas x)) fields))
 
   (define (entry-label e from [detail ""])
     (format "~a from ~a ~s" (contract-entry-name e) (if (signer? from) "a signer" "an address")
@@ -85,9 +77,6 @@
     (for/hasheq ([key (in-hash-keys built)])
       (values key (hash-ref sent key #f))))
 
-  (define (without-chain-id object)
-    (and object (hash-remove object 'chainId)))
-
   (define python-errors
     (hash "Web3ValidationError" exn:fail:web3:fill?
           "TransactionTypeMismatch" exn:fail:contract?
@@ -135,15 +124,19 @@
   (define (without-who e)
     (list (object-name e) (regexp-replace #rx"^[^:]*: " (exn-message e) "")))
 
-  (define (outcome results)
+  ;; A send's receipt and a call's outputs are not web3/send's results; an estimate and a filled
+  ;; transaction are.
+  (define (outcome e results)
     (match results
       [(? exn? e) (without-who e)]
+      [_ #:when (memq (contract-entry-kind e) '(estimate fill)) results]
       [_ 'done]))
 
   (define (web3/send-calls e from fields answers)
     (define procedure
       (match (contract-entry-kind e)
         [(or 'send 'deploy) send-transaction/receipt]
+        ['fill fill-transaction]
         ['call call-transaction]
         ['estimate estimate-transaction]))
     (define-values (result calls)
@@ -152,7 +145,7 @@
                   (call-with-fields procedure (list* '#:data (contract-entry-data e) fields)
                                     from (contract-entry-to e)))))
     (values result
-            (if (eq? (contract-entry-kind e) 'estimate)
+            (if (and (eq? (contract-entry-kind e) 'estimate) (not (memq '#:block fields)))
                 (map (lambda (call)
                        (match call
                          [(list "eth_estimateGas" object _block) (list "eth_estimateGas" object)]
@@ -181,9 +174,8 @@
     (append (if (contract-entry-payable? e) fields (without fields '#:value))
             (list '#:errors (list insufficient-balance))
             (match (contract-entry-kind e)
-              [(or 'send 'deploy) (sometimes '#:gas-margin (random 200000 prng))]
-              ['call (sometimes '#:block (pick prng '(5 "pending")))]
-              ['estimate '()])))
+              [(or 'send 'deploy 'fill) (sometimes '#:gas-margin (random 200000 prng))]
+              [(or 'call 'estimate) (sometimes '#:block (pick prng '(5 "latest" "pending")))])))
 
   (test-case "T2: with any fields, the requests and the outcome are web3/send's for the same data"
     (define prng (seeded 1 9 2 8 5 3))
@@ -201,7 +193,7 @@
         (define label (entry-label e from (list name fields)))
         (hash-set! reached (cons name (exn? result)) #t)
         (check-equal? calls expected-calls label)
-        (check-equal? (outcome result) (outcome expected) label)))
+        (check-equal? (outcome e result) (outcome e expected) label)))
     (for ([reach (in-list '((mined . #f) (before-1559 . #t) (failed . #t) (another-chain . #t)
                             (reverting . #t)))])
       (check-true (hash-ref reached reach #f) (format "~a" reach))))
@@ -265,8 +257,8 @@
 
   (define (takes? e kw)
     (case kw
-      [(#:block) (eq? (contract-entry-kind e) 'call)]
-      [(#:gas-margin) (and (memq (contract-entry-kind e) '(send deploy)) #t)]
+      [(#:block) (and (memq (contract-entry-kind e) '(call estimate)) #t)]
+      [(#:gas-margin) (and (memq (contract-entry-kind e) '(send deploy fill)) #t)]
       [else #t]))
 
   (define (check-described result calls kw label)
@@ -316,13 +308,14 @@
     (define sends (contract-keywords unchecked-send))
     (define calls (contract-keywords unchecked-call))
     (check-equal? (length sends) 13)
+    (check-equal? (contract-keywords unchecked-fill) sends)
     (for ([procedure (list contract-send deploy-contract deploy-contract/receipt
-                           deploy-contract-instance)])
+                           deploy-contract-instance contract-fill deploy-contract/fill)])
       (check-equal? (keywords procedure) sends (format "~a" procedure))
       (check-exn (regexp (format "procedure: ~a\n  given keyword: #:data\n" (object-name procedure)))
                  (lambda () (keyword-apply procedure '(#:data) '(#"") (list token "f()")))))
-    (check-equal? (keywords contract-call) calls)
-    (check-equal? (keywords contract-estimate-gas) (remq '#:block calls))
+    (for ([procedure (list contract-call contract-estimate-gas deploy-contract/estimate-gas)])
+      (check-equal? (keywords procedure) calls (format "~a" procedure)))
     (define (sorted kws) (sort kws keyword<?))
     (check-equal? (sorted (keywords-of 'function 'payable)) sends)
     (check-equal? (sorted (keywords-of 'function 'nonpayable)) (remq '#:value sends))
@@ -332,6 +325,11 @@
     (check-equal? (sorted (keywords-of 'call 'nonpayable)) (remq '#:value calls))
     (for ([mutability '(view pure)])
       (check-equal? (sorted (keywords-of 'function mutability)) (remq '#:value calls)))
+    (check-equal? (sorted (keywords-of 'estimate 'payable)) calls)
+    (check-equal? (sorted (keywords-of 'fill 'payable)) sends)
+    (for ([mutability '(nonpayable view pure)])
+      (check-equal? (sorted (keywords-of 'estimate mutability)) (remq '#:value calls))
+      (check-equal? (sorted (keywords-of 'fill mutability)) (remq '#:value sends)))
     (check-equal? (sorted all-keywords) (sorted (remove-duplicates (append sends calls)))))
 
   (define-contract kinds
@@ -340,6 +338,8 @@
     "function p(uint256) pure returns (uint256)"
     "function n(uint256)"
     "function y(uint256) payable"
+    "function m(uint256) view"
+    "function m(uint256,uint256)"
     #:bytecode #"\x60\x80")
 
   (test-case "T7: a bound procedure refuses the same keywords where it is applied and when it runs"
@@ -350,13 +350,23 @@
              "function p(uint256) pure returns (uint256)"
              "function n(uint256)"
              "function y(uint256) payable"
+             "function m(uint256) view"
+             "function m(uint256,uint256)"
              #:bytecode #"\x60\x80")
           ns)
     (define refused
       (for*/list ([row (in-list `((kinds-v ,kinds-v ,token 1) (kinds-p ,kinds-p ,token 1)
                                   (kinds-n ,kinds-n ,token 1) (kinds-n/call ,kinds-n/call ,token 1)
                                   (kinds-y ,kinds-y ,token 1) (kinds-y/call ,kinds-y/call ,token 1)
-                                  (kinds-deploy ,kinds-deploy)))]
+                                  (kinds-deploy ,kinds-deploy)
+                                  (kinds-n/estimate-gas ,kinds-n/estimate-gas ,token 1)
+                                  (kinds-y/estimate-gas ,kinds-y/estimate-gas ,token 1)
+                                  (kinds-m/estimate-gas ,kinds-m/estimate-gas ,token 1)
+                                  (kinds-deploy/estimate-gas ,kinds-deploy/estimate-gas)
+                                  (kinds-n/fill ,kinds-n/fill ,token 1)
+                                  (kinds-y/fill ,kinds-y/fill ,token 1)
+                                  (kinds-m/fill ,kinds-m/fill ,token 1)
+                                  (kinds-deploy/fill ,kinds-deploy/fill)))]
                   [kw (in-list all-keywords)]
                   #:unless (memq kw '(#:from #:provider)))
         (match-define (list* name procedure positional) row)
@@ -365,6 +375,7 @@
             [(or '#:errors '#:access-list) ''()]
             ['#:block "latest"]
             ['#:chain-id 31337]
+            ['#:max-fee-per-gas (gwei->wei 100)]
             [_ 0]))
         (define at-expansion (syntax-error-of ns `(lambda () (,name ,@positional ,kw ,v))))
         (define-values (result calls)
@@ -390,7 +401,15 @@
                     (kinds-n/call #:value) (kinds-n/call #:gas-margin)
                     (kinds-y #:block)
                     (kinds-y/call #:gas-margin)
-                    (kinds-deploy #:value) (kinds-deploy #:block))))
+                    (kinds-deploy #:value) (kinds-deploy #:block)
+                    (kinds-n/estimate-gas #:value) (kinds-n/estimate-gas #:gas-margin)
+                    (kinds-y/estimate-gas #:gas-margin)
+                    (kinds-m/estimate-gas #:value) (kinds-m/estimate-gas #:gas-margin)
+                    (kinds-deploy/estimate-gas #:value) (kinds-deploy/estimate-gas #:gas-margin)
+                    (kinds-n/fill #:value) (kinds-n/fill #:block)
+                    (kinds-y/fill #:block)
+                    (kinds-m/fill #:value) (kinds-m/fill #:block)
+                    (kinds-deploy/fill #:value) (kinds-deploy/fill #:block))))
 
   ;;;; what does not change
 
@@ -401,6 +420,10 @@
           '(send address) '("eth_estimateGas" "eth_sendTransaction" "eth_getTransactionReceipt")
           '(call signer) '("eth_call")
           '(call address) '("eth_call")
+          '(fill signer) '("eth_chainId" "eth_estimateGas" "eth_getTransactionCount"
+                           "eth_getBlockByNumber" "eth_maxPriorityFeePerGas")
+          '(fill address) '("eth_chainId" "eth_estimateGas" "eth_getTransactionCount"
+                            "eth_getBlockByNumber" "eth_maxPriorityFeePerGas")
           '(estimate signer) '("eth_estimateGas")
           '(estimate address) '("eth_estimateGas")))
 
@@ -420,11 +443,12 @@
         (hasheq 'from anvil-alice 'data (bytes->hex-string (contract-entry-data e))))
       (define bare
         (if (contract-entry-to e) (hash-set unaddressed 'to (contract-entry-to e)) unaddressed))
-      (define object
-        (or (request-of (calls-with '()) "eth_estimateGas")
-            (request-of (calls-with '()) "eth_call")))
-      (check-equal? object bare (entry-label e from))
-      (when (eq? kind 'send)
+      (define bare-calls (calls-with '()))
+      (define request (or (assoc "eth_estimateGas" bare-calls) (assoc "eth_call" bare-calls)))
+      (check-equal? (rest request)
+                    (if (eq? kind 'call) (list bare "latest") (list bare))
+                    (entry-label e from))
+      (when (memq kind '(send fill))
         (check-equal? (method-names (calls-with '(#:gas 50000)))
                       (remove "eth_estimateGas" expected)
                       (entry-label e from)))))
@@ -446,7 +470,7 @@
                     anvil-alice)
       (check-equal? (length (mock-provider-calls own)) own-calls)
       (define refusing (mock-provider (hash-ref nodes 'reverting)))
-      (for ([use (list contract-send contract-call contract-estimate-gas)])
+      (for ([use (list contract-send contract-call contract-estimate-gas contract-fill)])
         (check-exn #rx"InsufficientBalance\\(0, 5000\\)"
                    (lambda ()
                      (use instance 'transfer anvil-bob 1 #:gas-price 7 #:errors '("Other()")
@@ -459,7 +483,8 @@
     #:bytecode #"\x60\x80")
 
   (test-case "T9: a deploy decodes a revert with the errors its ABI declares, beside those given"
-    (for* ([deploy (list (giving guarded-deploy) (giving deploy-contract-instance guarded))]
+    (for* ([deploy (list (giving guarded-deploy) (giving deploy-contract-instance guarded)
+                         (giving guarded-deploy/estimate-gas) (giving guarded-deploy/fill))]
            [from (in-list both)]
            [fields (in-list '(() (#:errors ("Other()"))))])
       (define-values (result _calls)

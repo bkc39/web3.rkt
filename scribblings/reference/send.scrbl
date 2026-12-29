@@ -44,7 +44,10 @@ type 2 and another, the latest block decides: 2 when it has a base fee, else 0, 
 @racket[access-list].  A gas price from @racket[current-gas-price-strategy] counts as one given.
 Fields of a type other than @racket[type], or of two types, raise @racket[exn:fail:contract] before
 any request.  An estimate that reverts raises @racket[exn:fail:web3:rpc:revert], decoded against
-@racket[errors].  The key below is the published key of anvil's first account, for test chains only.
+@racket[errors].
+
+@racket[contract-fill] fills a call of a contract's function, and @racket[deploy-contract/fill] a
+deploy.  The key below is the published key of anvil's first account, for test chains only.
 
 @examples[#:eval send-eval
           (define key
@@ -260,7 +263,7 @@ return @racket[#f] for this.
 The sends are @racket[send-signed-transaction], @racket[send-signed-transaction/receipt],
 @racket[send-transaction], @racket[send-transaction/receipt], @racket[contract-send],
 @racket[deploy-contract], @racket[deploy-contract/receipt], @racket[deploy-contract-instance]
-and the functions @racket[define-contract] makes.
+and the procedures @racket[define-contract] binds that send.
 
 @examples[#:eval send-eval
           (define lost (box #t))

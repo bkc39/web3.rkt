@@ -89,6 +89,24 @@
  (values "\"2\"\n")
  ""
  "")
+((define draft (token-transfer/fill gold bob 250)) (values "") "" "")
+((transaction-nonce draft) (values "4\n") "" "")
+((transaction-gas-limit draft) (values "135114\n") "" "")
+((token-transfer/estimate-gas gold bob 250) (values "35114\n") "" "")
+((token-balance-of gold bob) (values "500\n") "" "")
+((define signed-draft (signer-sign-transaction alice draft)) (values "") "" "")
+((define draft-hash
+   (eth-send-raw-transaction (signed-transaction->bytes signed-draft)))
+ (values "")
+ ""
+ "")
+((receipt-succeeded? (wait-for-receipt draft-hash)) (values "#t\n") "" "")
+((token-balance-of gold bob) (values "750\n") "" "")
+((define silver (token-deploy/fill "Silver" "SLV" 500)) (values "") "" "")
+((create-address (signer-address alice) (transaction-nonce silver))
+ (values "\"0x5FC8d32690cc91D4c39d9d3abcBD16989F875707\"\n")
+ ""
+ "")
 ((define node (current-provider)) (values "") "" "")
 ((define (forward method params)
    (define answer (rpc-call method params #:provider node))
@@ -115,7 +133,7 @@
  "")
 ((exn:fail:web3:sent-tx-hash lost)
  (values
-  "\"0x854dcb982705b757ee72cdafb72744e67858077420a67e6d32a7343e1c4a2920\"\n")
+  "\"0x080cc8f5b7a5b716f84f400d32e3b08c9e90ef5f8349cd62f52833868b19fb4d\"\n")
  ""
  "")
 ((define signed (exn:fail:web3:sent-transaction lost)) (values "") "" "")

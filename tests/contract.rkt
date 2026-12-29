@@ -478,6 +478,11 @@
         (raises "eth_call: reverted with InsufficientBalance(0, 5)"))
        ((raises ,(string-append "contract-send: #:gas-price and #:max-fee-per-gas "
                                 "are for different transaction types")))
+       ((void) (void) (void) (value 5) (value 151415) (value (,anvil-alice 250)))
+       ((void)
+        (value #f)
+        (value "0x5FC8d32690cc91D4c39d9d3abcBD16989F875707")
+        (value 51415))
        ((value ,token))
        ((value "0x4D1A2e2bB4F88F0250f26Ffff098B0b30B26BF38")))))
 
