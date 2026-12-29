@@ -17,6 +17,7 @@
          (only-in "private/eth-params.rkt" data/c data->hex)
          (only-in "private/field-contracts.rkt" bytes32/c uint256/c)
          (only-in "private/hex.rkt" bytes->hex natural->bytes)
+         (only-in "private/http-options.rkt" default-request-timeout timeout/c)
          (only-in "private/trace-endpoints.rkt" debug-trace-call debug-trace-transaction)
          "rpc.rkt")
 
@@ -32,7 +33,7 @@
          debug-trace-transaction
          current-anvil-path
          (struct-out anvil)
-         start-anvil
+         (rename-out [start-anvil/checked start-anvil])
          stop-anvil
          anvil-running?
          with-anvil)
@@ -97,17 +98,12 @@
 ;; Start anvil on 127.0.0.1 and return once it answers RPC.  The process is
 ;; registered with the current custodian (shutting it down kills anvil) and
 ;; killed when Racket exits.  Output goes to a log file.
-(define/contract (start-anvil #:path [path (current-anvil-path)]
-                              #:port [port (free-port)]
-                              #:hardfork [hardfork #f]
-                              #:args [args '()]
-                              #:timeout [timeout 20.0])
-  (->* () (#:path (or/c #f path-string?)
-           #:port (integer-in 1 65535)
-           #:hardfork (or/c #f string?)
-           #:args (listof string?)
-           #:timeout real?)
-       anvil?)
+(define (start-anvil #:path [path (current-anvil-path)]
+                     #:port [port (free-port)]
+                     #:hardfork [hardfork #f]
+                     #:args [args '()]
+                     #:timeout [timeout 20.0]
+                     #:request-timeout [request-timeout default-request-timeout])
   (unless path
     (raise (exn:fail:web3 "start-anvil: anvil not found; set WEB3_ANVIL or current-anvil-path"
                           (current-continuation-marks))))
@@ -126,24 +122,44 @@
                         (when (eq? 'running (subprocess-status proc))
                           (subprocess-kill proc #t))))
   (define deadline (+ (current-inexact-milliseconds) (* 1000 timeout)))
+  (define url (format "http://127.0.0.1:~a" port))
   (let loop ()
+    (define left (/ (- deadline (current-inexact-milliseconds)) 1000))
     (cond
       [(not (eq? 'running (subprocess-status proc)))
        (raise (exn:fail:web3 (format "start-anvil: anvil exited during startup:\n~a"
                                      (file->string log-file))
                              (current-continuation-marks)))]
-      [(with-handlers ([exn:fail? (lambda (_) #f)])
-         (define p (url->http-provider (format "http://127.0.0.1:~a" port)))
-         (eth-chain-id #:provider p)
-         p)
-       => (lambda (provider) (anvil proc port log-file provider))]
-      [(> (current-inexact-milliseconds) deadline)
+      [(not (positive? left))
        (subprocess-kill proc #t)
        (raise (exn:fail:web3 (format "start-anvil: no response after ~as; log: ~a" timeout log-file)
                              (current-continuation-marks)))]
+      [(answers? url left)
+       (anvil proc port log-file (url->http-provider url #:timeout request-timeout))]
       [else
        (sleep 0.02)
        (loop)])))
+
+(define-module-boundary-contract start-anvil/checked start-anvil
+  (->* () (#:path (or/c #f path-string?)
+           #:port (integer-in 1 65535)
+           #:hardfork (or/c #f string?)
+           #:args (listof string?)
+           #:timeout real?
+           #:request-timeout timeout/c)
+       anvil?)
+  #:name-for-blame start-anvil)
+
+(define (call-with-closing-provider provider proc)
+  (dynamic-wind
+    void
+    (lambda () (proc provider))
+    (lambda () (provider-close provider))))
+
+(define (answers? url seconds)
+  (with-handlers ([exn:fail? (lambda (_) #f)])
+    (call-with-closing-provider (url->http-provider url #:timeout seconds #:retry #f)
+                                (lambda (provider) (eth-chain-id #:provider provider) #t))))
 
 (define (stop-anvil a)
   (when (anvil-running? a)
@@ -153,7 +169,7 @@
 ;; (with-anvil (start-anvil-option ...) body ...)
 ;; Runs body with a fresh anvil as current-provider, stopping it afterwards.
 (define-syntax-parse-rule (with-anvil (option ...) body:expr ...+)
-  (let ([node (start-anvil option ...)])
+  (let ([node (start-anvil/checked option ...)])
     (dynamic-wind
       void
       (lambda () (with-provider (anvil-provider node) body ...))

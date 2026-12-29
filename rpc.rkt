@@ -18,6 +18,7 @@
          (only-in "private/http-options.rkt"
                   ca-file/c
                   ca-file->ssl-context
+                  default-request-timeout
                   headers/c
                   host-and-port
                   http-url/c
@@ -143,7 +144,7 @@
                            #:ssl-context [ssl-context #f]
                            #:ca-file [ca-file #f]
                            #:max-connections [max-connections 10]
-                           #:timeout [timeout 30]
+                           #:timeout [timeout default-request-timeout]
                            #:retry [retry (retry-policy)])
   (define u (string->url url-string))
   (define https? (https-scheme? u))

@@ -18,6 +18,7 @@
 
 (provide ca-file/c
          ca-file->ssl-context
+         default-request-timeout
          headers/c
          host-and-port
          http-url/c
@@ -159,6 +160,8 @@
   (argument/c 'timeout/c "a timeout"
               (lambda (v) (or (not v) (and (real? v) (positive? v))))
               (lambda (_) "neither #f nor a positive real number")))
+
+(define default-request-timeout 30)
 
 (define (ssl-context/c url-string)
   (define https? (https-url? url-string))

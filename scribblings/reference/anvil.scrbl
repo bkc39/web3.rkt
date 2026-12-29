@@ -26,7 +26,9 @@ connected to it.  Its output goes to @racket[log-file].}
                       [#:port port (integer-in 1 65535) _free-port]
                       [#:hardfork hardfork (or/c #f string?) #f]
                       [#:args args (listof string?) '()]
-                      [#:timeout timeout real? 20.0])
+                      [#:timeout timeout real? 20.0]
+                      [#:request-timeout request-timeout
+                                         (or/c #f (and/c real? positive?)) 30])
          anvil?]{
 
 Starts anvil listening on @tt{127.0.0.1}, by default on a port the
@@ -36,6 +38,10 @@ on its command line.  Raises @racket[exn:fail:web3] if no anvil
 executable is configured, if anvil exits during startup (the message
 includes its output) or if it does not answer within @racket[timeout]
 seconds.
+
+@racket[request-timeout] is the @racket[#:timeout] of the node's provider, as for
+@racket[url->http-provider]: the seconds each request has, or @racket[#f] to wait as long as it
+takes, as for a trace of a long run.
 
 The process is registered with the current custodian, so shutting the
 custodian down stops it, and it is also stopped when Racket exits.}
@@ -55,6 +61,8 @@ the @racket[body]s return or raise.
 @racketblock[
 (with-anvil (#:hardfork "prague")
   (eth-accounts))
+(with-anvil (#:request-timeout #f)
+  (debug-trace-call (hasheq 'to token 'data data) "latest" (hasheq)))
 ]}
 
 @section[#:tag "anvil-methods"]{anvil Methods}
