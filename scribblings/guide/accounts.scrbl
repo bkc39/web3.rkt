@@ -153,9 +153,9 @@ contract and sends ether from a key anvil does not hold.
 @section[#:tag "guide-build-sign-send"]{Build, Sign and Send}
 
 The sends above build a transaction, sign it and send it in one call.  Each step is also a
-procedure of its own, for a transaction to look at first, to sign on another machine or to send
-later.  The name of a contract's procedure followed by @racketidfont{/fill} gives the transaction
-that procedure would send.
+procedure, so a transaction can be read before it is signed, signed on another machine or sent
+later.  The name of a contract's procedure that sends, followed by @racketidfont{/fill}, gives the
+transaction that procedure would send.
 
 @examples[#:eval ev
           #:label #f
@@ -165,8 +165,13 @@ that procedure would send.
           (token-transfer/estimate-gas gold bob 250)
           (token-balance-of gold bob)]
 
-Nothing was sent, and the gas limit is the estimate with the margin.  Alice signs the transaction,
-and @racket[eth-send-raw-transaction] hands its bytes to the node and returns its hash.
+Nothing was sent, and the gas limit is the estimate with the margin.  The transaction
+holds alice's next nonce from when it was filled.  If she sends another first, fill this one again:
+once the other is mined, the node refuses this one; while the other is pending, the node refuses
+this one or, when its fees are high enough, replaces the other with it.
+
+Alice signs the transaction, and @racket[eth-send-raw-transaction] hands its bytes to the node and
+returns its hash.
 
 @examples[#:eval ev
           #:label #f
@@ -177,8 +182,7 @@ and @racket[eth-send-raw-transaction] hands its bytes to the node and returns it
           (token-balance-of gold bob)]
 
 @racket[wait-for-receipt] returns the receipt of a failed transaction too, so check it with
-@racket[receipt-succeeded?].  The transaction holds alice's next nonce from when it was filled.  If
-she sends another first, the node refuses this one: fill it again.
+@racket[receipt-succeeded?].
 
 A deploy has a @racketidfont{/fill} as well, and its nonce tells where the contract will be.
 

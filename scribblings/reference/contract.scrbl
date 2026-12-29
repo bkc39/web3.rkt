@@ -113,15 +113,16 @@ transaction types, such as a @racket[gas-price] and a @racket[max-fee-per-gas], 
                                  [arg any/c] ...)
                   #:more ([#:gas-margin gas-margin uint64/c 100000])
                   transaction?]{
-The transaction @racket[contract-send] would sign and send from a signer with the same arguments,
-neither signed nor sent: @racket[fill-transaction]'s, for the call of @racket[function].
-@racket[from] is an address or a signer; nothing is signed, so an address need not be an account of
-the node.  Arguments are checked as for @racket[contract-send], and an estimate that reverts raises
-@racket[exn:fail:web3:rpc:revert], decoded against the same errors.
+Fills the transaction @racket[contract-send] would send from a signer with the same arguments, as
+@racket[fill-transaction] does, and returns it unsigned.  @racket[from] is an address or a signer; nothing is signed, so an
+address need not be an account of the node.  Arguments are checked as for @racket[contract-send], and
+an estimate that reverts raises @racket[exn:fail:web3:rpc:revert], decoded against the same errors.
 
-@racket[sign-transaction] and @racket[signer-sign-transaction] sign the transaction, and
-@racket[eth-send-raw-transaction] sends what they give.  Its nonce is fixed when it is filled: when
-the sender has sent another transaction with that nonce, the node refuses it.
+Sign it with @racket[sign-transaction] or @racket[signer-sign-transaction], and pass the
+@racket[signed-transaction->bytes] of the result to @racket[eth-send-raw-transaction].  The nonce is
+fixed when the transaction is filled, and only one of the sender's transactions with that nonce is
+mined.  Once another is mined, the node refuses this one; while another is pending, the node refuses
+this one or, when its fees are high enough, replaces the other with it.
 
 @examples[#:eval contract-eval
           (define alice "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
@@ -177,14 +178,14 @@ receipt.  Senders, the transaction's fields and failures are as for @racket[cont
                    [arg any/c] ...)
                   #:more ([#:block block (or/c #f block-param/c) #f])
                   exact-nonnegative-integer?])]{
-The transaction of the deploy @racket[deploy-contract] makes with the same arguments, filled as by
-@racket[contract-fill], and the gas the node estimates for it, as @racket[contract-estimate-gas]
-gives it.  Nothing is deployed.  The contract of a filled deploy, once it is signed and sent, is at
-@racket[create-address] of its sender and its nonce.
+@racket[deploy-contract/fill] returns the unsigned transaction of the same @racket[deploy-contract],
+as @racket[contract-fill] does, and @racket[deploy-contract/estimate-gas] returns its gas, as
+@racket[contract-estimate-gas] does.  Neither deploys.  Once the filled transaction is mined, the
+contract is at @racket[create-address] of the sender and the nonce.
 
-For an ABI read while the program runs, @racket[contract-abi-bytecode] gives @racket[init-code],
-@racket[contract-abi-constructor], when it is not @racket[#f], @racket[constructor], and
-@racket[contract-abi-errors] the @racket[errors].
+For an ABI read while the program runs, pass its @racket[contract-abi-bytecode], its
+@racket[contract-abi-constructor] unless that is @racket[#f], and its @racket[contract-abi-errors]
+as @racket[#:errors].
 
 @examples[#:eval contract-eval
           (define deploy
