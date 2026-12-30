@@ -57,8 +57,39 @@ every request once.
                     #:retry (retry-policy #:attempts 3 #:max-delay 5))
 (url->http-provider (getenv "ETH_RPC_URL") #:retry #f)]
 
-@racket[wait-for-receipt] asks for a receipt about four times a second.  Give it an
-@racket[#:interval], the seconds between two polls, when the node limits requests.
+@racket[wait-for-receipt] asks for a receipt about four times a second.  Give it, or the send that
+waits, an @racket[#:interval], the seconds between two polls, when the node limits requests.
+
+@section[#:tag "guide-node-confirmations"]{Waiting Until a Transaction Stays}
+
+A transaction is mined once it is in a block, but a chain can still replace its last blocks, which
+is called a reorg.  The transaction may then be in another block, with another outcome, or in none.
+Each block on top of its own makes that less likely.
+
+@racket[#:confirmations] says how many blocks to wait for, the transaction's own included.  A send
+that waits takes it too.
+
+@racketblock[
+(wait-for-receipt tx-hash #:confirmations 3)
+(contract-send token "transfer(address,uint256)" bob 250
+               #:from alice #:confirmations 3)]
+
+A block that is @racket["finalized"] is not replaced.  On mainnet a block is finalized after about a
+quarter of an hour, and each confirmation takes 12 seconds.  A wait has 120 seconds unless it is
+given a @racket[#:timeout], so a longer one needs it.
+
+@racketblock[
+(wait-for-receipt tx-hash #:confirmations 30 #:timeout 600)
+(wait-for-receipt tx-hash #:confirmations "finalized" #:timeout 1800)]
+
+A wait that ends too soon raises @racket[exn:fail:web3:unconfirmed], which holds the receipt if the
+transaction is in a block.  From a send it is the cause of an @racket[exn:fail:web3:sent].  The
+transaction can still be confirmed, so do not send it again: wait for its hash.
+
+@racketblock[
+(define (wait-longer e)
+  (wait-for-receipt (exn:fail:web3:sent-tx-hash e)
+                    #:confirmations 3 #:timeout 600))]
 
 @section[#:tag "guide-node-errors"]{Which Error Is Which}
 
