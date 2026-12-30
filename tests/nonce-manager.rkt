@@ -4,7 +4,7 @@
 ;; nonces the transactions get, and what every way a send can end does to the count.
 
 (module+ test
-  (require (only-in racket/list first range remove-duplicates third)
+  (require (only-in racket/list first range remove-duplicates)
            racket/match
            rackunit
            web3
@@ -19,13 +19,17 @@
   (define manager-names
     '(nonce-manager nonce-manager-nonce nonce-manager-reset! nonce-manager?))
 
-  (define (count-requests p)
-    (length (asked p "eth_getTransactionCount")))
+  (define last-nonce (sub1 (expt 2 64)))
+
+  (define (asked p method)
+    (params-of (mock-provider-calls p) method))
+
+  (define (count-reads p)
+    (count-requests (method-names (mock-provider-calls p))))
 
   (define (refuse message)
     (lambda (_params) (raise-rpc-error "eth_sendRawTransaction" -32003 message)))
 
-  ;; Answers with each of `replies` in turn, then with the hash.
   (define (in-turn . replies)
     (define left (box replies))
     (lambda (params)
@@ -82,7 +86,7 @@
                       (signed-transaction->bytes (signer-sign-transaction signer0 tx)))]))))
     (check-equal? (send (nonce-manager (node-signer anvil-alice)) p) (send signer0 (node)))
     (check-equal? (length (asked p "eth_signTransaction")) 1)
-    (check-equal? (count-requests p) 1))
+    (check-equal? (count-reads p) 1))
 
   (test-case "M5: a wrong argument is described and blames its caller"
     (check-blames-here (nonce-manager anvil-alice))
@@ -118,7 +122,7 @@
     (for ([_ (in-range 5)]) (send manager p))
     (check-equal? (sent-nonces p) '(7 8 9 10 11))
     (check-equal? (asked p "eth_getTransactionCount")
-                  `(("eth_getTransactionCount" ,anvil-alice "pending"))))
+                  `((,anvil-alice "pending"))))
 
   (define fee-rows
     '((() ("eth_getBlockByNumber" "eth_maxPriorityFeePerGas"))
@@ -142,9 +146,10 @@
 
   (test-case "C3: a managed send's bytes are an unmanaged one's with the same nonce"
     (for ([row (in-list fee-rows)])
+      (match-define (list fields _) row)
       (define (raw from)
         (define p (node))
-        (call-with-fields send-transaction (list* '#:provider p '#:value 5 (first row))
+        (call-with-fields send-transaction (list* '#:provider p '#:value 5 fields)
                           from anvil-bob)
         (asked p "eth_sendRawTransaction"))
       (check-equal? (raw (nonce-manager signer0)) (raw signer0) (format "~s" row))))
@@ -176,7 +181,7 @@
     (for ([send! (in-list senders)]) (send!))
     (check-true (> (length senders) 12))
     (check-equal? (sent-nonces p) (range (length senders)))
-    (check-equal? (count-requests p) 1))
+    (check-equal? (count-reads p) 1))
 
   (test-case "C6: current-account may be a manager"
     (define p (node))
@@ -184,7 +189,7 @@
                    [current-provider p])
       (contract-send token "transfer(address,uint256)" anvil-bob 1)
       (contract-send token "transfer(address,uint256)" anvil-bob 1))
-    (check-equal? (list (sent-nonces p) (count-requests p)) '((0 1) 1)))
+    (check-equal? (list (sent-nonces p) (count-reads p)) '((0 1) 1)))
 
   (test-case "C7: a count is one manager's, for one provider and one chain id"
     (define manager (nonce-manager signer0))
@@ -202,7 +207,7 @@
     (send manager left)
     (send (nonce-manager signer0) left)
     (check-equal? (sent-nonces left) '(3 4 3 5 3))
-    (check-equal? (list (count-requests left) (count-requests right)) '(3 1)))
+    (check-equal? (list (count-reads left) (count-reads right)) '(3 1)))
 
   (test-case "C8: a manager does not keep a provider"
     (define manager (nonce-manager signer0))
@@ -220,7 +225,7 @@
     (define p (node #:count (box 5)))
     (define manager (nonce-manager signer0))
     (send manager p #:nonce 2)
-    (check-equal? (list (sent-nonces p) (count-requests p)) '((2) 0))
+    (check-equal? (list (sent-nonces p) (count-reads p)) '((2) 0))
     (send manager p)
     (send manager p #:nonce 9)
     (send manager p #:nonce 5)
@@ -290,7 +295,7 @@
     (estimate-transaction manager anvil-bob #:provider p)
     (contract-call token "f(uint256)()" 1 #:from manager #:provider p)
     (send manager p)
-    (check-equal? (list (sent-nonces p) (count-requests p)) '((0 1) 1)))
+    (check-equal? (list (sent-nonces p) (count-reads p)) '((0 1) 1)))
 
   (test-case "G8: a node behind the count does not pull it back, and after a reset it does"
     (define count (box 10))
@@ -310,12 +315,12 @@
     (check-pred void? (nonce-manager-reset! (nonce-manager signer0))))
 
   (test-case "G9: past the last nonce there is, the count is read again"
-    (define p (node #:count (box (- (expt 2 64) 1))))
+    (define p (node #:count (box last-nonce)))
     (define manager (nonce-manager signer0))
     (send manager p)
     (send manager p)
-    (check-equal? (list (remove-duplicates (sent-nonces p)) (count-requests p))
-                  (list (list (- (expt 2 64) 1)) 2)))
+    (check-equal? (list (remove-duplicates (sent-nonces p)) (count-reads p))
+                  (list (list last-nonce) 2)))
 
   (test-case "G10: a malformed count or chain id raises exn:fail:web3, and is not kept"
     (define (check-malformed p what)
@@ -346,13 +351,13 @@
     (send manager p)
     (send manager p #:nonce 9)
     (send manager p)
-    (check-equal? (list (sent-nonces p) (count-requests p)) '((4 9 5) 2))
+    (check-equal? (list (sent-nonces p) (count-reads p)) '((4 9 5) 2))
     (set-box! refusing? #t)
     (check-exn exn:fail:web3:rpc? (lambda () (send manager p #:nonce 6)))
     (set-box! refusing? #f)
     (set-box! count 7)
     (send manager p)
-    (check-equal? (list (sent-nonces p) (count-requests p)) '((4 9 5 6 7) 3)))
+    (check-equal? (list (sent-nonces p) (count-reads p)) '((4 9 5 6 7) 3)))
 
   ;;;; a send that fails
 
@@ -386,12 +391,12 @@
       (define manager (nonce-manager signer0))
       (send manager p)
       (check-pred raises? (outcome (lambda () (send manager p))) label)
-      (check-equal? (count-requests p) 1 label)
+      (check-equal? (count-reads p) 1 label)
       (set-box! count node-says)
       (send manager p)
       (send manager p)
       (check-equal? (sent-nonces p) (list 4 5 next (add1 next)) label)
-      (check-equal? (count-requests p) 2 label)))
+      (check-equal? (count-reads p) 2 label)))
 
   (test-case "F2: a refused send is not made again, and its error is the node's"
     (define (refused from)
@@ -400,7 +405,8 @@
       (define e (outcome (lambda () (send from p))))
       (list (exn-message e) (exn:fail:web3:rpc-code e) (length (asked p "eth_sendRawTransaction"))))
     (check-equal? (refused (nonce-manager signer0)) (refused signer0))
-    (check-equal? (third (refused (nonce-manager signer0))) 1))
+    (match-define (list _ _ sends) (refused (nonce-manager signer0)))
+    (check-equal? sends 1))
 
   (test-case "F3: a send that ends before it has a nonce leaves the count as it was"
     (define estimate (box "0x5208"))
@@ -419,7 +425,7 @@
     (check-exn exn:fail:web3:rpc:revert? (lambda () (send manager p)))
     (set-box! estimate "0x5208")
     (send manager p)
-    (check-equal? (list (sent-nonces p) (count-requests p)) '((0 1) 1)))
+    (check-equal? (list (sent-nonces p) (count-reads p)) '((0 1) 1)))
 
   (test-case "F4: a signer that fails, and a count that cannot be read, use no nonce"
     (define refusing? (box #f))
@@ -452,4 +458,4 @@
     (check-exn exn:fail:web3:transaction?
                (lambda () (send-transaction/receipt manager anvil-bob #:provider p)))
     (send manager p)
-    (check-equal? (list (sent-nonces p) (count-requests p)) '((0 1) 1))))
+    (check-equal? (list (sent-nonces p) (count-reads p)) '((0 1) 1))))

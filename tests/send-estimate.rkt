@@ -31,9 +31,7 @@
   (define (sent-params procedure method fields from to)
     (define-values (_result calls)
       (run-mock (answers) (lambda () (call-with-fields procedure fields from to))))
-    (for/list ([call (in-list calls)]
-               #:when (equal? (first call) method))
-      (rest call)))
+    (params-of calls method))
 
   (test-case "E1: the estimate sends the object call-transaction sends"
     (for ([row (in-list call-object-rows)])

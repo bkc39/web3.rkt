@@ -27,7 +27,6 @@
   (define (send from value #:nonce [nonce #f] #:provider [provider (current-provider)])
     (send-transaction from alice #:value value #:nonce nonce #:gas-limit 21000 #:provider provider))
 
-  ;; What `threads` threads get, each calling `send!` with `each` numbers of its own.
   (define (at-once threads each send!)
     (define results (make-vector (* threads each) #f))
     (define workers

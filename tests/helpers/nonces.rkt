@@ -2,23 +2,23 @@
 
 ;; Shared by the nonce manager's tests: a node with a pending count, and sends to it.
 
-(require (only-in racket/list first)
+(require (only-in racket/list count)
          web3
          (only-in "../util.rkt" anvil-bob)
          (only-in "mock.rkt" filling raw-transactions))
 
-(provide asked
+(provide count-requests
          node
-         outcome
          send
-         sent-nonces)
+         sent-nonces
+         times-asked)
 
 ;; A node that answers as `filling` does, but for `overrides`, a table of methods, whose
-;; procedures take the params.  `count`, a box, is its pending count.
-(define (node [overrides (hash)] #:count [count (box 0)])
+;; procedures take the params.  `pending`, a box, is its pending count.
+(define (node [overrides (hash)] #:count [pending (box 0)])
   (define answers
     (for/fold ([answers (hash-set (filling) "eth_getTransactionCount"
-                                  (lambda (_params) (number->hex-string (unbox count))))])
+                                  (lambda (_params) (number->hex-string (unbox pending))))])
               ([(method answer) (in-hash overrides)])
       (hash-set answers method answer)))
   (mock-provider answers))
@@ -29,10 +29,8 @@
 (define (sent-nonces p)
   (map transaction-nonce (raw-transactions (mock-provider-calls p))))
 
-(define (asked p method)
-  (for/list ([call (in-list (mock-provider-calls p))]
-             #:when (equal? (first call) method))
-    call))
+(define (times-asked method methods)
+  (count (lambda (asked) (equal? asked method)) methods))
 
-(define (outcome thunk)
-  (with-handlers ([(lambda (_) #t) values]) (thunk)))
+(define (count-requests methods)
+  (times-asked "eth_getTransactionCount" methods))
