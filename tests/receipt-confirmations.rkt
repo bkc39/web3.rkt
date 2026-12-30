@@ -254,6 +254,26 @@
       (check-equal? (with-answer method answer confirmations)
                     (string-append "wait-for-receipt: malformed " message))))
 
+  (test-case "C25: a node that is indexing when the receipt is asked for again has none yet"
+    (define (at t) (chain 110 (if (< 2 t 4) indexing (included 101))))
+    (check-equal? (block-of (simulate-wait at '#:confirmations 3 #:latency 1)) 101))
+
+  (test-case "C26: an error for the height is raised, whatever its words"
+    (define e
+      (waited-result
+       (simulate-wait (still indexing (included 101)) '#:confirmations 2 '#:timeout 0)))
+    (check-pred exn:fail:web3:rpc? e)
+    (check-equal? (exn:fail:web3:rpc-method e) "eth_blockNumber"))
+
+  (test-case "C27: the receipt in the exception is the last one read, not one from before a move"
+    ;; Each request takes a second: block 103 is deep enough, and the receipt read next is in 104.
+    (define (at t)
+      (chain 105 (if (< t 2.5) (included 103) (included 104 #:fork #\2))))
+    (check-unconfirmed (simulate-wait at '#:confirmations 3 '#:timeout 0 #:latency 1)
+                       (format "transaction ~a is in block 104, without 3 confirmations after 0s"
+                               tx-hash)
+                       104))
+
   ;;;; requests and sleeps
 
   (test-case "C18: what a wait costs on 12 second blocks"

@@ -36,8 +36,8 @@
              'status status
              'contractAddress token))
 
-;; A chain at a moment.  `receipt` is a receipt's JSON, #f or the message of a JSON-RPC error, and
-;; `safe` and `finalized` are block numbers, #f or such a message.
+;; A chain at a moment.  `receipt` is a receipt's JSON, and the others are block numbers; each may be
+;; the message of a JSON-RPC error, and each but `head` #f.
 (struct chain-state (head receipt safe finalized))
 
 (define (chain head receipt #:safe [safe 0] #:finalized [finalized 0])
@@ -60,7 +60,7 @@
   (match* (method params)
     [("eth_getTransactionReceipt" (list hash))
      (answer-or-error method receipt (lambda (json) (hash-set json 'transactionHash hash)))]
-    [("eth_blockNumber" '()) (number->hex-string head)]
+    [("eth_blockNumber" '()) (answer-or-error method head number->hex-string)]
     [("eth_getBlockByNumber" (list "safe" #f)) (tagged-block safe)]
     [("eth_getBlockByNumber" (list "finalized" #f)) (tagged-block finalized)]
     [(_ _)

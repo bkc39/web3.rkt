@@ -5,6 +5,7 @@
 
 (module+ test
   (require (only-in racket/list count drop index-where last range)
+           (only-in racket/math exact-floor)
            racket/match
            (only-in racket/string string-contains?)
            rackunit
@@ -202,4 +203,22 @@
       (check-true (string-contains? message (format "expected: ~a\n  given: ~a\n" accepted kind))
                   message)
       (check-false (string-contains? message "-41") message)
-      (check-equal? (mock-provider-calls node) '() label))))
+      (check-equal? (mock-provider-calls node) '() label)))
+
+  (test-case "D10: after a wait that ended too soon, the same #:confirmations wait for the same depth"
+    ;; Mined in the head block, 101, with no other until 60 seconds have passed.
+    (define (at t)
+      (chain (if (< t 60) 101 (+ 101 (exact-floor (/ (- t 60) 12)))) (included 101)))
+    (for ([row (in-list senders)])
+      (match-define (list name _signed? run) row)
+      (define (receipt-after . fields)
+        (define (use node)
+          (define e (raised (lambda () (run (list '#:provider node '#:confirmations 3 '#:timeout 20)))))
+          (check-pred exn:fail:web3:sent? e name)
+          (call-with-fields wait-for-receipt (list* '#:provider node fields)
+                            (exn:fail:web3:sent-tx-hash e)))
+        (define w (simulate at use #:others answers))
+        (check-pred receipt? (waited-result w) name)
+        (waited-seconds w))
+      (check-true (<= 84 (receipt-after '#:confirmations 3) 88.1) name)
+      (check-true (<= 20 (receipt-after) 20.1) name))))
