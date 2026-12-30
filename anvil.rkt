@@ -33,7 +33,7 @@
          debug-trace-transaction
          current-anvil-path
          (struct-out anvil)
-         (rename-out [start-anvil/checked start-anvil])
+         (rename-out [checked-start-anvil start-anvil])
          stop-anvil
          anvil-running?
          with-anvil)
@@ -140,7 +140,7 @@
        (sleep 0.02)
        (loop)])))
 
-(define-module-boundary-contract start-anvil/checked start-anvil
+(define-module-boundary-contract checked-start-anvil start-anvil
   (->* () (#:path (or/c #f path-string?)
            #:port (integer-in 1 65535)
            #:hardfork (or/c #f string?)
@@ -169,7 +169,7 @@
 ;; (with-anvil (start-anvil-option ...) body ...)
 ;; Runs body with a fresh anvil as current-provider, stopping it afterwards.
 (define-syntax-parse-rule (with-anvil (option ...) body:expr ...+)
-  (let ([node (start-anvil/checked option ...)])
+  (let ([node (checked-start-anvil option ...)])
     (dynamic-wind
       void
       (lambda () (with-provider (anvil-provider node) body ...))
