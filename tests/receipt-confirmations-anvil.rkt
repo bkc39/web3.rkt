@@ -4,10 +4,11 @@
 ;; block reorged out during the wait, and cast's wait beside ours.
 
 (module+ test
-  (require (only-in racket/list first)
+  (require (only-in racket/list first make-list)
            racket/match
            rackunit
            web3
+           (only-in "canned-node.rkt" call-with-canned-node result-body)
            (only-in "cast.rkt" cast-path run-cast)
            (only-in "helpers/accounts.rkt" anvil-keys)
            (only-in "helpers/mock.rkt" call-with-fields)
@@ -156,18 +157,28 @@
      (when cast-path
        (with-anvil (#:args '("--no-mining"))
          (test-case "E6: cast receipt --confirmations 3 ends at the block our wait ends at"
-           (define url (http-provider-url (current-provider)))
+           (define node (current-provider))
            (define tx-hash (send-transaction anvil-alice anvil-bob #:value 1))
-           (define result (make-channel))
-           (thread (lambda ()
-                     (channel-put result
-                                  (run-cast "receipt" tx-hash "blockHash" "--confirmations" "3"
-                                            "--rpc-url" url))))
-           (check-false (sync/timeout 1 result))
-           (mine-blocks 1)
-           (check-false (sync/timeout 1 result))
-           (mine-blocks 1)
-           (check-false (sync/timeout 1 result))
-           (check-pred exn:fail:web3:unconfirmed? (raised (lambda () (look tx-hash 3))))
-           (mine-blocks 1)
-           (check-equal? (sync/timeout 30 result) (receipt-block-hash (look tx-hash 3))))))]))
+           ;; cast asks for the receipt twice, and for the height once it waits
+           (define waiting (make-semaphore 0))
+           (define (forward request)
+             (match-define (hash-table ('id id) ('method method) ('params params) _ ...) request)
+             (define answer (rpc-call method params #:provider node))
+             (when (equal? method "eth_blockNumber")
+               (semaphore-post waiting))
+             (result-body id answer))
+           (define (check-cast-waits forwarder _seen)
+             (define result (make-channel))
+             (thread (lambda ()
+                       (channel-put result
+                                    (run-cast "receipt" tx-hash "blockHash" "--confirmations" "3"
+                                              "--rpc-url" (http-provider-url forwarder)))))
+             (check-not-false (sync/timeout 10 waiting))
+             (mine-blocks 1)
+             (check-false (sync/timeout 1 result))
+             (mine-blocks 1)
+             (check-false (sync/timeout 1 result))
+             (check-pred exn:fail:web3:unconfirmed? (raised (lambda () (look tx-hash 3))))
+             (mine-blocks 1)
+             (check-equal? (sync/timeout 10 result) (receipt-block-hash (look tx-hash 3))))
+           (call-with-canned-node (make-list 1000 forward) check-cast-waits))))]))
