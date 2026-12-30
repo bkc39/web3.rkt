@@ -274,6 +274,16 @@
                                tx-hash)
                        104))
 
+  (test-case "C28: with the transaction then in no block, a wait ends at its limit and holds no receipt"
+    ;; Each request takes a second: block 103 is deep enough, and the receipt is then gone.
+    (define (at t) (chain 105 (and (< t 2.5) (included 103))))
+    (for ([row (in-list '((0 () 0) (5 (#:interval 15) 2.0)))])
+      (match-define (list timeout fields slept) row)
+      (define w
+        (apply simulate-wait at '#:confirmations 3 '#:timeout timeout #:latency 1 fields))
+      (check-unconfirmed w (format "no receipt for ~a after ~as" tx-hash timeout) #f)
+      (check-equal? (apply + (waited-slept w)) slept)))
+
   ;;;; requests and sleeps
 
   (test-case "C18: what a wait costs on 12 second blocks"
@@ -301,7 +311,9 @@
     (define-values (deep after)
       (splitf-at (memv 4.0 (waited-slept w)) (lambda (s) (= s 4.0))))
     (check-equal? (length deep) 24)
-    (check-equal? (car after) 0.25))
+    ;; the pauses of a quarter second go on until the transaction is mined again, after 200 seconds
+    (define-values (_quarters later) (splitf-at after (lambda (s) (= s 0.25))))
+    (check-true (>= (- (waited-seconds w) (apply + later)) 200) (format "~a" (take after 5))))
 
   (test-case "C21: an interval given is the pause between every two polls, after a reorg too"
     (for* ([interval (in-list '(0.5 1 15))]
