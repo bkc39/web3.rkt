@@ -133,7 +133,46 @@
 (define transaction-eval (make-base-eval '(require web3)))
 (define typed-data-eval (make-base-eval '(require web3)))
 (define signer-eval (make-base-eval '(require racket/match web3)))
-(define send-eval (make-base-eval '(require racket/match web3)))
+
+;; The pending transaction of the examples of `replace-transaction`, and a node that holds it.
+(module pending racket/base
+  (provide pending-definitions)
+  (define pending-definitions
+    '((define slow
+        (signer-sign-transaction
+         (local-signer
+          (hex-string->secret-key
+           "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"))
+         (legacy-transaction #:chain-id 31337 #:nonce 7
+                             #:gas-price (gwei->wei 10) #:gas-limit 21000
+                             #:to "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" #:value 5)))
+      (define slow-hash (signed-transaction-hash slow))
+      (define slow-json
+        (match (signed-transaction-signature slow)
+          [(signature r s y-parity)
+           (hash-set* (transaction->jsexpr
+                       (signed-transaction-transaction slow)
+                       #:from "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
+                      'hash slow-hash
+                      'input "0x"
+                      'v (number->hex-string (+ 35 (* 2 31337) y-parity))
+                      'r (number->hex-string r)
+                      's (number->hex-string s))]))
+      (define pool
+        (mock-provider
+         (hash "eth_chainId" "0x7a69"
+               "eth_estimateGas" "0x5208"
+               "eth_getTransactionByHash" slow-json
+               "eth_sendRawTransaction"
+               (match-lambda
+                 [(list raw)
+                  (signed-transaction-hash
+                   (bytes->signed-transaction (hex-string->bytes raw)))])))))))
+
+(require 'pending)
+
+(define send-eval
+  (apply make-base-eval '(require racket/match web3) pending-definitions))
 (define results-eval
   (make-base-eval
    '(require web3)
@@ -318,13 +357,14 @@
 (define data-argument-contract (racket (or/c bytes? (and/c string? #px"^0x(?:[0-9a-fA-F]{2})*$"))))
 
 (define-syntax-parse-rule (defproc/fields (name:id positional ...)
+                            #:value value-row
                             #:data (data ...)
                             #:gas [gas-kw:keyword gas:id]
                             #:before-options (before ...)
                             #:after-options (after ...)
                             result:expr body ...)
   (defproc (name positional ...
-            [#:value value uint256/c 0]
+            value-row
             data ...
             [#:nonce nonce (or/c #f uint64/c) #f]
             [gas-kw gas (or/c #f uint64/c) #f]
@@ -359,6 +399,7 @@
                             result:expr body ...)
   (defproc/fields (name positional ...
                    [#:from from (or/c #f address? signer?) (current-account)])
+    #:value [#:value value uint256/c 0]
     #:data ()
     #:gas [#:gas gas]
     #:before-options (more ... wait.row ...)
@@ -371,6 +412,7 @@
                             wait:waiting
                             result:expr body ...)
   (defproc/fields (name positional ...)
+    #:value [#:value value uint256/c 0]
     #:data ([#:data data bytes? #""])
     #:gas [#:gas-limit gas-limit]
     #:before-options ()
@@ -380,20 +422,11 @@
 
 (define-syntax-parse-rule (defproc/changing (name:id positional ...) wait:waiting
                             result:expr body ...)
-  (defproc (name positional ...
-            [#:to to (or/c #f address?) #f]
-            [#:value value (or/c #f uint256/c) #f]
-            [#:data data (or/c #f bytes?) #f]
-            [#:nonce nonce (or/c #f uint64/c) #f]
-            [#:gas-limit gas-limit (or/c #f uint64/c) #f]
-            [#:chain-id chain-id (or/c #f uint64/c) #f]
-            [#:type type (or/c #f 0 1 2) #f]
-            [#:gas-price gas-price (or/c #f uint256/c) #f]
-            [#:max-priority-fee-per-gas max-priority-fee-per-gas (or/c #f uint256/c) #f]
-            [#:max-fee-per-gas max-fee-per-gas (or/c #f uint256/c) #f]
-            [#:access-list access-list (or/c #f access-list/c) #f]
-            [#:errors errors (listof (or/c string? abi-signature?)) '()]
-            [#:provider provider (or/c #f provider?) (current-provider)]
-            wait.row ...)
+  (defproc/fields (name positional ... [#:to to (or/c #f address?) #f])
+    #:value [#:value value (or/c #f uint256/c) #f]
+    #:data ([#:data data (or/c #f bytes?) #f])
+    #:gas [#:gas-limit gas-limit]
+    #:before-options ()
+    #:after-options (wait.row ...)
     result
     body ...))

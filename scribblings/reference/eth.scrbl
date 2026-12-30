@@ -348,12 +348,13 @@ milliseconds and each is twice the one before, up to a quarter second while ther
 4 seconds while there is one.  The sends that wait for a receipt take the same four options.
 
 With @racket[check-replacement?] the wait also asks, at its first poll without a receipt and then
-every 4 seconds, or every @racket[interval], how many transactions the sender has mined.  Once another
-one has used the nonce, @racket[tx-hash] is not mined on that chain, and the wait raises
-@racket[exn:fail:web3:replaced] when the other has its @racket[confirmations].  A wait by hash learns
-the sender and the nonce from the node, so it cannot tell when the node no longer has
-@racket[tx-hash]; a send from a signer knows them.  A check the node answers with a JSON-RPC error is
-passed over.
+every 4 seconds, or every @racket[interval], for the sender's transaction count.  Once another
+transaction has used the nonce, @racket[tx-hash] is not mined on that chain, and the wait raises
+@racket[exn:fail:web3:replaced] when the other has its @racket[confirmations].  A check the node
+answers with a JSON-RPC error is passed over.
+
+A wait by hash learns the sender and the nonce from the node, so it finds no replacement if the node
+had already dropped @racket[tx-hash]; a send from a signer knows them.
 
 @examples[#:eval results-eval
           (define tx-hash (hash-ref receipt-json 'transactionHash))

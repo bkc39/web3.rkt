@@ -6,6 +6,7 @@
            rackunit
            (only-in web3/anvil anvil-mine)
            (only-in web3/private/fill fill-reasons)
+           (only-in (submod web3/scribblings/utils pending) pending-definitions)
            "helpers/manual.rkt")
 
   (define sent-hash "0x160f33532ea19ed394a539d14f3283627485718a567e5bb25a3cae976b5de2b9")
@@ -40,12 +41,7 @@
                         (data . "0x")
                         (value . "0x14d1120d7b160000")
                         (gas . "0x1d8a8"))))))
-      ((void)
-       (void)
-       (void)
-       (void)
-       (void)
-       (value "0x3f78fbf06463785e7696a1d83dabaeda499970e06d89d28d699a2a57181c8db8")
+      ((value "0x3f78fbf06463785e7696a1d83dabaeda499970e06d89d28d699a2a57181c8db8")
        (value ("eth_getTransactionByHash" "eth_chainId" "eth_estimateGas" "eth_sendRawTransaction"))
        (raises ,(string-append "replace-transaction: wrong sender: transaction "
                                "0x0b5a507f3974513cd546ccb2607fa33f71e90055ca98d9e7b728024a3e5e08e7 is from "
@@ -87,7 +83,10 @@
     '("An estimate is the gas limit the transaction would need now"
       "so that at most one of the two is mined."
       "To cancel it, send nothing to yourself."
-      "A fee not given is an eighth more than the old one's, rounded up, or what a new"
+      "A fee not given is an eighth more than the old one's, rounded up, and 1 wei where"
+      "A gas price is the one @racket[current-gas-price-strategy] gives when that is more;"
+      "@tt{eth_gasPrice} is not asked."
+      "A priority fee and a fee cap are those a fill gives now when they are more;"
       "Ethereum charges for the gas a transaction uses, not for its gas limit"
       "spends all the gas it is given, as one that halts does"
       "A chain that charges for the gas limit charges for the margin."
@@ -100,7 +99,7 @@
       "and no strategy set, so a fill or send inside it asks no strategy."))
 
   (test-case "M1: the manual's sending examples give what the manual shows"
-    (check-manual-examples 'send-eval expectations))
+    (check-manual-examples 'send-eval expectations pending-definitions))
 
   (test-case "M2: the manual's exn:fail:web3:fill reasons are the ones raised"
     (define manual (manual-text))

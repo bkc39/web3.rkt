@@ -170,49 +170,36 @@ fees.
                                #:waiting
                                receipt?])]{
 @racket[send-transaction] and @racket[send-transaction/receipt] with the nonce of the pending
-transaction @racket[tx-hash], so that at most one of the two is mined.  Nothing else is kept of the
-old transaction.  To cancel it, send nothing to yourself.
+transaction @racket[tx-hash], so that at most one of the two is mined.  From a signer the chain id
+too is the old one's, unless @racket[chain-id] is given.  Nothing else is kept of the old
+transaction.  To cancel it, send nothing to yourself.
 
 The old transaction is read first.  One the node does not have, one already mined, one that is not
 from @racket[from], and a @racket[nonce] that is not its own raise @racket[exn:fail:web3:fill], and
-nothing is sent.  It can still be mined after it is read: then the node refuses the new one, with
-@tt{nonce too low}.
+nothing is sent.  The old one can still be mined after it is read: then the node refuses the new one,
+with @tt{nonce too low}.
+
+With a signer, the old transaction must match its own hash and signature; otherwise
+@racket[exn:fail:web3] is raised and nothing is signed.  One of type 3 or 4 cannot be checked, so its
+nonce, chain id and fees are what the node says they are.
 
 A node takes a replacement only at higher fees; go-ethereum asks for a tenth more of each.  A fee
-not given is an eighth more than the old one's, rounded up, or what a new transaction would pay now
-if that is more.  A transaction of type 2 is replaced by one of type 2, and any other by one at a gas
-price, unless @racket[type] or the fees given say otherwise.  A @racket[gas-price] given must be above
-the old gas price, or the old fee cap of type 2.  Too low a fee of type 2 is left to the node, which
-refuses it with @racket[exn:fail:web3:rpc].
+not given is an eighth more than the old one's, rounded up, and 1 wei where the old one is 0.  A gas
+price is the one @racket[current-gas-price-strategy] gives when that is more; @tt{eth_gasPrice} is not
+asked.  A priority fee and a fee cap are those a fill gives now when they are more; no strategy is
+asked for them.
+
+An old transaction with fee caps, one of type 2, 3 or 4, is replaced by one of type 2, and any other
+by one at a gas price, unless @racket[type] or the fees given say otherwise.  In place of a blob
+transaction, type 3, go-ethereum takes only another blob transaction, and these do not send one.
+
+A @racket[gas-price] given must be above the old gas price, or the old fee cap.  A fee cap or priority
+fee too low is left to the node, which refuses it with @racket[exn:fail:web3:rpc].
+
+Below, @racket[slow-hash] is a pending transfer of 5 wei from @racket[signer] at a gas price of 10
+gwei, and @racket[pool] a node that holds it.
 
 @examples[#:eval send-eval
-          (define slow
-            (signer-sign-transaction
-             signer
-             (legacy-transaction #:chain-id 31337 #:nonce 7
-                                 #:gas-price (gwei->wei 10) #:gas-limit 21000
-                                 #:to recipient #:value 5)))
-          (define slow-hash (signed-transaction-hash slow))
-          (define signed-by (signed-transaction-signature slow))
-          (define slow-json
-            (hash-set* (transaction->jsexpr
-                        (signed-transaction-transaction slow)
-                        #:from (signer-address signer))
-                       'hash slow-hash
-                       'input "0x"
-                       'v (number->hex-string
-                           (+ 62709 (signature-y-parity signed-by)))
-                       'r (number->hex-string (signature-r signed-by))
-                       's (number->hex-string (signature-s signed-by))))
-          (define pool
-            (mock-provider
-             (hash-set* answers
-                        "eth_getTransactionByHash" slow-json
-                        "eth_sendRawTransaction"
-                        (lambda (params)
-                          (define raw (hex-string->bytes (car params)))
-                          (signed-transaction-hash
-                           (bytes->signed-transaction raw))))))
           (replace-transaction slow-hash signer (signer-address signer)
                                #:provider pool)
           (map car (mock-provider-calls pool))
@@ -232,10 +219,8 @@ higher fees, which speeds it up.  Refusals and fees are as for @racket[replace-t
 given are raised, never kept.
 
 The type is kept unless @racket[type] is given, and a field that type does not have raises
-@racket[exn:fail:web3:fill].  So does a transaction of type 3 or 4: replace it instead.
-
-A signer signs only what the old transaction's own hash and signature hold for: when the node's answer
-does not match them, @racket[exn:fail:web3] is raised and nothing is signed.
+@racket[exn:fail:web3:fill].  So does an old transaction of type 3 or 4.  One of type 4 can be
+replaced instead.
 
 @examples[#:eval send-eval
           (modify-transaction slow-hash signer #:provider pool)
