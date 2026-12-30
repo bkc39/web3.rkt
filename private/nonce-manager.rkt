@@ -37,7 +37,7 @@
 (define (count-provider count)
   (weak-box-value (nonce-count-weak-provider count)))
 
-;; One for each count, #f where the provider is gone.
+;; #f where the provider is gone.
 (define (counted-providers manager)
   (map count-provider (unbox (nonce-manager-counts manager))))
 
@@ -60,7 +60,6 @@
 (define (set-count-state! count new)
   (set-box! (nonce-count-state-box count) new))
 
-;; Gives `proc` the next nonce and whether it was settled.
 (define (call-with-count who manager count proc)
   (define breaks? (break-enabled))
   (define entered? #f)

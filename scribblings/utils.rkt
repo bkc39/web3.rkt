@@ -129,7 +129,7 @@
 (define units-eval (make-base-eval '(require web3)))
 (define transaction-eval (make-base-eval '(require web3)))
 (define typed-data-eval (make-base-eval '(require web3)))
-(define signer-eval (make-base-eval '(require web3)))
+(define signer-eval (make-base-eval '(require racket/match web3)))
 (define send-eval (make-base-eval '(require web3)))
 (define results-eval
   (make-base-eval

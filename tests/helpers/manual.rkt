@@ -28,7 +28,7 @@
   (parameterize ([current-namespace (namespace-anchor->empty-namespace anchor)])
     (dynamic-require 'web3 #f)
     (parameterize ([sandbox-namespace-specs (append (sandbox-namespace-specs) '(web3))])
-      (make-base-eval '(require web3)))))
+      (make-base-eval '(require racket/match web3)))))
 
 (define (check-manual-blocks blocks)
   (define ev (manual-evaluator))

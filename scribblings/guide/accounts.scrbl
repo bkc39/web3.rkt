@@ -253,18 +253,18 @@ the receipt of that hash.
 @section[#:tag "guide-nonces"]{Several Sends at Once}
 
 A send from a signer asks the node for the account's next nonce.  Two threads that ask before either
-has sent get the same one, and the node refuses the second transaction.  One way out is to ask once
-and count by hand.
+has sent get the same one, and the node refuses the second transaction or, when its fees are high
+enough, replaces the first with it.  One way out is to ask once and count by hand.
 
 @examples[#:eval ev
           #:label #f
           (define next (eth-get-transaction-count (signer-address alice)))
-          (define (pay-nonce nonce)
+          (define (pay-with-nonce nonce)
             (thread
              (lambda ()
                (send-signed-transaction/receipt alice bob #:value (ether->wei 1)
                                                 #:nonce nonce))))
-          (for-each thread-wait (list (pay-nonce next) (pay-nonce (+ next 1))))
+          (for-each thread-wait (list (pay-with-nonce next) (pay-with-nonce (add1 next))))
           (- (eth-get-transaction-count (signer-address alice)) next)]
 
 If the first of the two is refused, the second waits behind a nonce that nothing uses.
@@ -285,8 +285,8 @@ The manager reads the count from the node once.  After a send that fails it read
 so the send after it has a good nonce.  It does not know of transactions sent without it, so make
 one manager for a key and send everything from it.
 
-A manager does not hurry a transaction that is never mined, and the ones after it wait.  The entry of
-@racket[nonce-manager] says more, and when to call @racket[nonce-manager-reset!].
+A transaction that is never mined holds up the ones after it.  The entry of @racket[nonce-manager]
+says more, and when to call @racket[nonce-manager-reset!].
 
 @section[#:tag "guide-messages"]{Messages}
 

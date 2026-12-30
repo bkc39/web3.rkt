@@ -152,7 +152,7 @@
  (values "")
  ""
  "")
-((define (pay-nonce nonce)
+((define (pay-with-nonce nonce)
    (thread
     (lambda ()
       (send-signed-transaction/receipt
@@ -165,7 +165,9 @@
  (values "")
  ""
  "")
-((for-each thread-wait (list (pay-nonce next) (pay-nonce (+ next 1))))
+((for-each
+  thread-wait
+  (list (pay-with-nonce next) (pay-with-nonce (add1 next))))
  (values "")
  ""
  "")
