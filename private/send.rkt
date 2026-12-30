@@ -124,10 +124,10 @@
           (settle who tx-hash stx (replay-object stx) wait (fill-order-errors order)
                   (fill-order-provider order) creates?)))
 
-(define/sending (send-signed-transaction who signer to order margin)
+(define/sending (send-signed-transaction who (signer to) order margin)
   (signed-transaction-hash (send-raw who signer to order margin)))
 
-(define/sending/receipt (send-signed-transaction/receipt who signer to order margin wait)
+(define/sending/receipt (send-signed-transaction/receipt who (signer to) order margin wait)
   (define-values (_tx-hash receipt) (send-raw/receipt who signer to order margin wait))
   receipt)
 
@@ -167,14 +167,14 @@
           (settle who tx-hash #f (order->call-object order address to gas) wait
                   (fill-order-errors order) (fill-order-provider order) creates?)))
 
-(define/sending (send-transaction who sender to order margin)
+(define/sending (send-transaction who (sender to) order margin)
   (define-values (tx-hash _gas)
     (if (signer? sender)
         (values (signed-transaction-hash (send-raw who sender to order margin)) #f)
         (send-from-node who sender to order margin)))
   tx-hash)
 
-(define/sending/receipt (send-transaction/receipt who sender to order margin wait)
+(define/sending/receipt (send-transaction/receipt who (sender to) order margin wait)
   (define-values (_tx-hash receipt)
     (if (signer? sender)
         (send-raw/receipt who sender to order margin wait)
@@ -196,6 +196,6 @@
   (define (request tx provider) (node-gas-estimate who tx block provider))
   (call-order who from to order request))
 
-(define/filling (call-transaction who from to order #:block [block "latest"])
+(define/filling (call-transaction who (from to) order #:block [block "latest"])
   (define (request tx provider) (eth-call tx block #:provider provider))
   (call-order who from to order request))

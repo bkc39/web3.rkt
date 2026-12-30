@@ -6,7 +6,7 @@
          racket/contract/base
          (only-in "../rpc.rkt" current-provider)
          (only-in "../transaction.rkt" access-list/c uint256/c uint64/c)
-         (only-in "contracts.rkt" errors/c provider/c to/c)
+         (only-in "contracts.rkt" errors/c provider/c)
          (only-in "opaque.rkt" opaque opaque->)
          (only-in "receipt-wait.rkt" wait-keywords wait-order wait-table)
          syntax/parse/define
@@ -54,7 +54,7 @@
                             options->order:id table-contracts:id
                             #:fields (sent:fill-keyword ...)
                             #:options (option:fill-keyword ...)
-                            #:waiting wait:wait-table define/waiting:id waiting->:id)
+                            #:waiting wait:wait-table)
   #:with (key:fill-keyword ...) #'(sent ... option ...)
   #:with new-order (format-id #'order "new-~a" #'order)
   #:with order-ref (format-id #'order "~a-ref" #'order)
@@ -91,26 +91,19 @@
                    [contract (in-list (list key.contract ... wait.contract ...))]
                    #:when kw)
         (values kw (opaque contract))))
-    (define-syntax-parse-rule (define/filling (name:id who:id from:id to:id fields:id
+    (define-syntax-parse-rule (define/filling (name:id who:id (positional:id (... ...)) fields:id
                                                (~seq extra-kw:keyword [extra:id default:expr])
                                                (... ...))
                                 body:expr (... ...+))
-      (define/who (name who from to (~@ key.kw [key.field key.unset]) ...
+      (define/who (name who positional (... ...) (~@ key.kw [key.field key.unset]) ...
                         (... (~@ extra-kw [extra default])) (... ...))
         (define fields (new-order key.field ...))
         body (... ...)))
-    (define-syntax-parse-rule (filling-> first/c:expr [extra-kw:keyword extra/c:expr] (... ...)
+    (define-syntax-parse-rule (filling-> (positional/c:expr (... ...))
+                                         [extra-kw:keyword extra/c:expr] (... ...)
                                          result/c:expr)
-      (opaque-> first/c to/c [key.kw key.contract] ... [extra-kw extra/c] (... ...) result/c))
-    (define-syntax-parse-rule (define/waiting (name:id who:id from:id to:id fields:id waited:id
-                                               extra (... ...))
-                                body:expr (... ...+))
-      (define/filling (name who from to fields extra (... ...)
-                            (~@ wait.kw [wait.field wait.default]) ...)
-        (define waited (wait-order wait.field ...))
-        body (... ...)))
-    (define-syntax-parse-rule (waiting-> first/c:expr extra (... ...) result/c:expr)
-      (filling-> first/c extra (... ...) [wait.kw wait.contract] ... result/c))))
+      (opaque-> positional/c (... ...) [key.kw key.contract] ...
+                [extra-kw extra/c] (... ...) result/c))))
 
 (define-fill-keywords fill-order define/filling filling->
   contract-options->order fill-table-contracts
@@ -128,19 +121,34 @@
   #:options
   ([#:errors errors errors/c '()]
    [#:provider provider provider/c (current-provider)])
-  #:waiting wait-keywords define/waiting waiting->)
+  #:waiting wait-keywords)
+
+(define-syntax-parse-rule (define-with-wait define/waiting:id waiting->:id
+                            define/base:id base->:id wait:wait-table)
+  (begin
+    (define-syntax-parse-rule (define/waiting (name:id who:id positional given:id (... ...) waited:id
+                                               (~seq extra-kw:keyword extra) (... ...))
+                                body:expr (... ...+))
+      (define/base (name who positional given (... ...) (... (~@ extra-kw extra)) (... ...)
+                         (~@ wait.kw [wait.field wait.default]) ...)
+        (define waited (wait-order wait.field ...))
+        body (... ...)))
+    (define-syntax-parse-rule (waiting-> positional/c extra (... ...) result/c:expr)
+      (base-> positional/c extra (... ...) [wait.kw wait.contract] ... result/c))))
+
+(define-with-wait define/waiting waiting-> define/filling filling-> wait-keywords)
 
 (define-syntax-parse-rule (define-with-gas-margin define/sending:id sending->:id
                             define/base:id base->:id)
   (begin
-    (define-syntax-parse-rule (define/sending (name:id who:id from:id to:id order:id margin:id
+    (define-syntax-parse-rule (define/sending (name:id who:id positional order:id margin:id
                                                waited:id (... ...))
                                 body:expr (... ...+))
-      (define/base (name who from to order waited (... ...)
+      (define/base (name who positional order waited (... ...)
                          #:gas-margin [margin default-gas-margin])
         body (... ...)))
-    (define-syntax-parse-rule (sending-> first/c:expr result/c:expr)
-      (base-> first/c [#:gas-margin gas-margin/c] result/c))))
+    (define-syntax-parse-rule (sending-> positional/c result/c:expr)
+      (base-> positional/c [#:gas-margin gas-margin/c] result/c))))
 
 (define-with-gas-margin define/sending sending-> define/filling filling->)
 (define-with-gas-margin define/sending/receipt sending/receipt-> define/waiting waiting->)

@@ -313,6 +313,6 @@
      (define-values (address tx) (fill who signer to order margin))
      (send address tx void)]))
 
-(define/sending (fill-transaction who from to order margin)
+(define/sending (fill-transaction who (from to) order margin)
   (define-values (_address tx) (fill who from to order margin))
   tx)
