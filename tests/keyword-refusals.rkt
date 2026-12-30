@@ -5,22 +5,28 @@
 ;; #:value is refused for a function's mutability.
 
 (module+ test
-  (require rackunit
+  (require racket/match
+           rackunit
+           syntax/parse/define
            web3
            "helpers/define-contract.rkt"
-           (only-in "helpers/mock.rkt" run-mock))
+           (only-in "helpers/mock.rkt" run-mock token))
 
-  (define token "0x5FbDB2315678afecb367f032d93F642f64180aa3")
+  (define-syntax-parse-rule (define-quoting quoted:id form:expr ...)
+    (begin
+      (define quoted '(form ...))
+      form ...))
 
-  (define-contract vault
-    "constructor() payable"
-    "function pay() payable"
-    "function take()"
-    "function look() view"
-    "function mix() view"
-    "function mix(uint256)"
-    #:bytecode #"\x60\x80")
-  (define-contract plain "constructor()" #:bytecode #"\x60\x80")
+  (define-quoting contracts
+    (define-contract vault
+      "constructor() payable"
+      "function pay() payable"
+      "function take()"
+      "function look() view"
+      "function mix() view"
+      "function mix(uint256)"
+      #:bytecode #"\x60\x80")
+    (define-contract plain "constructor()" #:bytecode #"\x60\x80"))
 
   (define sent "is sent, not called; #:block is not allowed")
   (define filled "is filled, not called; #:block is not allowed")
@@ -41,28 +47,26 @@
       (vault-look ,vault-look (,token) #:gas-margin
                   "look is called, not sent; #:gas-margin is not allowed")))
 
-  (define (message row)
-    (format "~a: ~a" (car row) (list-ref row 4)))
+  (define (message name reason)
+    (format "~a: ~a" name reason))
 
   (test-case "K1: a keyword refused where the procedure is applied is a syntax error in these words"
     (define ns (fresh-namespace))
-    (eval '(define-contract vault "constructor() payable" "function pay() payable"
-             "function take()" "function look() view" "function mix() view"
-             "function mix(uint256)" #:bytecode #"\x60\x80")
-          ns)
-    (eval '(define-contract plain "constructor()" #:bytecode #"\x60\x80") ns)
+    (for ([contract (in-list contracts)])
+      (eval contract ns))
     (for ([row (in-list rows)])
-      (define keyword (list-ref row 3))
-      (check-syntax-error (syntax-error-of ns `(,(car row) ,@(caddr row) ,keyword 5))
-                          (message row) keyword)))
+      (match-define (list name _procedure arguments keyword reason) row)
+      (check-syntax-error (syntax-error-of ns `(,name ,@arguments ,keyword 5))
+                          (message name reason)
+                          keyword)))
 
   (test-case "K2: a keyword refused when the procedure runs is refused in the same words, unsent"
     (for ([row (in-list rows)])
+      (match-define (list name procedure arguments keyword reason) row)
       (define-values (e calls)
-        (run-mock (hash)
-                  (lambda () (keyword-apply (cadr row) (list (list-ref row 3)) '(5) (caddr row)))))
-      (check-pred exn:fail:contract? e (message row))
-      (check-equal? (exn-message e) (message row))
+        (run-mock (hash) (lambda () (keyword-apply procedure (list keyword) '(5) arguments))))
+      (check-pred exn:fail:contract? e (message name reason))
+      (check-equal? (exn-message e) (message name reason))
       (check-equal? calls '())))
 
   (test-case "K3: a procedure that calls or estimates takes #:block"
@@ -72,4 +76,4 @@
                                 (lambda () (vault-pay/estimate-gas token #:block 5))
                                 (lambda () (vault-deploy/estimate-gas #:block 5))))])
       (define-values (_result calls) (run-mock node thunk))
-      (check-equal? (map (lambda (call) (list-ref call 2)) calls) '("0x5")))))
+      (check-equal? (map (match-lambda [(list _method _object block) block]) calls) '("0x5")))))

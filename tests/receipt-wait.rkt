@@ -5,10 +5,11 @@
 ;; to a count, so no test waits.
 
 (module+ test
-  (require rackunit
+  (require (only-in racket/list count make-list)
+           rackunit
            web3
            (only-in (submod web3/eth internal) current-receipt-sleep)
-           (only-in "helpers/mock.rkt" call-with-fields mined sending tx-hash)
+           (only-in "helpers/mock.rkt" call-with-fields method-names mined sending token tx-hash)
            (only-in "util.rkt" anvil-alice anvil-bob check-blames-here))
 
   (define (call-noting-sleeps thunk)
@@ -27,7 +28,6 @@
     (call-noting-sleeps
      (lambda () (call-with-fields wait-for-receipt (list* '#:provider node fields) tx-hash))))
 
-  ;; How often the receipt is asked for when it is there after `seconds` of waiting.
   (define (polls-of seconds wait)
     (define slept 0)
     (define (receipt _params)
@@ -35,9 +35,8 @@
     (define node (mock-provider (hash-set (sending) "eth_getTransactionReceipt" receipt)))
     (parameterize ([current-receipt-sleep (lambda (s) (set! slept (+ slept s)))])
       (wait node))
-    (for/sum ([call (in-list (mock-provider-calls node))]
-              #:when (equal? (car call) "eth_getTransactionReceipt"))
-      1))
+    (count (lambda (method) (equal? method "eth_getTransactionReceipt"))
+           (method-names (mock-provider-calls node))))
 
   (define (polls seconds . fields)
     (polls-of seconds
@@ -52,7 +51,7 @@
   (test-case "W2: an interval given is the time between every two polls"
     (for ([interval (in-list '(0 0.002 0.1 0.2 1/4 1 1.5))])
       (check-equal? (waits '#:interval interval)
-                    (for/list ([_ (in-range 8)]) (exact->inexact interval))
+                    (make-list 8 (exact->inexact interval))
                     (format "~a" interval))))
 
   (test-case "W3: a 12 second block costs fewer than half the requests of web3.py's 0.1 s"
@@ -61,7 +60,6 @@
     (check-equal? (polls 12 '#:interval 4) 4))
 
   (test-case "W4: a send that waits asks as wait-for-receipt does with no interval"
-    (define token "0x5FbDB2315678afecb367f032d93F642f64180aa3")
     (for ([send (in-list (list (lambda (node)
                                  (send-transaction/receipt anvil-alice anvil-bob #:provider node))
                                (lambda (node)

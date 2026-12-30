@@ -20,8 +20,7 @@
   (define init (hex-string->bytes "0x60006000f3"))
   (define access-list (list (list anvil-bob (make-bytes 32 1))))
 
-  ;; The least gas limit of a transaction whose code, if any, uses `run` gas.
-  (define (least to data access-list #:run run #:floor? floor?)
+  (define (least-gas-limit to data access-list #:run run #:floor? floor?)
     (max (+ run (intrinsic-gas data #:creation? (not to) #:access-list access-list))
          (if floor? (floor-gas data) 0)))
 
@@ -38,11 +37,11 @@
                               (if (null? access-list) '() (list '#:access-list access-list)))
                       from to))
 
-  (define (count)
+  (define (alice-nonce)
     (eth-get-transaction-count anvil-alice))
 
   (define (check-never-mined from to data access-list limit)
-    (define before (count))
+    (define before (alice-nonce))
     (define e
       (parameterize ([receipt-timeout 0.2])
         (raised (lambda () (send from to data access-list limit)))))
@@ -51,31 +50,31 @@
     (anvil-mine)
     (when (exn:fail:web3:sent? e)
       (check-false (eth-get-transaction-receipt (exn:fail:web3:sent-tx-hash e)) label))
-    (check-equal? (count) before label))
+    (check-equal? (alice-nonce) before label))
 
-  (define (check-fork #:floor? floor?)
+  (define (check-limits #:floor? floor?)
     (for* ([from (in-list (list anvil-alice alice))]
            [row (in-list cases)])
       (match-define (list to data access-list run) row)
-      (define limit (least to data access-list #:run run #:floor? floor?))
+      (define limit (least-gas-limit to data access-list #:run run #:floor? floor?))
       (check-never-mined from to data access-list (- limit run 1))
       (define receipt (send from to data access-list limit))
       (check-true (receipt-succeeded? receipt))
       (check-equal? (transaction-info-nonce
                      (eth-get-transaction-by-hash (receipt-transaction-hash receipt)))
-                    (sub1 (count)))))
+                    (sub1 (alice-nonce)))))
 
   (cond
     [(not (current-anvil-path))
      (displayln "skipping low gas anvil tests: anvil not found")]
     [else
      (with-anvil ()
-       (test-case "L1: one gas below the least limit is never mined; the least limit is, at its nonce"
-         (check-fork #:floor? #t))
+       (test-case "L1: 1 below intrinsic or floor gas is never mined; the least limit is, at its nonce"
+         (check-limits #:floor? #t))
 
        (test-case "L2: a limit below 21000 is refused at once: the node's own error, nothing sent"
          (for ([from (in-list (list anvil-alice alice))])
-           (define before (count))
+           (define before (alice-nonce))
            (define e (raised-or-value (lambda () (send from nobody #"" '() 20999))))
            (check-pred exn:fail:web3:rpc? e)
            (check-regexp-match #rx"intrinsic gas too low" (exn-message e))
@@ -83,4 +82,4 @@
 
      (with-anvil (#:hardfork "cancun")
        (test-case "L3: on cancun, before EIP-7623's floor, the least limit is the intrinsic gas"
-         (check-fork #:floor? #f)))]))
+         (check-limits #:floor? #f)))]))
