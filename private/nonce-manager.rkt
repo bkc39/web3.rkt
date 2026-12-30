@@ -1,6 +1,6 @@
 #lang racket/base
 
-(require (only-in racket/match match-define)
+(require (only-in racket/match match match-define)
          (only-in "exn.rkt" raise-web3-error)
          (only-in "signer.rkt" gen:signer generic-signer-address write-signer))
 
@@ -12,7 +12,8 @@
          nonce-manager?)
 
 (module* internal #f
-  (provide counted-providers))
+  (provide counted-providers
+           nonces-used-above))
 
 (struct nonce-manager (signer address counts)
   #:property prop:custom-write
@@ -28,11 +29,14 @@
 
 ;; `next` is the first nonce not known to be used, or #f.  The next send has it when `settled?`, and
 ;; otherwise that nonce or a later one.  `highest` is the highest nonce sent, or -1, and a count is
-;; settled only past it.  A count that is held is not settled until its send has its hash.  A state is
-;; replaced whole, so a holder killed at any point has changed it or not; the next send takes a dead
-;; holder's place.
-(struct state (holder next settled? highest))
+;; settled only past it.  `used-above` has the nonces given that got their hash while they were above
+;; `next` or it was #f, in increasing order; `next` goes past them.  A count that is held is not
+;; settled until its send has its hash.  A state is replaced whole, so a holder killed at any point
+;; has changed it or not; the next send takes a dead holder's place.
+(struct state (holder next settled? highest used-above))
 (struct holder (thread released))
+
+(define last-nonce (sub1 (expt 2 64)))
 
 (define (count-provider count)
   (weak-box-value (nonce-count-weak-provider count)))
@@ -40,6 +44,10 @@
 ;; #f where the provider is gone.
 (define (counted-providers manager)
   (map count-provider (unbox (nonce-manager-counts manager))))
+
+(define (nonces-used-above manager)
+  (for/list ([count (in-list (unbox (nonce-manager-counts manager)))])
+    (state-used-above (count-state count))))
 
 (define (count-for! manager provider chain-id)
   (define counts (nonce-manager-counts manager))
@@ -50,7 +58,7 @@
     (cond
       [(findf sought? old)]
       [else
-       (define new (nonce-count (make-weak-box provider) chain-id (box (state #f #f #f -1))))
+       (define new (nonce-count (make-weak-box provider) chain-id (box (state #f #f #f -1 '()))))
        (if (box-cas! counts old (cons new (filter count-provider old))) new (retry))])))
 
 (define (count-state count)
@@ -79,10 +87,11 @@
   (define taking (holder (current-thread) (make-semaphore)))
   (let retry ()
     (define old (count-state count))
-    (match-define (state current next settled? highest) old)
+    (match-define (state current next settled? _ _) old)
     (cond
       [(or (not current) (thread-dead? (holder-thread current)))
-       (if (box-cas! (nonce-count-state-box count) old (state taking next #f highest))
+       (if (box-cas! (nonce-count-state-box count) old
+                     (struct-copy state old [holder taking] [settled? #f]))
            (values next settled?)
            (retry))]
       [(eq? (holder-thread current) (current-thread))
@@ -98,13 +107,30 @@
   (set-count-state! count (struct-copy state old [holder #f]))
   (semaphore-post (holder-released (state-holder old))))
 
-(define (set-next! count next settled?)
-  (set-count-state! count (struct-copy state (count-state count) [next next] [settled? settled?])))
+(define (pass-used nonce used)
+  (match used
+    [(cons lowest higher)
+     #:when (<= lowest nonce)
+     (pass-used (max nonce (add1 lowest)) higher)]
+    [_ (values nonce used)]))
+
+(define (move-to! count nonce known?)
+  (define old (count-state count))
+  (define-values (next used-above) (pass-used nonce (state-used-above old)))
+  (set-count-state! count
+                    (struct-copy state old
+                                 [next next]
+                                 [settled? (and known? (> next (state-highest old)))]
+                                 [used-above used-above]))
+  next)
+
+(define (forget! count)
+  (set-count-state! count
+                    (struct-copy state (count-state count)
+                                 [next #f] [settled? #f] [used-above '()])))
 
 (define (read-next! count next settled? read-count)
-  (define nonce (if settled? next (max (read-count) (or next 0))))
-  (set-next! count nonce #f)
-  nonce)
+  (move-to! count (if settled? next (max (read-count) (or next 0))) #f))
 
 ;; Before it is sent, since a send that is killed or gets no hash may still have reached the node.
 (define (mark-sent! count nonce)
@@ -112,10 +138,14 @@
   (set-count-state! count (struct-copy state old [highest (max nonce (state-highest old))])))
 
 (define (move-past! count nonce known?)
-  (define after (add1 nonce))
-  (if (< after (expt 2 64))
-      (set-next! count after (and known? (> after (state-highest (count-state count)))))
-      (set-next! count #f #f)))
+  (if (< nonce last-nonce)
+      (move-to! count (add1 nonce) known?)
+      (forget! count)))
+
+(define (add-used-above! count nonce)
+  (define old (count-state count))
+  (define used-above (sort (cons nonce (remv nonce (state-used-above old))) <))
+  (set-count-state! count (struct-copy state old [used-above used-above])))
 
 (define (call-with-nonce who manager provider chain-id given read-count send)
   (define count (count-for! manager provider chain-id))
@@ -126,8 +156,9 @@
      (define nonce (or given next))
      (mark-sent! count nonce)
      (begin0 (send nonce)
-             (when (eqv? nonce next)
-               (move-past! count nonce (or settled? (not given))))))))
+             (cond
+               [(eqv? nonce next) (move-past! count nonce (or settled? (not given)))]
+               [(< (or next -1) nonce last-nonce) (add-used-above! count nonce)])))))
 
 (define (next-nonce who manager provider chain-id read-count)
   (define count (count-for! manager provider chain-id))
@@ -137,4 +168,4 @@
 (define (nonce-manager-reset! manager)
   (for ([count (in-list (unbox (nonce-manager-counts manager)))])
     (call-with-count 'nonce-manager-reset! manager count
-                     (lambda (_next _settled?) (set-next! count #f #f)))))
+                     (lambda (_next _settled?) (forget! count)))))
