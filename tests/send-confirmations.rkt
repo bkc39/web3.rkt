@@ -44,9 +44,6 @@
       (last (call-with-values (lambda () (run (list* '#:provider node fields))) list)))
     (simulate at use #:others answers))
 
-  (define (methods w)
-    (method-names (waited-calls w)))
-
   ;; The requests after the send, and those of the wait alone, by method.
   (define (after-send w)
     (define names (methods w))
@@ -92,8 +89,8 @@
                       label))))
 
   (test-case "D2: a wait that ends too soon: exn:fail:web3:sent, its cause what the wait raised"
-    (define shallow (lambda (_t) (chain 105 (included 101))))
-    (define never (lambda (_t) (chain 105 #f)))
+    (define shallow (still 105 (included 101)))
+    (define never (still 105 #f))
     (for* ([row (in-list senders)]
            [case (in-list (list (list shallow '(#:confirmations 9 #:timeout 20) 101)
                                 (list shallow '(#:confirmations "safe") 101)
@@ -114,7 +111,7 @@
   (test-case "D3: with no #:timeout a send waits 120 seconds for its receipt"
     (for ([row (in-list senders)])
       (match-define (list name _signed? run) row)
-      (define w (send (lambda (_t) (chain 100 #f)) run '()))
+      (define w (send (still 100 #f) run '()))
       (check-true (<= 120 (waited-seconds w) 120.01) (format "~a: ~a" name (waited-seconds w)))))
 
   (test-case "D4: a failed transaction is raised once it is deep enough, replayed at its block"

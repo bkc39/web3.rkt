@@ -5,6 +5,7 @@
 
 (module+ test
   (require (only-in racket/list count make-list splitf-at take)
+           (only-in racket/math exact-floor)
            racket/match
            rackunit
            web3
@@ -16,17 +17,13 @@
 
   ;; Blocks of 12 seconds.  The transaction is in block 101, the first one mined during the wait.
   (define (head-at t)
-    (+ 100 (floor (/ t 12))))
+    (+ 100 (exact-floor (/ t 12))))
   (define (steady t)
-    (define head (inexact->exact (head-at t)))
+    (define head (head-at t))
     (chain head (and (>= head 101) (included 101))
            #:safe (- head 40) #:finalized (- head 80)))
-  (define (still head receipt)
-    (lambda (_t) (chain head receipt)))
   (define nothing (still 100 #f))
 
-  (define (methods w)
-    (method-names (waited-calls w)))
   (define (requests w method)
     (count (lambda (name) (equal? name method)) (methods w)))
   (define (block-of w)
@@ -71,7 +68,7 @@
       ("header not found" #f)
       ("indexing" #f)))
 
-  (test-case "C3: the wait goes on while the node is indexing transactions, and raises other errors"
+  (test-case "C3: the wait goes on, up to its limit, while the node is indexing, and raises other errors"
     (for* ([row (in-list errors)]
            [confirmations (in-list '(1 3))])
       (match-define (list message waits?) row)
@@ -82,9 +79,7 @@
         [else
          (check-pred exn:fail:web3:rpc? (waited-result w) message)
          (check-equal? (exn:fail:web3:rpc-rpc-message (waited-result w)) message)
-         (check-equal? (methods w) (list receipt-method))])))
-
-  (test-case "C3: a node that never stops indexing ends the wait as one with no receipt does"
+         (check-equal? (methods w) (list receipt-method))]))
     (check-unconfirmed (simulate-wait (still 100 indexing) '#:timeout 5)
                        (format "no receipt for ~a after 5s" tx-hash) #f))
 
@@ -146,12 +141,12 @@
 
   ;; In block 101 of fork 1 until `out`, in no block until `in`, and then in block `again` of fork 2.
   (define ((reorged #:out out #:in in #:again again) t)
-    (define head (inexact->exact (head-at t)))
-    (chain head (cond
-                  [(< t 12) #f]
-                  [(< t out) (included 101)]
-                  [(< t in) #f]
-                  [else (included again #:fork #\2)])))
+    (chain (head-at t)
+           (cond
+             [(< t 12) #f]
+             [(< t out) (included 101)]
+             [(< t in) #f]
+             [else (included again #:fork #\2)])))
 
   (test-case "C10: a receipt whose block was reorged out is not returned; the next one's depth counts"
     (for ([again (in-list '(101 102 103 105))])
@@ -171,10 +166,11 @@
 
   (test-case "C12: mined again with another outcome: the receipt of the block that stayed is returned"
     (define (at t)
-      (define head (inexact->exact (head-at t)))
-      (chain head (and (>= t 12) (if (< t 20)
-                                     (included 101)
-                                     (included 101 #:fork #\2 #:status "0x0")))))
+      (chain (head-at t)
+             (cond
+               [(< t 12) #f]
+               [(< t 20) (included 101)]
+               [else (included 101 #:fork #\2 #:status "0x0")])))
     (define w (simulate-wait at '#:confirmations 3))
     (check-equal? (fork-of w) #\2)
     (check-false (receipt-succeeded? (waited-result w))))
@@ -204,20 +200,23 @@
                   (cons (cons t (chain head next)) moves))))
       (define settled (chain 500 (included 100 #:fork #\7)))
       (define (at t)
-        (if (> t 400)
-            settled
-            (for/first ([move (in-list moves)] #:when (<= (car move) t)) (cdr move))))
+        (cond
+          [(> t 400) settled]
+          [else
+           (match-define (cons _since state)
+             (findf (match-lambda [(cons since _state) (<= since t)]) moves))
+           state]))
       (define n (add1 (random 6 prng)))
       (define w (simulate-wait at '#:confirmations n '#:timeout #f))
-      (define end (at (waited-seconds w)))
+      (match-define (chain-state head receipt _ _) (at (waited-seconds w)))
       (check-equal? (hash-ref (receipt->jsexpr (waited-result w)) 'blockHash)
-                    (hash-ref (hash-ref end 'receipt) 'blockHash))
-      (check-true (>= (- (hash-ref end 'head) (block-of w) -1) n))))
+                    (hash-ref receipt 'blockHash))
+      (check-true (>= (- head (block-of w) -1) n))))
 
   ;;;; what the wait gives and raises
 
   (test-case "C15: a transaction that failed is returned when it is deep enough, not before"
-    (define (at t) (chain (inexact->exact (head-at t)) (included 100 #:status "0x0")))
+    (define (at t) (chain (head-at t) (included 100 #:status "0x0")))
     (define w (simulate-wait at '#:confirmations 3))
     (check-false (receipt-succeeded? (waited-result w)))
     (check-true (>= (waited-seconds w) 24)))
@@ -232,25 +231,25 @@
        101)))
 
   (test-case "C17: what a node answers wrongly raises exn:fail:web3 under the wait's name"
-    (define (with-answers overrides confirmations)
+    (define (with-answer method answer confirmations)
       (define answers
-        (hash-set* (hash "eth_getTransactionReceipt" (included 101) "eth_blockNumber" "0x6e"
-                         "eth_getBlockByNumber" (hasheq 'number "0x6e"))
-                   (car overrides) (cadr overrides)))
+        (hash-set (hash "eth_getTransactionReceipt" (included 101) "eth_blockNumber" "0x6e"
+                        "eth_getBlockByNumber" (hasheq 'number "0x6e"))
+                  method answer))
       (with-handlers ([exn:fail? exn-message])
         (wait-for-receipt tx-hash #:confirmations confirmations #:provider (mock-provider answers))))
     (for ([row (in-list
-                `((("eth_blockNumber" "zz") 2 "block number from the node: \"zz\"")
-                  (("eth_blockNumber" null) 2 "block number from the node: 'null")
-                  (("eth_getBlockByNumber" "0x5") "safe" "block from the node: \"0x5\"")
-                  (("eth_getBlockByNumber" ,(hasheq 'number 'null)) "safe"
-                                           "block number from the node: 'null")
-                  (("eth_getTransactionReceipt" ,(hash-remove (included 101) 'blockNumber)) 2
-                   "receipt block number from the node: 'null")
-                  (("eth_getTransactionReceipt" ,(hash-set mined 'transactionHash (filled-hash #\c)))
-                   2 ,(format "receipt transaction hash from the node: ~s" (filled-hash #\c)))))])
-      (match-define (list overrides confirmations message) row)
-      (check-equal? (with-answers overrides confirmations)
+                `(("eth_blockNumber" "zz" 2 "block number from the node: \"zz\"")
+                  ("eth_blockNumber" null 2 "block number from the node: 'null")
+                  ("eth_getBlockByNumber" "0x5" "safe" "block from the node: \"0x5\"")
+                  ("eth_getBlockByNumber" ,(hasheq 'number 'null) "safe"
+                                          "block number from the node: 'null")
+                  ("eth_getTransactionReceipt" ,(hash-remove (included 101) 'blockNumber) 2
+                                               "receipt block number from the node: 'null")
+                  ("eth_getTransactionReceipt" ,(hash-set mined 'transactionHash (filled-hash #\c)) 2
+                   ,(format "receipt transaction hash from the node: ~s" (filled-hash #\c)))))])
+      (match-define (list method answer confirmations message) row)
+      (check-equal? (with-answer method answer confirmations)
                     (string-append "wait-for-receipt: malformed " message))))
 
   ;;;; requests and sleeps

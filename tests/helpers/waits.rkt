@@ -7,18 +7,24 @@
          web3
          (only-in (submod web3/eth internal) current-receipt-clock current-receipt-sleep)
          (only-in "../util.rkt" filled-hash)
-         (only-in "mock.rkt" call-with-fields filling mined token tx-hash))
+         (only-in "mock.rkt" call-with-fields filling method-names mined token tx-hash))
 
-(provide (struct-out waited)
+(provide (struct-out chain-state)
+         (struct-out waited)
          call-without-waiting
          chain
          included
          indexing
+         methods
          simulate
-         simulate-wait)
+         simulate-wait
+         still)
 
 ;; What a wait gave or raised, its requests, its sleeps and the seconds it took.
 (struct waited (result calls slept seconds) #:transparent)
+
+(define (methods w)
+  (method-names (waited-calls w)))
 
 (define indexing "transaction indexing is in progress")
 
@@ -32,8 +38,13 @@
 
 ;; A chain at a moment.  `receipt` is a receipt's JSON, #f or the message of a JSON-RPC error, and
 ;; `safe` and `finalized` are block numbers, #f or such a message.
+(struct chain-state (head receipt safe finalized))
+
 (define (chain head receipt #:safe [safe 0] #:finalized [finalized 0])
-  (hash 'head head 'receipt receipt "safe" safe "finalized" finalized))
+  (chain-state head receipt safe finalized))
+
+(define (still head receipt)
+  (lambda (_t) (chain head receipt)))
 
 (define (answer-or-error method v ->json)
   (match v
@@ -42,14 +53,16 @@
     [_ (->json v)]))
 
 (define ((answers-at at now others) method params)
+  (match-define (chain-state head receipt safe finalized) (at (now)))
+  (define (tagged-block number)
+    (answer-or-error method number
+                     (lambda (number) (hasheq 'number (number->hex-string number)))))
   (match* (method params)
     [("eth_getTransactionReceipt" (list hash))
-     (answer-or-error method (hash-ref (at (now)) 'receipt)
-                      (lambda (json) (hash-set json 'transactionHash hash)))]
-    [("eth_blockNumber" '()) (number->hex-string (hash-ref (at (now)) 'head))]
-    [("eth_getBlockByNumber" (list (and tag (or "safe" "finalized")) #f))
-     (answer-or-error method (hash-ref (at (now)) tag)
-                      (lambda (number) (hasheq 'number (number->hex-string number))))]
+     (answer-or-error method receipt (lambda (json) (hash-set json 'transactionHash hash)))]
+    [("eth_blockNumber" '()) (number->hex-string head)]
+    [("eth_getBlockByNumber" (list "safe" #f)) (tagged-block safe)]
+    [("eth_getBlockByNumber" (list "finalized" #f)) (tagged-block finalized)]
     [(_ _)
      (match (hash-ref others method)
        [(? procedure? answer) (answer params)]
@@ -60,35 +73,43 @@
 ;; A sleep ends a little late, as a real one does.
 (define overrun 1e-6)
 
+(struct clock ([seconds #:mutable]))
+
+(define (advance! c . seconds)
+  (set-clock-seconds! c (apply + (clock-seconds c) seconds)))
+
+;; thunk's result, with every wait for a receipt on the clock `c`, and each of its sleeps noted.
+(define (call-with-clock c note-sleep! thunk)
+  (parameterize ([current-receipt-clock (lambda () (* 1000.0 (clock-seconds c)))]
+                 [current-receipt-sleep (lambda (s)
+                                          (note-sleep! s)
+                                          (advance! c s overrun))])
+    (thunk)))
+
 ;; thunk's result, with no wait for a receipt taking any time.
 (define (call-without-waiting thunk)
-  (define seconds 0)
-  (parameterize ([current-receipt-clock (lambda () (* 1000.0 seconds))]
-                 [current-receipt-sleep (lambda (s) (set! seconds (+ seconds s overrun)))])
-    (thunk)))
+  (call-with-clock (clock 0) void thunk))
 
 ;; `use` of a provider whose chain after `t` seconds is (at t).  Each request takes `latency`
 ;; seconds, and the chain is read when it ends.
 (define (simulate at use #:latency [latency 0] #:others [others (filling)])
-  (define seconds 0)
+  (define c (clock 0))
   (define slept '())
   (define requests 0)
-  (define answer (answers-at at (lambda () seconds) others))
+  (define answer (answers-at at (lambda () (clock-seconds c)) others))
   (define node
     (mock-provider
      (lambda (method params)
-       (set! seconds (+ seconds latency))
+       (advance! c latency)
        (set! requests (add1 requests))
        (when (> requests most-requests)
          (error 'simulate "more than ~a requests" most-requests))
        (answer method params))))
   (define result
-    (parameterize ([current-receipt-clock (lambda () (* 1000.0 seconds))]
-                   [current-receipt-sleep (lambda (s)
-                                            (set! slept (cons s slept))
-                                            (set! seconds (+ seconds s overrun)))])
-      (with-handlers ([exn:fail? values]) (use node))))
-  (waited result (mock-provider-calls node) (reverse slept) seconds))
+    (call-with-clock c
+                     (lambda (s) (set! slept (cons s slept)))
+                     (lambda () (with-handlers ([exn:fail? values]) (use node)))))
+  (waited result (mock-provider-calls node) (reverse slept) (clock-seconds c)))
 
 (define (simulate-wait at #:latency [latency 0] . fields)
   (simulate at

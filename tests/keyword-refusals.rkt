@@ -5,8 +5,7 @@
 ;; #:value is refused for a function's mutability.
 
 (module+ test
-  (require (only-in racket/list last take)
-           racket/match
+  (require racket/match
            rackunit
            syntax/parse/define
            web3
@@ -58,7 +57,8 @@
                                     (vault-deploy/fill ,vault-deploy/fill ()
                                                        "the constructor is filled, not sent")))]
                     [keyword (in-list '(#:confirmations #:timeout #:interval))])
-          (append (take row 3) (list keyword (format "~a; ~s is not allowed" (last row) keyword))))))
+          (match-define (list name procedure arguments how) row)
+          (list name procedure arguments keyword (format "~a; ~s is not allowed" how keyword)))))
 
   (define (message name reason)
     (format "~a: ~a" name reason))

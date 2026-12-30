@@ -10,6 +10,7 @@
            web3
            (only-in "cast.rkt" cast-path run-cast)
            (only-in "helpers/accounts.rkt" anvil-keys)
+           (only-in "helpers/mock.rkt" call-with-fields)
            (only-in "util.rkt" anvil-alice anvil-bob raised))
 
   (define alice (local-signer (hex-string->secret-key (first anvil-keys))))
@@ -54,6 +55,7 @@
   ;; Calls `change` once a wait in another thread has asked for the depth of the receipt's block, and
   ;; gives what the wait gave or raised.
   (define (wait-while tx-hash fields change)
+    (match-define (list confirmations timeout) fields)
     (define asked (make-semaphore 0))
     (define node (current-provider))
     (define watched
@@ -67,10 +69,12 @@
     (thread (lambda ()
               (channel-put result
                            (with-handlers ([exn:fail? values])
-                             (keyword-apply wait-for-receipt
-                                            '(#:confirmations #:interval #:provider #:timeout)
-                                            (list (first fields) 0.02 watched (cadr fields))
-                                            (list tx-hash))))))
+                             (call-with-fields wait-for-receipt
+                                               (list '#:confirmations confirmations
+                                                     '#:timeout timeout
+                                                     '#:interval 0.02
+                                                     '#:provider watched)
+                                               tx-hash)))))
     (check-not-false (sync/timeout 10 asked))
     (change)
     (sync/timeout 30 result))

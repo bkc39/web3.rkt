@@ -324,12 +324,13 @@
     (check-equal? (contract-keywords unchecked-send) fills)
     (for ([row (list (list sends contract-send deploy-contract deploy-contract/receipt
                            deploy-contract-instance)
-                     (list fills contract-fill deploy-contract/fill))]
-          #:when #t
-          [procedure (rest row)])
-      (check-equal? (keywords procedure) (first row) (format "~a" procedure))
-      (check-exn (regexp (format "procedure: ~a\n  given keyword: #:data\n" (object-name procedure)))
-                 (lambda () (keyword-apply procedure '(#:data) '(#"") (list token "f()")))))
+                     (list fills contract-fill deploy-contract/fill))])
+      (match-define (list* expected procedures) row)
+      (for ([procedure (in-list procedures)])
+        (check-equal? (keywords procedure) expected (format "~a" procedure))
+        (define refusal (format "procedure: ~a\n  given keyword: #:data\n" (object-name procedure)))
+        (check-exn (regexp refusal)
+                   (lambda () (keyword-apply procedure '(#:data) '(#"") (list token "f()"))))))
     (for ([procedure (list contract-call contract-estimate-gas deploy-contract/estimate-gas)])
       (check-equal? (keywords procedure) calls (format "~a" procedure)))
     (define (sorted kws) (sort kws keyword<?))
@@ -411,8 +412,9 @@
           [else
            (check-false (exn? result) label)
            #f])))
-    (define (wait? row) (memq (second row) waits))
-    ;; every procedure but those that send refuses all three
+    (define (wait? row)
+      (match row
+        [(list _ kw) (memq kw waits)]))
     (check-equal? (remove-duplicates (map first (filter wait? (filter values refused))))
                   '(kinds-v kinds-p kinds-n/call kinds-y/call kinds-n/estimate-gas
                     kinds-y/estimate-gas kinds-m/estimate-gas kinds-deploy/estimate-gas
