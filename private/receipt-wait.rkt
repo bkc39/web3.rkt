@@ -129,7 +129,7 @@
     ;; Asked for after the height: the receipt above may be of a block reorged out before it.
     (match (if (deep-enough? receipt) (ask) receipt)
       [#f
-       (pause seconds #f)
+       (pause (or interval (min seconds longest-receipt-pause)) #f)
        (await-mined (next-pause seconds longest-receipt-pause))]
       [(? deep-enough? confirmed) confirmed]
       [shallow

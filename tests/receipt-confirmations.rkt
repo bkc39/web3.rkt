@@ -266,25 +266,28 @@
     (check-equal? (costs "safe") '(56 0 125))
     (check-equal? (costs "finalized") '(56 0 245)))
 
-  (test-case "C19: without an interval the wait between two looks at the depth doubles up to 4 s"
+  (test-case "C19: without an interval the pause between two polls for the depth doubles up to 4 s"
     (define w (simulate-wait (still 101 (included 101)) '#:confirmations 2 '#:timeout 60))
     (check-equal? (take (waited-slept w) 13)
                   '(0.002 0.004 0.008 0.016 0.032 0.064 0.128 0.256 0.512 1.024 2.048 4.0 4.0)))
 
-  (test-case "C20: after a reorg the wait for the receipt is at most a quarter second again"
+  (test-case "C20: after a reorg the pauses until there is a receipt are at most a quarter second again"
     (define w (simulate-wait (reorged #:out 60 #:in 200 #:again 116)
                              '#:confirmations 9 '#:timeout #f))
     (check-equal? (list (block-of w) (fork-of w)) '(116 #\2))
-    ;; the 25th wait of 4 seconds ends after block 109 is mined, and the look then finds no receipt
+    ;; the 24th pause of 4 seconds ends after block 109 is mined, and the poll then finds no receipt
     (define-values (deep after)
       (splitf-at (memv 4.0 (waited-slept w)) (lambda (s) (= s 4.0))))
-    (check-equal? (length deep) 25)
+    (check-equal? (length deep) 24)
     (check-equal? (car after) 0.25))
 
-  (test-case "C21: an interval given is the time between every two looks, at the receipt or the depth"
-    (for ([interval (in-list '(0.5 1 15))])
-      (define w (simulate-wait steady '#:confirmations 3 '#:interval interval '#:timeout #f))
-      (check-equal? (block-of w) 101)
+  (test-case "C21: an interval given is the pause between every two polls, after a reorg too"
+    (for* ([interval (in-list '(0.5 1 15))]
+           [row (in-list (list (list steady 101)
+                               (list (reorged #:out 20 #:in 100 #:again 108) 108)))])
+      (match-define (list at block) row)
+      (define w (simulate-wait at '#:confirmations 3 '#:interval interval '#:timeout #f))
+      (check-equal? (block-of w) block)
       (check-true (andmap (lambda (s) (= s interval)) (waited-slept w)))))
 
   ;;;; arguments
