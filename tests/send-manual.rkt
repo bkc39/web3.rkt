@@ -110,7 +110,7 @@
                             "@racket[wait-for-receipt] with @racket[tx-hash] and the same "
                             "@racket[#:confirmations] goes on waiting.")
                            (string-append
-                            "a wait there for more than one confirmation ends only when further "
+                            "a wait there for more than one confirmation succeeds only when further "
                             "blocks are mined. @racket[anvil-mine] mines one")))])
       (check-true (string-contains? manual claim) claim))
     (check-false (string-contains? manual "@racket[(wait-for-receipt tx-hash)] goes on waiting"))

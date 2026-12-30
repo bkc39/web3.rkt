@@ -83,8 +83,8 @@ given a @racket[#:timeout], so a longer wait needs one.
 (wait-for-receipt tx-hash #:confirmations "finalized" #:timeout 1800)]
 
 A local anvil mines a block only when a transaction arrives, so a wait there for more than one
-confirmation ends only when further blocks are mined.  @racket[anvil-mine] mines one, and an anvil
-started with @racket[#:args '("--block-time" "1")] mines one every second.
+confirmation succeeds only when further blocks are mined.  @racket[anvil-mine] mines one, and an
+anvil started with @racket[#:args '("--block-time" "1")] mines one every second.
 
 A wait that ends too soon raises @racket[exn:fail:web3:unconfirmed], which holds the receipt if the
 transaction is in a block.  From a send it is the cause of an @racket[exn:fail:web3:sent].  The
