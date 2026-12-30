@@ -7,12 +7,13 @@
   (require (only-in racket/list count make-list splitf-at take)
            (only-in racket/math exact-floor)
            racket/match
+           (only-in racket/string string-contains?)
            rackunit
            web3
            (only-in (submod web3/eth internal) current-receipt-clock)
            "helpers/mock.rkt"
            "helpers/waits.rkt"
-           (only-in "util.rkt" check-blames-here filled-hash seeded))
+           (only-in "util.rkt" check-blames-here filled-hash raised seeded))
 
   (define receipt-method "eth_getTransactionReceipt")
 
@@ -302,4 +303,16 @@
       (check-blames-here (wait-for-receipt tx-hash #:confirmations confirmations #:provider node)))
     (for ([timeout (in-list '(+nan.0 "1" 1+i))])
       (check-blames-here (wait-for-receipt tx-hash #:timeout timeout #:provider node)))
-    (check-equal? (mock-provider-calls node) '())))
+    (check-equal? (mock-provider-calls node) '()))
+
+  (test-case "C24: a refusal shows what the option accepts"
+    (define node (mock-provider (hash)))
+    (for ([row (in-list '((#:confirmations 0 "(or/c exact-positive-integer? \"safe\" \"finalized\")")
+                          (#:timeout "1" "(or/c #f (and/c real? (not/c nan?)))")))])
+      (match-define (list keyword value accepted) row)
+      (define e
+        (raised (lambda ()
+                  (call-with-fields wait-for-receipt (list keyword value '#:provider node) tx-hash))))
+      (check-pred exn:fail:contract? e)
+      (check-true (string-contains? (exn-message e) (string-append "expected: " accepted "\n"))
+                  (exn-message e)))))

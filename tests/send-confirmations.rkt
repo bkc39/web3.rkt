@@ -6,6 +6,7 @@
 (module+ test
   (require (only-in racket/list count drop index-where last range)
            racket/match
+           (only-in racket/string string-contains?)
            rackunit
            web3
            (only-in "canned-node.rkt" within)
@@ -13,7 +14,7 @@
            "helpers/mock.rkt"
            (only-in "helpers/signers.rkt" signer0)
            "helpers/waits.rkt"
-           (only-in "util.rkt" anvil-bob check-blames-here))
+           (only-in "util.rkt" anvil-bob check-blames-here raised))
 
   ;; Each procedure that waits: its label, whether it is given a signer, and a procedure of the
   ;; keywords to pass.
@@ -183,4 +184,22 @@
       (count (lambda (method) (equal? method "eth_blockNumber")) (methods w)))
     (check-true (> heights 1))
     (check-equal? (map transaction-nonce (raw-transactions (waited-calls w)))
-                  (range (add1 heights)))))
+                  (range (add1 heights))))
+
+  (test-case "D9: a send's refusal of an option shows what it accepts, and not the value given"
+    (for* ([row (in-list senders)]
+           [case (in-list '((#:confirmations -41 "an exact integer"
+                                             "(or/c exact-positive-integer? \"safe\" \"finalized\")")
+                            (#:timeout "-41" "a string of 3 characters"
+                                       "(or/c #f (and/c real? (not/c nan?)))")))])
+      (match-define (list name _signed? run) row)
+      (match-define (list keyword value kind accepted) case)
+      (define label (format "~a ~s" name keyword))
+      (define node (mock-provider (hash)))
+      (define e (raised (lambda () (run (list keyword value '#:provider node)))))
+      (check-pred exn:fail:contract? e label)
+      (define message (exn-message e))
+      (check-true (string-contains? message (format "expected: ~a\n  given: ~a\n" accepted kind))
+                  message)
+      (check-false (string-contains? message "-41") message)
+      (check-equal? (mock-provider-calls node) '() label))))

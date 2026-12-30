@@ -26,10 +26,8 @@
 
 (define default-wait-timeout 120)
 
-(define confirmations/c
-  (flat-named-contract 'confirmations/c (or/c exact-positive-integer? "safe" "finalized")))
-(define wait-timeout/c
-  (flat-named-contract 'wait-timeout/c (or/c #f (and/c real? (not/c nan?)))))
+(define confirmations/c (or/c exact-positive-integer? "safe" "finalized"))
+(define wait-timeout/c (or/c #f (and/c real? (not/c nan?))))
 (define wait-interval/c (or/c #f (>=/c 0)))
 
 (begin-for-syntax

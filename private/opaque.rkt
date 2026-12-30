@@ -81,7 +81,7 @@
                             "contract" (contract-name v))]
     [else
      (define c (coerce-flat-contract 'opaque-> v))
-     (opaque-contract (contract-name c) (format "~a" (contract-name c))
+     (opaque-contract (contract-name c) (format "~s" (contract-name c))
                       (flat-contract-predicate c))]))
 
 (define (keyword-contract-name k)
