@@ -310,19 +310,15 @@
 
   ;;;; one table
 
-  (define (keywords procedure)
-    (define-values (_required allowed) (procedure-keywords procedure))
-    allowed)
-
   (define (contract-keywords procedure)
-    (sort (cons '#:from (gas-limit->gas (remq '#:data (keywords procedure)))) keyword<?))
+    (sorted (cons '#:from (gas-limit->gas (remq '#:data (keywords procedure))))))
 
   (define waits '(#:check-replacement? #:confirmations #:interval #:timeout))
 
   (test-case "T6: the keywords are web3/send's, but for #:data, and #:gas for #:gas-limit"
     (define fills (contract-keywords unchecked-fill))
     (define calls (contract-keywords unchecked-call))
-    (define sends (sort (append waits fills) keyword<?))
+    (define sends (sorted (append waits fills)))
     (check-equal? (length fills) 13)
     (check-equal? (contract-keywords unchecked-send) fills)
     (for ([row (list (list sends contract-send deploy-contract deploy-contract/receipt
@@ -336,7 +332,6 @@
                    (lambda () (keyword-apply procedure '(#:data) '(#"") (list token "f()"))))))
     (for ([procedure (list contract-call contract-estimate-gas deploy-contract/estimate-gas)])
       (check-equal? (keywords procedure) calls (format "~a" procedure)))
-    (define (sorted kws) (sort kws keyword<?))
     (check-equal? (sorted (keywords-of 'function 'payable)) sends)
     (check-equal? (sorted (keywords-of 'function 'nonpayable)) (remq '#:value sends))
     (check-equal? (sorted (keywords-of 'deploy 'payable)) sends)

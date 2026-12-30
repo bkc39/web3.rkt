@@ -42,11 +42,13 @@
       (mock-provider
        (pool (info-json (signed))
              "eth_getTransactionReceipt"
-             (lambda (params)
-               (if (equal? params (list (signed-transaction-hash cancel)))
-                   (hash-set mined 'transactionHash (car params))
-                   'null))
-             "eth_getTransactionCount" (lambda (params) (if (equal? (cadr params) "0x1") "0x7" "0x8"))
+             (match-lambda
+               [(list (and hash (== (signed-transaction-hash cancel))))
+                (hash-set mined 'transactionHash hash)]
+               [_ 'null])
+             "eth_getTransactionCount" (match-lambda
+                                         [(list _ "0x1") "0x7"]
+                                         [_ "0x8"])
              "eth_blockNumber" "0x2"
              "eth_getBlockByNumber" (hasheq 'transactions (list (info-json cancel #:in 2)))))))
 

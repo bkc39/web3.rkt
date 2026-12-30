@@ -13,6 +13,7 @@
          failed
          filling
          hex-word
+         keywords
          insufficient-payload
          legacy-block
          legacy-hash
@@ -28,6 +29,7 @@
          reverting
          run-mock
          sending
+         sorted
          token
          tx-hash)
 
@@ -126,6 +128,13 @@
   (define given (apply hasheq fields))
   (define keywords (sort (hash-keys given) keyword<?))
   (keyword-apply procedure keywords (map (lambda (kw) (hash-ref given kw)) keywords) positional))
+
+(define (keywords procedure)
+  (define-values (_required allowed) (procedure-keywords procedure))
+  allowed)
+
+(define (sorted kws)
+  (sort kws keyword<?))
 
 (struct recorder (provider log)
   #:methods gen:provider

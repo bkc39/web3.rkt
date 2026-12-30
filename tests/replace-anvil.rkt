@@ -6,12 +6,13 @@
 
 (module+ test
   (require racket/async-channel
-           (only-in racket/list first)
            racket/match
            (only-in racket/string string-contains?)
            rackunit
            web3
            (only-in "helpers/accounts.rkt" anvil-addresses anvil-keys)
+           (only-in "helpers/mock.rkt" call-with-fields)
+           (only-in "helpers/replacements.rkt" gwei)
            (only-in "util.rkt" alice raised))
 
   (define-contract counter #:file "../examples/contracts/out/Counter.sol/Counter.json")
@@ -20,7 +21,6 @@
   (match-define (list key0 key1 key2 key3 key4 key5 key6 _ ...)
     (map (lambda (hex) (local-signer (hex-string->secret-key hex))) anvil-keys))
   (define bob (list-ref anvil-addresses 9))
-  (define gwei (expt 10 9))
 
   (define (info tx-hash) (eth-get-transaction-by-hash tx-hash))
   (define (nonce-of tx-hash) (transaction-info-nonce (info tx-hash)))
@@ -72,14 +72,7 @@
             [value (in-naturals 1)]
             [nonce (in-naturals)])
         (define old
-          (keyword-apply send-transaction
-                         (if (null? fields) '() (sort (filter keyword? fields) keyword<?))
-                         (match fields
-                           ['() '()]
-                           [(list _ price) (list price)]
-                           [(list _ type _ price) (list price type)])
-                         (list key0 bob)
-                         #:value value))
+          (call-with-fields send-transaction (list* '#:value value fields) key0 bob))
         (define was (info old))
         (define new (modify-transaction old key0))
         (define is (info new))
@@ -164,9 +157,9 @@
 
     (test-case "P7: a replacement from a nonce manager leaves its next nonce"
       (define manager (nonce-manager key6))
-      (define hashes
+      (match-define (list slow _ _)
         (for/list ([value (in-range 3)]) (send-transaction manager bob #:value value)))
-      (define faster (modify-transaction (first hashes) manager))
+      (define faster (modify-transaction slow manager))
       (define next (send-transaction manager bob #:value 4))
       (check-equal? (map nonce-of (list faster next)) '(0 3))
       (define receipt

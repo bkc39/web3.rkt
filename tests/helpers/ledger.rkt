@@ -79,9 +79,9 @@
   (define answers
     (hash-set* others
                "eth_getTransactionCount"
-               (answering (lambda (l params) (count-at l (cadr params))))
+               (answering (match-lambda* [(list l (list _ block)) (count-at l block)]))
                "eth_getTransactionByHash"
-               (answering (lambda (l params) (transaction-at l (car params))))
+               (answering (match-lambda* [(list l (list hash)) (transaction-at l hash)]))
                "eth_getBlockByNumber"
                (match-lambda
                  [(list number #t) (block-at (at (seconds)) (hex-string->number number))]
