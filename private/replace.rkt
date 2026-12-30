@@ -79,9 +79,9 @@
 
 ;;;; fees
 
-;; web3.py's: more than the tenth nodes ask for.
+;; web3.py's: more than the tenth nodes ask for.  An eighth of 0 is no raise.
 (define (raised-fee who fee)
-  (define raised (ceiling (* 9/8 fee)))
+  (define raised (max (add1 fee) (ceiling (* 9/8 fee))))
   (if (< raised (expt 2 256)) raised (raise-node-malformed who "fee of the old transaction" fee)))
 
 (define (order/gas-price-raised who address to order old-price)
