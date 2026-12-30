@@ -264,7 +264,8 @@ enough, replaces the first with it.  One way out is to ask once and count by han
              (lambda ()
                (send-signed-transaction/receipt alice bob #:value (ether->wei 1)
                                                 #:nonce nonce))))
-          (for-each thread-wait (list (pay-with-nonce next) (pay-with-nonce (add1 next))))
+          (for-each thread-wait
+                    (list (pay-with-nonce next) (pay-with-nonce (add1 next))))
           (- (eth-get-transaction-count (signer-address alice)) next)]
 
 If the first of the two is refused, the second waits behind a nonce that nothing uses.
