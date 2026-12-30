@@ -90,31 +90,15 @@
                                          #:rename (["f" g] ["event E" h]))))
                     '(b g g/call g/estimate-gas g/fill h))))
 
-  (struct name-row (solidity racket) #:prefab)
-
-  (define name-rows
-    '(#s(name-row "balanceOf" "balance-of") #s(name-row "totalSupply" "total-supply")
-      #s(name-row "name" "name") #s(name-row "tokenURI" "token-uri")
-      #s(name-row "getURIForToken" "get-uri-for-token") #s(name-row "DOMAIN_SEPARATOR" "domain-separator")
-      #s(name-row "onERC721Received" "on-erc721-received") #s(name-row "ERC20Permit" "erc20-permit")
-      #s(name-row "IPFSHash" "ipfs-hash") #s(name-row "ABCDef" "abc-def") #s(name-row "v2Swap" "v2-swap")
-      #s(name-row "get2X" "get2-x") #s(name-row "uint256Max" "uint256-max") #s(name-row "a1b2" "a1b2")
-      #s(name-row "set_owner" "set-owner") #s(name-row "foo__bar" "foo-bar")
-      #s(name-row "__ERC20_init" "erc20-init") #s(name-row "name_" "name")
-      #s(name-row "balanceOf$" "balance-of$") #s(name-row "A" "a")))
-
   (test-case "Solidity names become kebab-case Racket names"
-    (for ([row (in-list name-rows)])
-      (match-define (struct* name-row ([solidity s] [racket r])) row)
-      (check-equal? (abi-name->symbol s) (string->symbol r) s))
+    (define rows (remove '("name_" name) solidity-names))
     (define ns (fresh-namespace))
-    (eval `(define-contract nm ,@(for/list ([row (in-list name-rows)]
-                                            #:unless (equal? (name-row-solidity row) "name_"))
-                                   (format "function ~a()" (name-row-solidity row))))
+    (eval `(define-contract nm ,@(for/list ([row (in-list rows)])
+                                   (format "function ~a()" (first row))))
           ns)
-    (for ([row (in-list name-rows)]
-          #:unless (equal? (name-row-solidity row) "name_"))
-      (check-pred procedure? (eval (string->symbol (string-append "nm-" (name-row-racket row))) ns)))
+    (for ([row (in-list rows)])
+      (match-define (list solidity racket) row)
+      (check-pred procedure? (eval (string->symbol (format "nm-~a" racket)) ns) solidity))
     (eval '(define-contract nm2 "function name_()") ns)
     (check-pred procedure? (eval 'nm2-name ns))
     (define prng (seeded 6 0 0 0 1 9))

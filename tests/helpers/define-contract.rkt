@@ -13,7 +13,16 @@
          expand-text
          fresh-namespace
          module-exports
+         solidity-names
          syntax-error-of)
+
+(define solidity-names
+  '(("balanceOf" balance-of) ("totalSupply" total-supply) ("name" name) ("tokenURI" token-uri)
+    ("getURIForToken" get-uri-for-token) ("DOMAIN_SEPARATOR" domain-separator)
+    ("onERC721Received" on-erc721-received) ("ERC20Permit" erc20-permit) ("IPFSHash" ipfs-hash)
+    ("ABCDef" abc-def) ("v2Swap" v2-swap) ("get2X" get2-x) ("uint256Max" uint256-max)
+    ("a1b2" a1b2) ("set_owner" set-owner) ("foo__bar" foo-bar) ("__ERC20_init" erc20-init)
+    ("name_" name) ("balanceOf$" balance-of$) ("A" a) ("$" $)))
 
 (define-namespace-anchor anchor)
 
