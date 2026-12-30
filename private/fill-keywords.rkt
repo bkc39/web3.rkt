@@ -83,8 +83,8 @@
     (define (order-ref fields kw)
       (case kw
         [(key.kw) (accessor fields)] ...))
-    (define (order-set fields kw value)
-      (new-order (if (eq? kw 'key.kw) value (accessor fields)) ...))
+    (define (order-set fields (~@ key.kw [key.field (accessor fields)]) ...)
+      (new-order key.field ...))
     (define (order->hash fields)
       (for/hasheq ([name (in-list '(sent.field ...))]
                    [value (in-list (list (sent-accessor fields) ...))]

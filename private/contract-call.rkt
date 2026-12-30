@@ -45,7 +45,7 @@
                             (current-continuation-marks)))))
 
 (define (order-with-data options data)
-  (fill-order-set (contract-options->order options) '#:data data))
+  (fill-order-set (contract-options->order options) #:data data))
 
 (define (call-function who address signature args options)
   (define sig (result-signature/who who signature))
