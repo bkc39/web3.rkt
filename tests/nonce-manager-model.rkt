@@ -312,4 +312,13 @@
     (send manager right)
     (send manager left #:nonce 7)
     (send-all manager right '(#f #f #f))
-    (check-equal? (sent-nonces right) '(5 6 7 8))))
+    (check-equal? (sent-nonces right) '(5 6 7 8)))
+
+  (test-case "P18: a node's count that jumps past a run of nonces given and into the next passes both"
+    (define count (box 5))
+    (define p (node #:count count))
+    (define manager (nonce-manager signer0))
+    (send-all manager p '(7 8 12 13 14))
+    (set-box! count 13)
+    (send manager p)
+    (check-equal? (sent-nonces p) '(7 8 12 13 14 15))))

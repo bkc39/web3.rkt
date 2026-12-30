@@ -4,8 +4,7 @@
 ;; a continuation jump and entered again.
 
 (module+ test
-  (require (only-in racket/generator generator yield)
-           (only-in racket/list range)
+  (require (only-in racket/list range)
            racket/match
            rackunit
            web3
@@ -243,21 +242,33 @@
     (kill-thread holder)
     (check-equal? (taken-by p) '(2 1)))
 
+  (define left-tag (make-continuation-prompt-tag 'left))
+
+  ;; Leaves the `left-at` that is running, for `point`.
+  (define (leave point)
+    (call-with-composable-continuation
+     (lambda (enter-again) (abort-current-continuation left-tag point enter-again))
+     left-tag))
+
   ;; Leaves the send while it signs a transaction of value 9.
   (struct yielding-signer ()
     #:methods gen:signer
     [(define (signer-address _) anvil-alice)
      (define (signer-sign-transaction _ tx)
        (when (= (transaction-value tx) 9)
-         (yield 'signing))
+         (leave 'signing))
        (sign-transaction key0 tx))])
 
-  ;; Runs `thunk` until it is left at `point`, and gives a procedure that enters it again and gives
-  ;; its outcome.
+  ;; Runs `thunk` until it is left at `point`, and gives a procedure that enters it again there, each
+  ;; time it is called, and gives its outcome.
   (define (left-at point thunk)
-    (define enter-again (generator () (outcome thunk)))
-    (check-equal? (enter-again) point)
-    enter-again)
+    (define (enter proc)
+      (call-with-continuation-prompt proc left-tag values))
+    (define-values (left enter-again) (enter (lambda () (values (outcome thunk) #f))))
+    (check-equal? left point)
+    (lambda ()
+      (define-values (result _) (enter enter-again))
+      result))
 
   (define (left-send manager p)
     (left-at 'signing (lambda () (send manager p #:value 9))))
@@ -347,7 +358,7 @@
     (node (hash "eth_sendRawTransaction"
                 (lambda (params)
                   (set-box! pending (add1 (unbox pending)))
-                  (yield 'sent)
+                  (leave 'sent)
                   (raw-answer params)))
           #:count pending))
 
@@ -393,7 +404,7 @@
     (define p
       (node (hash "eth_getTransactionCount"
                   (lambda (_params)
-                    (when (unbox leaving?) (yield 'reading))
+                    (when (unbox leaving?) (leave 'reading))
                     "0x5"))))
     (define manager (nonce-manager signer0))
     (for ([(who read-nonce)
@@ -447,4 +458,23 @@
     (match-define (list while-signing at-node (== start)) (unbox left))
     (match-define (list tx) (raw-transactions (mock-provider-calls p)))
     (check-sent-not-entered (enter at-node) 'send-transaction tx)
-    (check-not-entered (enter while-signing))))
+    (check-not-entered (enter while-signing)))
+
+  ;; Checks what entering a send again gives, twice in this thread and then in another.
+  (define (check-each-entry enter-again check-entry)
+    (for ([_ (in-range 2)]) (check-entry (enter-again)))
+    (define elsewhere (box #f))
+    (await-all (list (thread (lambda () (set-box! elsewhere (enter-again))))))
+    (check-entry (unbox elsewhere)))
+
+  (test-case "T22: a send left while signing is refused each time it is entered again, in any thread"
+    (define p (make-in-order-node))
+    (check-each-entry (left-send (nonce-manager (yielding-signer)) p) check-not-entered)
+    (check-equal? (times-asked "eth_sendRawTransaction" (methods-asked p)) 0))
+
+  (test-case "T23: a send left after the handing over raises with its hash at each entry, in any thread"
+    (define p (yielding-node))
+    (define enter-again (left-at 'sent (lambda () (send (nonce-manager signer0) p))))
+    (match-define (list tx) (raw-transactions (mock-provider-calls p)))
+    (check-each-entry enter-again (lambda (e) (check-sent-not-entered e 'send-transaction tx)))
+    (check-equal? (sent-nonces p) '(0))))
