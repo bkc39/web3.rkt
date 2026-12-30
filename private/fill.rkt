@@ -302,15 +302,16 @@
     (fill-all-but-nonce who manager to order margin #:ask-nonce void))
   (call-with-nonce who manager provider chain-id (fill-order-nonce order)
                    (pending-nonce-reader who address provider)
-                   (lambda (nonce) (send address (make-tx nonce)))))
+                   (lambda (nonce refuse-as!) (send address (make-tx nonce) refuse-as!))))
 
-;; A manager's next send waits until `send` returns.
+;; A manager's next send waits until `send` returns.  `send` gets the sender, the transaction and
+;; `call-with-nonce`'s `refuse-as!`: without a manager no send is refused.
 (define (call-with-filled who signer to order margin send)
   (cond
     [(nonce-manager? signer) (fill-managed who signer to order margin send)]
     [else
      (define-values (address tx) (fill who signer to order margin))
-     (send address tx)]))
+     (send address tx void)]))
 
 (define/sending (fill-transaction who from to order margin)
   (define-values (_address tx) (fill who from to order margin))

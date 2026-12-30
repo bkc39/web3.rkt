@@ -1,7 +1,7 @@
 #lang racket/base
 
 (require (only-in racket/match match match-define)
-         (only-in "exn.rkt" raise-web3-error)
+         (only-in "exn.rkt" exn:fail:web3 raise-web3-error)
          (only-in "signer.rkt" gen:signer generic-signer-address write-signer))
 
 (provide call-with-nonce
@@ -68,12 +68,11 @@
 (define (set-count-state! count new)
   (set-box! (nonce-count-state-box count) new))
 
-(define (call-with-count who manager count proc)
+(define (call-with-count who manager count refuse proc)
   (define breaks? (break-enabled))
   (define entered? #f)
   (define (enter)
-    (when entered?
-      (raise-web3-error who "a send from ~a cannot be entered again" (nonce-manager-address manager)))
+    (when entered? (refuse))
     (set! entered? #t))
   (parameterize-break #f
     (define-values (next settled?) (hold! who manager count breaks?))
@@ -147,25 +146,37 @@
   (define used-above (sort (cons nonce (remv nonce (state-used-above old))) <))
   (set-count-state! count (struct-copy state old [used-above used-above])))
 
+;; `send` gets its nonce and `refuse-as!`: once that is called with an `->exn`, the send entered again
+;; raises what `->exn` makes of the refusal.
 (define (call-with-nonce who manager provider chain-id given read-count send)
   (define count (count-for! manager provider chain-id))
+  (define ->refusal values)
+  (define (refuse-as! ->exn)
+    (set! ->refusal ->exn))
+  (define (refuse)
+    (raise (->refusal (exn:fail:web3 (format "~a: a send from ~a cannot be entered again"
+                                             who (nonce-manager-address manager))
+                                     (current-continuation-marks)))))
   (call-with-count
-   who manager count
+   who manager count refuse
    (lambda (stored settled?)
      (define next (if given stored (read-next! count stored settled? read-count)))
      (define nonce (or given next))
      (mark-sent! count nonce)
-     (begin0 (send nonce)
+     (begin0 (send nonce refuse-as!)
              (cond
                [(eqv? nonce next) (move-past! count nonce (or settled? (not given)))]
                [(< (or next -1) nonce last-nonce) (add-used-above! count nonce)])))))
 
 (define (next-nonce who manager provider chain-id read-count)
   (define count (count-for! manager provider chain-id))
-  (call-with-count who manager count
+  (define (refuse)
+    (raise-web3-error who "the nonce of ~a was being read, and cannot be entered again"
+                      (nonce-manager-address manager)))
+  (call-with-count who manager count refuse
                    (lambda (next settled?) (read-next! count next settled? read-count))))
 
 (define (nonce-manager-reset! manager)
   (for ([count (in-list (unbox (nonce-manager-counts manager)))])
-    (call-with-count 'nonce-manager-reset! manager count
+    (call-with-count 'nonce-manager-reset! manager count void
                      (lambda (_next _settled?) (forget! count)))))

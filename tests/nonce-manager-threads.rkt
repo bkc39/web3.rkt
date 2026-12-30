@@ -1,6 +1,7 @@
 #lang racket/base
 
-;; Sends at once from a nonce manager, and sends killed, broken or refused among them.
+;; Sends at once from a nonce manager, sends killed, broken or refused among them, and sends left by
+;; a continuation jump and entered again.
 
 (module+ test
   (require (only-in racket/generator generator yield)
@@ -9,6 +10,8 @@
            rackunit
            web3
            (only-in "canned-node.rkt" breakable-thread within)
+           (only-in "helpers/entry-points.rkt"
+                    contract-entries contract-entry-kind contract-entry-run contract-entry-who)
            (only-in "helpers/mock.rkt" outcome raw-answer raw-transactions)
            "helpers/nonces.rkt"
            (only-in "helpers/signers.rkt" key0 signer0)
@@ -249,16 +252,35 @@
          (yield 'signing))
        (sign-transaction key0 tx))])
 
-  ;; A send that has been left: a procedure that enters it again and gives its outcome.
+  ;; Runs `thunk` until it is left at `point`, and gives a procedure that enters it again and gives
+  ;; its outcome.
+  (define (left-at point thunk)
+    (define enter-again (generator () (outcome thunk)))
+    (check-equal? (enter-again) point)
+    enter-again)
+
   (define (left-send manager p)
-    (define send-left (generator () (outcome (lambda () (send manager p #:value 9)))))
-    (check-equal? (send-left) 'signing)
-    send-left)
+    (left-at 'signing (lambda () (send manager p #:value 9))))
+
+  (define (refusal who)
+    (format "~a: a send from ~a cannot be entered again" who anvil-alice))
 
   (define (check-not-entered e)
     (check-pred exn:fail:web3? e)
-    (check-equal? (exn-message e)
-                  (format "send-transaction: a send from ~a cannot be entered again" anvil-alice)))
+    (check-false (exn:fail:web3:sent? e))
+    (check-equal? (exn-message e) (refusal 'send-transaction)))
+
+  ;; `tx` is the transaction that the send handed over.
+  (define (check-sent-not-entered e who tx)
+    (check-pred exn:fail:web3:sent? e)
+    (match-define (exn:fail:web3:sent message _ tx-hash stx cause) e)
+    (check-equal? (signed-transaction-transaction stx) tx)
+    (check-equal? tx-hash (signed-transaction-hash stx))
+    (check-equal? message
+                  (format "~a: sent transaction ~a, outcome unknown: ~a" who tx-hash (refusal who)))
+    (check-false (exn:fail:web3:sent? cause))
+    (check-pred exn:fail:web3? cause)
+    (check-equal? (exn-message cause) (refusal who)))
 
   (test-case "T13: a send left by a continuation jump and entered again raises, and sends nothing"
     (define p (make-in-order-node))
@@ -318,4 +340,111 @@
     (for ([breaks? (in-list '(#f #t))])
       (set-box! seen '())
       (parameterize-break breaks? (send (nonce-manager signer0) p))
-      (check-equal? (unbox seen) (list breaks? breaks?)))))
+      (check-equal? (unbox seen) (list breaks? breaks?))))
+
+  ;; Leaves a send once its node has taken the transaction.
+  (define (yielding-node [pending (box 0)])
+    (node (hash "eth_sendRawTransaction"
+                (lambda (params)
+                  (set-box! pending (add1 (unbox pending)))
+                  (yield 'sent)
+                  (raw-answer params)))
+          #:count pending))
+
+  (test-case "T17: a send left once its node has the transaction and entered again has its hash"
+    (define p (yielding-node))
+    (define manager (nonce-manager signer0))
+    (define (send-left)
+      (left-at 'sent (lambda () (send manager p))))
+    (define enter-first (send-left))
+    (define enter-second (send-left))
+    (check-equal? (sent-nonces p) '(0 1))
+    (match-define (list first-tx second-tx) (raw-transactions (mock-provider-calls p)))
+    (check-sent-not-entered (enter-second) 'send-transaction second-tx)
+    (check-sent-not-entered (enter-first) 'send-transaction first-tx)
+    (send-left)
+    (check-equal? (sent-nonces p) '(0 1 2)))
+
+  (test-case "T18: every procedure that sends from a manager raises that when entered again"
+    (define senders
+      (append (for/list ([procedure (list send-signed-transaction send-signed-transaction/receipt
+                                          send-transaction send-transaction/receipt)])
+                (cons (object-name procedure)
+                      (lambda (manager p) (procedure manager anvil-bob #:provider p))))
+              (for/list ([entry (in-list contract-entries)]
+                         #:when (memq (contract-entry-kind entry) '(send deploy)))
+                (cons (contract-entry-who entry)
+                      (lambda (manager p) ((contract-entry-run entry) manager `(#:provider ,p)))))))
+    (for ([sender (in-list senders)])
+      (match-define (cons who send!) sender)
+      (define p (yielding-node))
+      (define result ((left-at 'sent (lambda () (send! (nonce-manager signer0) p)))))
+      (match-define (list tx) (raw-transactions (mock-provider-calls p)))
+      (check-sent-not-entered result who tx)))
+
+  (test-case "T19: without a manager a send left at the node and entered again goes on"
+    (define p (yielding-node))
+    (define enter-again (left-at 'sent (lambda () (send signer0 p))))
+    (check-pred string? (enter-again))
+    (check-equal? (sent-nonces p) '(0)))
+
+  (test-case "T20: a look or a fill left and entered again is refused, and not as a send"
+    (define leaving? (box #f))
+    (define p
+      (node (hash "eth_getTransactionCount"
+                  (lambda (_params)
+                    (when (unbox leaving?) (yield 'reading))
+                    "0x5"))))
+    (define manager (nonce-manager signer0))
+    (for ([(who read-nonce)
+           (in-hash (hash 'nonce-manager-nonce
+                          (lambda () (nonce-manager-nonce manager #:provider p))
+                          'fill-transaction
+                          (lambda () (fill-transaction manager anvil-bob #:provider p))))])
+      (set-box! leaving? #t)
+      (define enter-again (left-at 'reading read-nonce))
+      (set-box! leaving? #f)
+      (define e (enter-again))
+      (check-pred exn:fail:web3? e)
+      (check-equal? (exn-message e)
+                    (format "~a: the nonce of ~a was being read, and cannot be entered again"
+                            who anvil-alice))
+      (check-equal? (nonce-manager-nonce manager #:provider p) 5)))
+
+  ;; The send is left where it asks for the chain id, and entered twice from there: the first time it
+  ;; is left at the node, and the second while it signs.
+  (test-case "T21: a send left while signing was not sent, though one from the same continuation was"
+    (define tag (make-continuation-prompt-tag))
+    (define left (box '()))
+    (define leaving (box '("eth_chainId" "eth_sendRawTransaction" signing)))
+    (define (leave-at point)
+      (match (unbox leaving)
+        [(cons (== point) later)
+         (set-box! leaving later)
+         (call-with-composable-continuation
+          (lambda (k)
+            (set-box! left (cons k (unbox left)))
+            (abort-current-continuation tag void))
+          tag)]
+        [_ (void)]))
+    (define (enter k)
+      (call-with-continuation-prompt k tag))
+    (struct leaving-signer ()
+      #:methods gen:signer
+      [(define (signer-address _) anvil-alice)
+       (define (signer-sign-transaction _ tx)
+         (leave-at 'signing)
+         (sign-transaction key0 tx))])
+    (define p
+      (node (hash "eth_chainId" (lambda (_params) (leave-at "eth_chainId") "0x7a69")
+                  "eth_sendRawTransaction"
+                  (lambda (params) (leave-at "eth_sendRawTransaction") (raw-answer params)))))
+    (define manager (nonce-manager (leaving-signer)))
+    (enter (lambda () (outcome (lambda () (send manager p)))))
+    (match-define (list start) (unbox left))
+    (enter start)
+    (enter start)
+    (match-define (list while-signing at-node (== start)) (unbox left))
+    (match-define (list tx) (raw-transactions (mock-provider-calls p)))
+    (check-sent-not-entered (enter at-node) 'send-transaction tx)
+    (check-not-entered (enter while-signing))))

@@ -94,20 +94,22 @@
 
 (define (send-raw who signer to order margin)
   (call-with-filled who signer to order margin
-                    (lambda (address tx) (send-filled who signer address tx order))))
+                    (lambda (address tx refuse-as!)
+                      (send-filled who signer address tx order refuse-as!))))
 
-(define (send-filled who signer address tx order)
+(define (send-filled who signer address tx order refuse-as!)
   (define provider (fill-order-provider order))
   (define stx (signed-for who signer tx address provider))
   (define tx-hash (signed-transaction-hash stx))
   (define raw (bytes->hex-string (signed-transaction->bytes stx)))
+  (define ->sent (sent-transaction who tx-hash stx))
+  (define (hand-over)
+    (refuse-as! ->sent)
+    (rpc-call "eth_sendRawTransaction" (list raw) #:provider provider))
   (define answer
     (call-raising-reverts
      (fill-order-errors order)
-     (lambda ()
-       (call-sending (sent-transaction who tx-hash stx) provider "eth_sendRawTransaction"
-                     (lambda ()
-                       (rpc-call "eth_sendRawTransaction" (list raw) #:provider provider))))))
+     (lambda () (call-sending ->sent provider "eth_sendRawTransaction" hand-over))))
   (if (and (string? answer) (string=? (string-downcase answer) tx-hash))
       stx
       (raise (sent-answer who tx-hash stx answer))))
