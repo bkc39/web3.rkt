@@ -5,7 +5,7 @@
 ;; is simulated, so nothing sleeps.
 
 (module+ test
-  (require (only-in racket/list count first last make-list range)
+  (require (only-in racket/list count last make-list range)
            (only-in racket/math exact-floor)
            racket/match
            rackunit
@@ -112,11 +112,10 @@
     (check-equal? (requests of-send receipts) 55)
     (check-equal? (requests of-send counts) 3)
     (check-equal? (length (wait-methods of-send)) 58)
-    ;; the count is the sender's, in the latest block
     (check-equal? (params-of (waited-calls of-send) counts)
                   (make-list 3 (list anvil-alice "latest"))))
 
-  (test-case "W3: a wait whose first look finds the receipt asks nothing else"
+  (test-case "W3: a wait whose first poll finds the receipt asks nothing else"
     (for ([wait (in-list both-waits)])
       (define w (simulate-ledger (mining own 100) (wait checking)))
       (check-pred receipt? (waited-result w))
@@ -184,9 +183,9 @@
        (for*/list ([row (in-list `((send-transaction/receipt ,send-transaction/receipt ,both)
                                    (send-signed-transaction/receipt ,send-signed-transaction/receipt
                                                                     (,signer0))))]
-                   [from (in-list (caddr row))])
-         (list (car row) from (lambda (from fields)
-                                (call-with-fields (cadr row) fields from anvil-bob))))))
+                   #:do [(match-define (list who procedure senders) row)]
+                   [from (in-list senders)])
+         (list who from (lambda (from fields) (call-with-fields procedure fields from anvil-bob))))))
     (for ([row (in-list sends)])
       (match-define (list who from run) row)
       (define label (format "~a from ~a" who from))
@@ -196,8 +195,7 @@
                            (run from (list* '#:provider node '#:nonce first-nonce checking)))))
       (define tx-hash
         (match (params-of (waited-calls w) "eth_sendRawTransaction")
-          [(list (list raw))
-           (signed-transaction-hash (bytes->signed-transaction (hex-string->bytes raw)))]
+          [(list (list raw)) (raw->hash raw)]
           [_ own-hash]))
       (check-replaced w 'replaced spent label #:who who #:of tx-hash)))
 
@@ -209,7 +207,7 @@
       (define head 100)
       (define number (- head depth))
       (define (at t)
-        ;; the pool forgets a transaction that is replaced only after the first look
+        ;; the pool forgets a transaction that is replaced only after the first poll
         (if (< t 1)
             (ledger (sub1 number) '() (list own) '())
             (ledger head (list (mined-in number faster #\1)) '() '())))
@@ -377,7 +375,8 @@
           (define stx (pick prng (list* #f #f own own others)))
           (list from (and stx (mined-in (+ 100 (exact-floor (/ from slot))) stx fork)))))
       (define (at t)
-        (match-define (list _ mined) (last (filter (lambda (s) (<= (first s) t)) stretches)))
+        (match-define (list _ mined)
+          (last (filter (match-lambda [(list from _) (<= from t)]) stretches)))
         (ledger (+ 100 (exact-floor (/ t slot))) (if mined (list mined) '()) (list own) '()))
       (define (settled-at t)
         (match-define (ledger head mined _ _) (at t))
@@ -404,11 +403,28 @@
          (check-equal? given (hash-at end) label)
          (check-equal? (receipt? (waited-result w)) (equal? given own-hash) label)]
         [else (check-true (<= timeout end (+ timeout 0.01)) label)])
-      ;; true for as long as it takes to look, it would have been given
+      ;; true for as long as it takes to poll, it would have been given
       (for ([t (in-range 0 (floor end))])
         (check-false (for/and ([u (in-range t (+ t late) 0.5)])
                        (and (< (+ t late) end) (hash-at u) (equal? (hash-at u) (hash-at t))))
                      (format "~a, true from ~a and given at ~a" label t end)))))
+
+  ;;;; contracts
+
+  (test-case "W19: the option is a boolean, and a send that does not wait does not take it"
+    (define node (mock-provider (hash)))
+    (for ([value (in-list '(1 "yes" latest))])
+      (check-blames-here (wait-for-receipt own-hash #:check-replacement? value #:provider node))
+      (check-blames-here (send-transaction/receipt signer0 anvil-bob #:check-replacement? value
+                                                   #:provider node)))
+    (for ([procedure (in-list (list send-transaction send-signed-transaction fill-transaction))])
+      (define-values (result calls)
+        (run-mock (hash) (lambda ()
+                           (keyword-apply procedure '(#:check-replacement?) '(#t)
+                                          (list signer0 anvil-bob)))))
+      (check-pred exn:fail:contract? result)
+      (check-equal? calls '()))
+    (check-equal? (mock-provider-calls node) '()))
 
   ;;;; what stays as it was
 
@@ -454,20 +470,21 @@
       (define crowded
         (mock-provider
          (lambda (method params)
-           (when (and (equal? method counts) (equal? (last params) "latest"))
-             (within 10 (lambda ()
-                          (send-transaction manager anvil-bob #:nonce #f #:gas-limit 21000
-                                            #:provider crowded))))
+           (match* (method params)
+             [((== counts) (list _ "latest"))
+              (within 10 (lambda ()
+                           (send-transaction manager anvil-bob #:nonce #f #:gas-limit 21000
+                                             #:provider crowded)))]
+             [(_ _) (void)])
            (rpc-call method params #:provider node))))
       (call-with-fields send-transaction/receipt (list* '#:provider crowded checking)
                         manager anvil-bob))
     (define pending-count (number->hex-string first-nonce))
     (define w
       (simulate-ledger (mining own 101) use
-                       receipts (lambda (t params _usual)
-                                  (if (< t 12)
-                                      'null
-                                      (hash-set (included 101) 'transactionHash (first params))))
+                       receipts (match-lambda**
+                                 [(t _ _) #:when (< t 12) 'null]
+                                 [(_ (list hash) _) (hash-set (included 101) 'transactionHash hash)])
                        counts (lambda (_t _params _usual) pending-count)))
     (check-pred receipt? (waited-result w))
     (check-equal? (map transaction-nonce (raw-transactions (waited-calls w)))
@@ -495,19 +512,26 @@
       (check-pred exn:fail:web3? e)
       (check-regexp-match #rx"^wait-for-receipt: malformed block from the node" (exn-message e))))
 
-  ;;;; contracts
+  ;;;; a block tag
 
-  (test-case "W19: the option is a boolean, and a send that does not wait does not take it"
-    (define node (mock-provider (hash)))
-    (for ([value (in-list '(1 "yes" latest))])
-      (check-blames-here (wait-for-receipt own-hash #:check-replacement? value #:provider node))
-      (check-blames-here (send-transaction/receipt signer0 anvil-bob #:check-replacement? value
-                                                   #:provider node)))
-    (for ([procedure (in-list (list send-transaction send-signed-transaction fill-transaction))])
-      (define-values (result calls)
-        (run-mock (hash) (lambda ()
-                           (keyword-apply procedure '(#:check-replacement?) '(#t)
-                                          (list signer0 anvil-bob)))))
-      (check-pred exn:fail:contract? result)
-      (check-equal? calls '()))
-    (check-equal? (mock-provider-calls node) '())))
+  (test-case "W23: with \"safe\" or \"finalized\" the replacement is raised once the tag is at its block"
+    ;; the cancel is in block 101 after 12 seconds, and the tag is there after `reached`, or never
+    (define ((tagged tag reached) t params usual)
+      (match params
+        [(list (== tag) #f)
+         (hasheq 'number (number->hex-string (if (and reached (>= t reached)) 101 100)))]
+        [_ (usual)]))
+    (define (run wait tag reached . fields)
+      (simulate-ledger (mining cancel 101) (wait (list* '#:confirmations tag (append fields checking)))
+                       blocks (tagged tag reached)))
+    (for* ([wait (in-list both-waits)]
+           [tag (in-list '("safe" "finalized"))])
+      (define w (run wait tag 60))
+      (check-pred exn:fail:web3:replaced? (waited-result w) tag)
+      (check-true (<= 60 (waited-seconds w) 64.3) (format "~a at ~a" tag (waited-seconds w))))
+    (define never (run wait-by-hash "finalized" #f '#:timeout 100))
+    (check-pred exn:fail:web3:unconfirmed? (waited-result never))
+    (check-equal? (exn-message (waited-result never))
+                  (format (string-append "wait-for-receipt: no receipt for ~a; with its nonce, ~a is in "
+                                         "block 101, which is not finalized after 100s")
+                          own-hash (signed-transaction-hash cancel)))))
