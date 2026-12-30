@@ -334,6 +334,26 @@
     (check-equal? (sent-nonces p) '(5))
     (check-malformed (node (hash "eth_chainId" "0x10000000000000000")) "chain id"))
 
+  (test-case "G11: after a nonce given that is not the next, or is refused, the count is read again"
+    (define count (box 4))
+    (define refusing? (box #f))
+    (define p
+      (node (hash "eth_sendRawTransaction"
+                  (lambda (params)
+                    (if (unbox refusing?) ((refuse "nonce too low") params) (raw-answer params))))
+            #:count count))
+    (define manager (nonce-manager signer0))
+    (send manager p)
+    (send manager p #:nonce 9)
+    (send manager p)
+    (check-equal? (list (sent-nonces p) (count-requests p)) '((4 9 5) 2))
+    (set-box! refusing? #t)
+    (check-exn exn:fail:web3:rpc? (lambda () (send manager p #:nonce 6)))
+    (set-box! refusing? #f)
+    (set-box! count 7)
+    (send manager p)
+    (check-equal? (list (sent-nonces p) (count-requests p)) '((4 9 5 6 7) 3)))
+
   ;;;; a send that fails
 
   ;; Each fails the second send, whose nonce is 5; `raises` is what it raises.
