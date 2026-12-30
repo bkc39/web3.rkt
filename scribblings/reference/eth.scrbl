@@ -327,8 +327,7 @@ The logs matching @racket[filter], a hash table with keys such as
          receipt?]{
 Asks for the receipt of @racket[tx-hash] every @racket[interval] seconds until the node has it.
 With @racket[#f] the first wait is 2 milliseconds and each is twice the one before, up to a quarter
-second: a node that mines at once is asked a few times, and one whose block takes 12 seconds about
-55 times.  The sends that wait for a receipt wait like that.
+second.  The sends that wait for a receipt poll the same way.
 Raises @racket[exn:fail:web3] if no receipt appears within
 @racket[timeout] seconds, or if the receipt is not @racket[tx-hash]'s.
 Its last poll is a read like any other, so its retries may run past @racket[timeout].

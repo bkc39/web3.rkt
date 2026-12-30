@@ -39,9 +39,8 @@ executable is configured, if anvil exits during startup (the message
 includes its output) or if it does not answer within @racket[timeout]
 seconds.
 
-@racket[request-timeout] is the @racket[#:timeout] of the node's provider, as for
-@racket[url->http-provider]: the seconds each request has, or @racket[#f] to wait as long as it
-takes, as for a trace of a long run.
+@racket[request-timeout] is the @racket[#:timeout] of the node's @racket[url->http-provider]: the
+seconds each attempt at a request has, or @racket[#f] for no limit, say to trace a long run.
 
 The process is registered with the current custodian, so shutting the
 custodian down stops it, and it is also stopped when Racket exits.}
