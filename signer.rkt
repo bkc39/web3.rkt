@@ -10,11 +10,13 @@
          (only-in "address.rkt" checksum-address?)
          (only-in "private/address.rkt" address->checksum-string)
          (only-in "eth.rkt" eth-sign eth-sign-transaction eth-sign-typed-data-v4)
+         (only-in (submod "eth.rkt" internal) chain-id/who pending-nonce-reader)
          "private/exn.rkt"
          (only-in "private/hex.rkt" address-hex-string?)
          (only-in "private/argument.rkt" address/c)
          (only-in "private/opaque.rkt"
                   describe-kind digest/c message/c opaque-> opaque/c secret-key/c)
+         "private/nonce-manager.rkt"
          "private/signer.rkt"
          "private/who.rkt"
          (only-in "rpc.rkt" current-provider provider?)
@@ -25,6 +27,7 @@
          (only-in (submod "typed-data.rkt" internal) typed-data/c))
 
 (define signer/c (opaque/c 'signer? "a signer" signer?))
+(define nonce-manager/c (opaque/c 'nonce-manager? "a nonce manager" nonce-manager?))
 (define provider/c (or/c #f provider?))
 
 (provide gen:signer
@@ -39,7 +42,11 @@
           [local-signer (opaque-> secret-key/c local-signer?)]
           [local-signer? (opaque-> any/c boolean?)]
           [node-signer (opaque-> address/c [#:provider provider/c] node-signer?)]
-          [node-signer? (opaque-> any/c boolean?)]))
+          [node-signer? (opaque-> any/c boolean?)]
+          [nonce-manager (opaque-> signer/c nonce-manager?)]
+          [nonce-manager? (opaque-> any/c boolean?)]
+          [nonce-manager-nonce (opaque-> nonce-manager/c [#:provider provider/c] uint64/c)]
+          [nonce-manager-reset! (opaque-> nonce-manager/c void?)]))
 
 (module* internal #f
   (provide raise-signer
@@ -64,9 +71,6 @@
           (current-continuation-marks)
           reason)))
 
-(define (write-signer kind address port)
-  (write-string (format "#<~a ~a>" kind address) port))
-
 (struct local-signer (key address)
   #:constructor-name new-local-signer
   #:omit-define-syntaxes
@@ -88,6 +92,14 @@
 
 (define (node-signer address #:provider [provider #f])
   (new-node-signer (address->checksum-string address) provider))
+
+(define (nonce-manager signer)
+  (new-nonce-manager signer (signer-address/who 'nonce-manager signer)))
+
+(define/who (nonce-manager-nonce who manager #:provider [provider (current-provider)])
+  (define address (signer-address/who who manager))
+  (define chain-id (chain-id/who who provider))
+  (next-nonce who manager provider chain-id (pending-nonce-reader who address provider)))
 
 (define (local-sign-digest who signer digest)
   (sign-digest/who who (local-signer-key signer) digest))
@@ -127,6 +139,10 @@
 (define (find-method who signer name)
   (match-define (list _ generic built-in? built-in) (assq name methods))
   (cond
+    [(nonce-manager? signer)
+     (define inner (nonce-manager-signer signer))
+     (define method (find-method who inner name))
+     (and method (lambda (_manager value) (method inner value)))]
     [(built-in? signer) (lambda (target value) (built-in who target value))]
     [(signer-implements? signer name) generic]
     [else #f]))

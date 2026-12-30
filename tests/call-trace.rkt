@@ -306,9 +306,7 @@
   (define (sent-params procedure method fields from to)
     (define-values (_result calls)
       (run-mock (traced-by method) (lambda () (call-with-fields procedure fields from to))))
-    (for/list ([call (in-list calls)]
-               #:when (equal? (first call) method))
-      (rest call)))
+    (params-of calls method))
 
   (test-case "T10: call-transaction/trace sends the object call-transaction sends"
     (for ([row (in-list call-object-rows)])

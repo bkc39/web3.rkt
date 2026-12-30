@@ -74,6 +74,88 @@ another order than the EIP's; a @racket[local-signer] signs such typed data.
 @defproc[(node-signer? [v any/c]) boolean?]{
 Whether @racket[v] is a signer made by @racket[node-signer].}
 
+@section[#:tag "signer-nonces"]{Nonce Managers}
+
+@defproc[(nonce-manager [signer signer?]) nonce-manager?]{
+A signer that signs as @racket[signer] does and counts the nonces its sends use, so that sends from
+several threads at once each get their own.  Give it to a send, to @racket[current-account] or to
+@racket[#:from] in place of @racket[signer].
+
+The first send reads the count from @tt{eth_getTransactionCount} of @racket["pending"], and each one
+after it takes the next nonce without asking.  The manager asks again after a send given another
+nonce than the next, and until the count is past the highest nonce it has sent; a reset does not
+change that.
+
+A manager's sends to one provider go one at a time, from taking the nonce, through signing, until
+the node answers with the hash.  Estimating, asking for fees and waiting for a receipt hold up no
+other send.
+
+A send that ends without its hash is not made again, and raises what it would raise from
+@racket[signer].  The next send reads the count again, and takes the higher of the node's count and
+the manager's own next nonce.  So a refused send leaves no gap, and after @tt{nonce too low} the next
+send has a good nonce.  After @racket[exn:fail:web3:sent] the next send may have the lost
+transaction's nonce, if the node says it is free; at most one of the two is mined.
+
+A send given @racket[#:nonce] uses it, and the manager's count moves only when it is the next one.
+A nonce above the count whose send gave a hash is not given out again.  Its transaction waits at the
+node until the nonces before it are sent, and if the node drops it, later sends wait behind it until
+@racket[nonce-manager-reset!].
+
+@racket[fill-transaction] and the other fills give the next nonce and do not take it, and the send
+after a fill reads the count again.
+
+A manager counts for each provider, by its identity, and for each chain id the provider gives.  Use
+one manager for a key, through one provider.  Another manager, another program or the key's own
+signer may take the same nonce.  The node then refuses one of the two transactions, or replaces a
+pending one with one whose fees are high enough.  A manager is for the threads of one place.
+
+While a send is under way, its signer and its provider must not send from the same manager.  In the
+same thread that raises @racket[exn:fail:web3]; from another thread that the first waits for, both
+wait for ever.  A send left by a continuation jump cannot be entered again: that raises
+@racket[exn:fail:web3], or @racket[exn:fail:web3:sent] when its transaction may have been sent.
+
+A transaction that is never mined holds up every later one.  So does one that the node drops, until
+@racket[nonce-manager-reset!].
+
+A send from an address leaves the nonce to the node.  To manage an account the node holds, make the
+manager from a @racket[node-signer].
+
+@examples[#:eval signer-eval
+          (define manager (nonce-manager signer))
+          manager
+          (define node
+            (mock-provider
+             (hash "eth_chainId" "0x7a69"
+                   "eth_getTransactionCount" "0x5"
+                   "eth_sendRawTransaction"
+                   (match-lambda
+                     [(list raw)
+                      (signed-transaction-hash
+                       (bytes->signed-transaction (hex-string->bytes raw)))]))))
+          (define (pay)
+            (send-transaction manager "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+                              #:gas-limit 21000 #:max-fee-per-gas (gwei->wei 2)
+                              #:max-priority-fee-per-gas (gwei->wei 1)
+                              #:provider node))
+          (pay)
+          (pay)
+          (map car (mock-provider-calls node))
+          (nonce-manager-nonce manager #:provider node)]}
+
+@defproc[(nonce-manager? [v any/c]) boolean?]{
+Whether @racket[v] is a signer made by @racket[nonce-manager].}
+
+@defproc[(nonce-manager-nonce [manager nonce-manager?]
+                              [#:provider provider (or/c #f provider?) (current-provider)])
+         uint64/c]{
+The nonce the next send through @racket[provider] would use, after any send under way.  The nonce is
+not taken, and the next send reads the count again, as after a fill.}
+
+@defproc[(nonce-manager-reset! [manager nonce-manager?]) void?]{
+Forgets every count, after the sends under way, so that the next send takes the node's count even
+when it is lower.  Use it when the node has gone back: it dropped pending transactions, or a
+development chain was reset or taken back with @racket[evm-revert].}
+
 @section[#:tag "signer-writing"]{Writing a Signer}
 
 @defthing[gen:signer any/c]{

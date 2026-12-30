@@ -6,7 +6,8 @@
          (only-in "../abi.rkt" rpc-exn->revert-exn)
          (only-in (submod "../abi.rkt" internal) check-error-signatures/who)
          (only-in "../address.rkt" address->checksum-string)
-         (only-in (submod "../eth.rkt" internal) call-with-priority-fee-fallback)
+         (only-in (submod "../eth.rkt" internal)
+                  call-with-priority-fee-fallback chain-id/who pending-nonce-reader)
          "../rpc.rkt"
          (only-in (submod "../signer.rkt" internal) signer-address/who)
          "../transaction.rkt"
@@ -15,10 +16,12 @@
          "exn.rkt"
          "fill-keywords.rkt"
          "node.rkt"
+         (only-in "nonce-manager.rkt" call-with-nonce next-nonce nonce-manager?)
          (only-in "signer.rkt" signer?))
 
 (provide call-object
          call-raising-reverts
+         call-with-filled
          check-order
          current-gas-price-strategy
          fill
@@ -150,11 +153,11 @@
 (define (block-needed? order fixed)
   (or (not fixed) (and (= fixed 2) (not (fill-order-max-fee-per-gas order)))))
 
-(define (ask who what bits provider method . params)
-  (node-natural who what (rpc-call method params #:provider provider) bits))
+(define (ask-wei who what provider method)
+  (node-natural who what (rpc-call method '() #:provider provider) 256))
 
 (define (node-chain-id who order provider)
-  (define chain-id (ask who "chain id" 64 provider "eth_chainId"))
+  (define chain-id (chain-id/who who provider))
   (define wanted (fill-order-chain-id order))
   (cond
     [(or (not wanted) (= wanted chain-id)) chain-id]
@@ -169,10 +172,6 @@
        (call-raising-reverts (fill-order-errors order)
                              (lambda () (node-gas-estimate who estimated #f provider))))
      (max estimate (min transaction-gas-cap (+ estimate margin)))]))
-
-(define (filled-nonce who address order provider)
-  (or (fill-order-nonce order)
-      (ask who "transaction count" 64 provider "eth_getTransactionCount" address "pending")))
 
 (define (latest-base-fee who provider)
   (match (rpc-call "eth_getBlockByNumber" (list "latest" #f) #:provider provider)
@@ -204,7 +203,7 @@
         (call-with-priority-fee-fallback
          who
          provider
-         (lambda () (ask who "priority fee" 256 provider "eth_maxPriorityFeePerGas")))))
+         (lambda () (ask-wei who "priority fee" provider "eth_maxPriorityFeePerGas")))))
   (define cap (or (fill-order-max-fee-per-gas order) (fee-cap who base-fee priority)))
   (cond
     [(< cap priority)
@@ -213,7 +212,7 @@
     [else (values priority cap)]))
 
 (define (rpc-gas-price-strategy _tx)
-  (ask 'rpc-gas-price-strategy "gas price" 256 (current-provider) "eth_gasPrice"))
+  (ask-wei 'rpc-gas-price-strategy "gas price" (current-provider) "eth_gasPrice"))
 
 (define (takes-strategy-price? order)
   (not (or (fill-order-gas-price order)
@@ -230,7 +229,7 @@
   (if price (fill-order-set order '#:gas-price price) order))
 
 (define (gas-price who order provider)
-  (or (fill-order-gas-price order) (ask who "gas price" 256 provider "eth_gasPrice")))
+  (or (fill-order-gas-price order) (ask-wei who "gas price" provider "eth_gasPrice")))
 
 (define (node-fees who order)
   (define provider (fill-order-provider order))
@@ -240,30 +239,35 @@
              'access-list (or (fill-order-access-list order) '()))]
     [(or #f 2) '()]))
 
-(define (build who type order to chain-id nonce gas-limit base-fee provider)
+(define (transaction-maker who type order to chain-id gas-limit base-fee provider)
   (define value (fill-order-value order))
   (define data (fill-order-data order))
   (define access-list (or (fill-order-access-list order) '()))
   (match type
     [2
      (define-values (priority cap) (eip1559-fees who order base-fee provider))
-     (eip1559-transaction #:chain-id chain-id #:nonce nonce #:max-priority-fee-per-gas priority
-                          #:max-fee-per-gas cap #:gas-limit gas-limit #:to to #:value value
-                          #:data data #:access-list access-list)]
+     (lambda (nonce)
+       (eip1559-transaction #:chain-id chain-id #:nonce nonce #:max-priority-fee-per-gas priority
+                            #:max-fee-per-gas cap #:gas-limit gas-limit #:to to #:value value
+                            #:data data #:access-list access-list))]
     [1
-     (eip2930-transaction #:chain-id chain-id #:nonce nonce
-                          #:gas-price (gas-price who order provider) #:gas-limit gas-limit
-                          #:to to #:value value #:data data #:access-list access-list)]
+     (define price (gas-price who order provider))
+     (lambda (nonce)
+       (eip2930-transaction #:chain-id chain-id #:nonce nonce
+                            #:gas-price price #:gas-limit gas-limit
+                            #:to to #:value value #:data data #:access-list access-list))]
     [0
-     (legacy-transaction #:chain-id chain-id #:nonce nonce
-                         #:gas-price (gas-price who order provider) #:gas-limit gas-limit
-                         #:to to #:value value #:data data)]))
+     (define price (gas-price who order provider))
+     (lambda (nonce)
+       (legacy-transaction #:chain-id chain-id #:nonce nonce
+                           #:gas-price price #:gas-limit gas-limit
+                           #:to to #:value value #:data data))]))
 
 (define (check-order who order)
   (check-error-signatures/who who (fill-order-errors order))
   (check-conflicts who order))
 
-(define (fill who from to given margin)
+(define (fill-all-but-nonce who from to given margin #:ask-nonce ask-nonce)
   (define provider (fill-order-provider given))
   (check-order who given)
   (define address (sender-address who from))
@@ -273,11 +277,41 @@
   (define fixed (fixed-type order candidates))
   (define gas-limit
     (filled-gas-limit who order margin (order->call-object order address to #f) provider))
-  (define nonce (filled-nonce who address order provider))
+  (define nonce (ask-nonce address chain-id))
   (define block? (block-needed? order fixed))
   (define base-fee (and block? (latest-base-fee who provider)))
   (define type (final-type who fixed candidates block? base-fee))
-  (values address (build who type order to chain-id nonce gas-limit base-fee provider)))
+  (values address chain-id nonce
+          (transaction-maker who type order to chain-id gas-limit base-fee provider)))
+
+(define (fill who from to order margin)
+  (define provider (fill-order-provider order))
+  (define (ask-nonce address chain-id)
+    (define read-count (pending-nonce-reader who address provider))
+    (cond
+      [(fill-order-nonce order)]
+      [(nonce-manager? from) (next-nonce who from provider chain-id read-count)]
+      [else (read-count)]))
+  (define-values (address _chain-id nonce make-tx)
+    (fill-all-but-nonce who from to order margin #:ask-nonce ask-nonce))
+  (values address (make-tx nonce)))
+
+(define (fill-managed who manager to order margin send)
+  (define provider (fill-order-provider order))
+  (define-values (address chain-id _nonce make-tx)
+    (fill-all-but-nonce who manager to order margin #:ask-nonce void))
+  (call-with-nonce who manager provider chain-id (fill-order-nonce order)
+                   (pending-nonce-reader who address provider)
+                   (lambda (nonce refuse-as!) (send address (make-tx nonce) refuse-as!))))
+
+;; A manager's next send waits until `send` returns.  `send` gets the sender, the transaction and
+;; `call-with-nonce`'s `refuse-as!`: without a manager no send is refused.
+(define (call-with-filled who signer to order margin send)
+  (cond
+    [(nonce-manager? signer) (fill-managed who signer to order margin send)]
+    [else
+     (define-values (address tx) (fill who signer to order margin))
+     (send address tx void)]))
 
 (define/sending (fill-transaction who from to order margin)
   (define-values (_address tx) (fill who from to order margin))

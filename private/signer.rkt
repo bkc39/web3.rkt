@@ -5,6 +5,7 @@
 (provide gen:signer
          signer?
          signer-implements?
+         write-signer
          (prefix-out generic-
                      (combine-out signer-address
                                   signer-sign-digest
@@ -20,3 +21,6 @@
   (signer-sign-typed-data signer data)
   #:requires [signer-address]
   #:defined-predicate signer-implements?)
+
+(define (write-signer kind address port)
+  (write-string (format "#<~a ~a>" kind address) port))

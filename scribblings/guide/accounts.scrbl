@@ -250,6 +250,45 @@ If @racket[(pay-alice)] raises @racket[exn:fail:web3:sent], calling it again is 
 of the two is mined.  When the exception's @racket[exn:fail:web3:sent-tx-hash] is set, look for
 the receipt of that hash.
 
+@section[#:tag "guide-nonces"]{Several Sends at Once}
+
+A send from a signer asks the node for the account's next nonce.  Two threads that ask before either
+has sent get the same one, and the node refuses the second transaction or, when its fees are high
+enough, replaces the first with it.  One way out is to ask once and count by hand.
+
+@examples[#:eval ev
+          #:label #f
+          (define next (eth-get-transaction-count (signer-address alice)))
+          (define (pay-with-nonce nonce)
+            (thread
+             (lambda ()
+               (send-signed-transaction/receipt alice bob #:value (ether->wei 1)
+                                                #:nonce nonce))))
+          (for-each thread-wait
+                    (list (pay-with-nonce next) (pay-with-nonce (add1 next))))
+          (- (eth-get-transaction-count (signer-address alice)) next)]
+
+If the first of the two is refused, the second waits behind a nonce that nothing uses.
+@racket[nonce-manager] does the counting.  It makes a signer from a signer, and goes wherever one
+does.
+
+@examples[#:eval ev
+          #:label #f
+          (define manager (nonce-manager alice))
+          (current-account manager)
+          (define (transfer amount)
+            (thread (lambda () (token-transfer gold bob amount))))
+          (define before (token-balance-of gold bob))
+          (for-each thread-wait (map transfer '(1 2 3 4)))
+          (- (token-balance-of gold bob) before)]
+
+The manager reads the count from the node at its first send, and again after a send that fails, so
+the send after that has a good nonce.  It does not know of transactions sent without it, so make one
+manager for a key and send everything from it.
+
+A transaction that is never mined holds up the ones after it.  The entry of @racket[nonce-manager]
+says more, and when to call @racket[nonce-manager-reset!].
+
 @section[#:tag "guide-messages"]{Messages}
 
 A signer also signs text, which proves who wrote it.  @racket[signer-sign-message] signs it as

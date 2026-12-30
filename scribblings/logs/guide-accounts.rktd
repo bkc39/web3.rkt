@@ -148,6 +148,43 @@
  (values "#t\n")
  ""
  "")
+((define next (eth-get-transaction-count (signer-address alice)))
+ (values "")
+ ""
+ "")
+((define (pay-with-nonce nonce)
+   (thread
+    (lambda ()
+      (send-signed-transaction/receipt
+       alice
+       bob
+       #:value
+       (ether->wei 1)
+       #:nonce
+       nonce))))
+ (values "")
+ ""
+ "")
+((for-each
+  thread-wait
+  (list (pay-with-nonce next) (pay-with-nonce (add1 next))))
+ (values "")
+ ""
+ "")
+((- (eth-get-transaction-count (signer-address alice)) next)
+ (values "2\n")
+ ""
+ "")
+((define manager (nonce-manager alice)) (values "") "" "")
+((current-account manager) (values "") "" "")
+((define (transfer amount)
+   (thread (lambda () (token-transfer gold bob amount))))
+ (values "")
+ ""
+ "")
+((define before (token-balance-of gold bob)) (values "") "" "")
+((for-each thread-wait (map transfer '(1 2 3 4))) (values "") "" "")
+((- (token-balance-of gold bob) before) (values "10\n") "" "")
 ((define sig (signer-sign-message alice "hello")) (values "") "" "")
 ((message-signed-by? sig "hello" (signer-address alice)) (values "#t\n") "" "")
 ((message-signed-by? sig "hello!" (signer-address alice))

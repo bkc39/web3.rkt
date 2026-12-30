@@ -29,11 +29,6 @@
                   #:answers [handler (answers)])
     (run-mock handler (lambda () (call-with-fields call-transaction fields from to))))
 
-  (define (params-of calls method)
-    (for/list ([call (in-list calls)]
-               #:when (equal? (first call) method))
-      (rest call)))
-
   (test-case "C1: the call carries the fields given and nothing else"
     (for ([row (in-list call-object-rows)])
       (match-define (list fields from to object) row)

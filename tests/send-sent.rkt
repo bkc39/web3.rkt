@@ -19,10 +19,6 @@
   (define value (ether->wei "1.5"))
   (define sends '("eth_sendRawTransaction" "eth_sendTransaction"))
 
-  (define (outcome thunk)
-    (with-handlers ([(lambda (_) #t) values])
-      (thunk)))
-
   (define (sent-fields e)
     (match e
       [(exn:fail:web3:sent _ _ tx-hash transaction cause) (list tx-hash transaction cause)]

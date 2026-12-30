@@ -512,7 +512,9 @@
       (,signer-sign-message ,(local-signer key0) "hello")
       (,signer-sign-transaction ,(local-signer key0) ,example-eip1559)
       (,local-signer ,key0) (,local-signer? ,key0) (,node-signer ,anvil-alice)
-      (,node-signer? ,anvil-alice)))
+      (,node-signer? ,anvil-alice) (,nonce-manager ,(local-signer key0))
+      (,nonce-manager? ,anvil-alice) (,nonce-manager-nonce ,(nonce-manager (local-signer key0)))
+      (,nonce-manager-reset! ,(nonce-manager (local-signer key0)))))
 
   (define (acceptable? e)
     (or (not e) (exn:fail:contract:blame? e) (exn:fail:web3? e)))
@@ -530,7 +532,8 @@
   (define signer-names
     '(gen:signer signer? signer-address signer-sign-digest signer-sign-message
                  signer-sign-transaction signer-sign-typed-data local-signer local-signer?
-                 node-signer node-signer?
+                 node-signer node-signer? nonce-manager nonce-manager? nonce-manager-nonce
+                 nonce-manager-reset!
                  exn:fail:web3:signer exn:fail:web3:signer? exn:fail:web3:signer-reason
                  struct:exn:fail:web3:signer))
 

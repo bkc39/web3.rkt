@@ -19,6 +19,8 @@
          legacy-raw
          method-names
          mined
+         outcome
+         params-of
          raw-answer
          raw-transactions
          recording
@@ -38,6 +40,15 @@
 (define (method-names calls)
   (map first calls))
 
+(define (params-of calls method)
+  (for/list ([call (in-list calls)]
+             #:when (equal? (first call) method))
+    (rest call)))
+
+(define (outcome thunk)
+  (with-handlers ([(lambda (_) #t) values])
+    (thunk)))
+
 (define (hex-word n)
   (bytes->hex-string (word n)))
 
@@ -48,8 +59,7 @@
   (define node (mock-provider handler))
   (define result
     (parameterize ([current-provider node])
-      (with-handlers ([(lambda (_) #t) values])
-        (call-with-values thunk list))))
+      (outcome (lambda () (call-with-values thunk list)))))
   (values result (mock-provider-calls node)))
 
 (define (sending #:estimate [estimate "0x5208"]
@@ -107,11 +117,10 @@
     [(_ _) receipt]))
 
 (define (raw-transactions calls)
-  (for/list ([call (in-list calls)]
-             #:when (equal? (first call) "eth_sendRawTransaction"))
-    (match call
-      [(list _ raw) (signed-transaction-transaction (bytes->signed-transaction
-                                                     (hex-string->bytes raw)))])))
+  (for/list ([params (in-list (params-of calls "eth_sendRawTransaction"))])
+    (match params
+      [(list raw) (signed-transaction-transaction (bytes->signed-transaction
+                                                   (hex-string->bytes raw)))])))
 
 (define (call-with-fields procedure fields . positional)
   (define given (apply hasheq fields))
