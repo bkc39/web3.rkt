@@ -29,7 +29,17 @@
 (module+ internal
   (provide current-retry-random
            current-retry-sleep
-           read-methods))
+           read-methods
+           retry-policy->list)
+
+  (define (retry-policy->list policy)
+    (map (lambda (part) (part policy))
+         (list retry-policy-attempts
+               retry-policy-backoff
+               retry-policy-max-delay
+               retry-policy-jitter
+               retry-policy-retry-method?
+               retry-policy-retry-exn?))))
 
 (struct retry-policy (attempts backoff max-delay jitter retry-method? retry-exn?)
   #:constructor-name new-retry-policy

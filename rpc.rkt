@@ -79,6 +79,10 @@
          bytes->hex-string
          hex-string->bytes)
 
+(module+ internal
+  (provide http-provider-retry
+           http-provider-timeout))
+
 (module+ test
   (require racket/tcp
            rackunit
