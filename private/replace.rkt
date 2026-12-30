@@ -1,11 +1,12 @@
 #lang racket/base
 
 (require (only-in racket/match match)
+         "../eth/transaction-info.rkt"
          (only-in (submod "../eth/transaction-info.rkt" internal)
                   fee-caps-of
                   gas-price-of
                   transaction-info->signed-transaction/who)
-         "../eth/transaction-info.rkt"
+         "../transaction.rkt"
          "fill-keywords.rkt"
          "fill.rkt"
          (only-in "node.rkt" raise-node-malformed)
@@ -20,13 +21,16 @@
 
 ;;;; the old transaction
 
-(define (read-pending who tx-hash address order)
-  (define old
+;; The old transaction is a `transaction` or a `transaction-info`.  A signer builds on the first, the
+;; one the node's hash and signature hold for, so nothing else the node says is read.  A type that
+;; cannot be rebuilt, and an address, for which the node signs what it likes, leave the second.
+(define (read-pending who tx-hash sender address order)
+  (define info
     (or (read-transaction-info who tx-hash (fill-order-provider order))
         (raise-fill who 'unknown "the node has no transaction ~a" tx-hash)))
-  (define block (transaction-info-block-number old))
-  (define from (transaction-info-from old))
-  (define nonce (transaction-info-nonce old))
+  (define block (transaction-info-block-number info))
+  (define from (transaction-info-from info))
+  (define nonce (transaction-info-nonce info))
   (define given (or (fill-order-nonce order) nonce))
   (cond
     [block (raise-fill who 'mined "transaction ~a is in block ~a" tx-hash block)]
@@ -34,24 +38,43 @@
      (raise-fill who 'sender "transaction ~a is from ~a, not ~a" tx-hash from address)]
     [(not (= given nonce))
      (raise-fill who 'nonce "#:nonce is ~a, but transaction ~a has nonce ~a" given tx-hash nonce)]
-    [else old]))
+    [(and (signer? sender) (memv (transaction-info-type info) '(0 1 2 #f)))
+     (signed-transaction-transaction (transaction-info->signed-transaction/who who info))]
+    [else info]))
 
 (define (fee-capped? old)
-  (and (transaction-info-max-fee-per-gas old) #t))
+  (match old
+    [(? transaction? tx) (eip1559-transaction? tx)]
+    [info (and (transaction-info-max-fee-per-gas info) #t)]))
 
 (define (old-type old)
-  (or (transaction-info-type old)
-      (if (fee-capped? old) 2 0)))
+  (match old
+    [(? transaction? tx) (transaction-type tx)]
+    [info (or (transaction-info-type info) (if (fee-capped? info) 2 0))]))
+
+(define (old-nonce old)
+  (match old
+    [(? transaction? tx) (transaction-nonce tx)]
+    [info (transaction-info-nonce info)]))
+
+;; #f when it has none, as before EIP-155.
+(define (old-chain-id old)
+  (match old
+    [(? transaction? tx) (transaction-chain-id tx)]
+    [info (transaction-info-chain-id info)]))
 
 ;; The priority fee and the fee cap: a gas price is both.
 (define (old-fees who old)
-  (cond
-    [(fee-capped? old)
-     (match (fee-caps-of who old)
+  (match old
+    [(? eip1559-transaction? tx)
+     (values (transaction-max-priority-fee-per-gas tx) (transaction-max-fee-per-gas tx))]
+    [(? transaction? tx) (values (transaction-gas-price tx) (transaction-gas-price tx))]
+    [(? fee-capped? info)
+     (match (fee-caps-of who info)
        [(hash-table ('max-priority-fee-per-gas priority) ('max-fee-per-gas cap))
         (values priority cap)])]
-    [else
-     (define price (gas-price-of who old))
+    [info
+     (define price (gas-price-of who info))
      (values price price)]))
 
 ;;;; fees
@@ -85,21 +108,26 @@
                 cap priority))
   (fill-order-set order #:type 2 #:max-priority-fee-per-gas priority #:max-fee-per-gas cap))
 
-(define (order/in-place who old address to given)
-  (define order (fill-order-set given #:nonce (transaction-info-nonce old)))
+(define (order/in-place who old sender address to given)
+  (define order (fill-order-set given #:nonce (old-nonce old)))
   (define-values (old-priority old-cap) (old-fees who old))
-  (match (or (fixed-type order) (and (fee-capped? old) 2))
-    [2 (order/fee-caps-raised who order old-priority old-cap)]
-    [_
-     (define old-price old-cap)
-     (order/gas-price-raised who address to order old-price)]))
+  (define raised
+    (match (or (fixed-type order) (and (fee-capped? old) 2))
+      [2 (order/fee-caps-raised who order old-priority old-cap)]
+      [_
+       (define old-price old-cap)
+       (order/gas-price-raised who address to order old-price)]))
+  (define chain-id
+    (or (fill-order-chain-id given)
+        (and (signer? sender) (old-chain-id old))))
+  (fill-order-set raised #:chain-id chain-id))
 
 ;;;; replacing
 
 (define (replacement-order who tx-hash sender to order)
   (check-order who order)
   (define address (sender-address who sender))
-  (order/in-place who (read-pending who tx-hash address order) address to order))
+  (order/in-place who (read-pending who tx-hash sender address order) sender address to order))
 
 (define/sending (replace-transaction who (tx-hash from to) order margin)
   (send-from who from to (replacement-order who tx-hash from to order) margin))
@@ -111,16 +139,23 @@
 
 ;;;; modifying
 
-(define (old-fields who tx-hash old)
-  (define type (old-type old))
-  (unless (memv type '(0 1 2))
-    (raise-fill who 'type "transaction ~a is type ~a, which cannot be modified" tx-hash type))
-  (hasheq 'type type
-          'to (transaction-info-to old)
-          'value (transaction-info-value old)
-          'data (transaction-info-data old)
-          'gas-limit (transaction-info-gas-limit old)
-          'access-list (match (transaction-info-access-list old)
+(define (kept-fields old)
+  (define-values (to value data gas-limit access-list)
+    (match old
+      [(? transaction? tx)
+       (values (transaction-to tx) (transaction-value tx) (transaction-data tx)
+               (transaction-gas-limit tx)
+               (and (not (legacy-transaction? tx)) (transaction-access-list tx)))]
+      [info
+       (values (transaction-info-to info) (transaction-info-value info) (transaction-info-data info)
+               (transaction-info-gas-limit info)
+               (transaction-info-access-list info))]))
+  (hasheq 'type (old-type old)
+          'to to
+          'value value
+          'data data
+          'gas-limit gas-limit
+          'access-list (match access-list
                          ['() #f]
                          [entries entries])))
 
@@ -129,21 +164,19 @@
   (define order-given (fields->fill-order given options))
   (check-order who order-given)
   (define address (sender-address who sender))
-  (define old (read-pending who tx-hash address order-given))
-  (define kept (old-fields who tx-hash old))
-  ;; What a signer signs is what the node says the old transaction is, so its hash and signature must
-  ;; hold for that.  A node that signs for an address signs what it likes.
-  (when (signer? sender)
-    (transaction-info->signed-transaction/who who old))
+  (define old (read-pending who tx-hash sender address order-given))
+  (define type (old-type old))
+  (unless (memv type '(0 1 2))
+    (raise-fill who 'type "transaction ~a is type ~a, which cannot be modified" tx-hash type))
   (define fields
-    (for/fold ([fields kept]) ([(name value) (in-hash given)])
+    (for/fold ([fields (kept-fields old)]) ([(name value) (in-hash given)])
       (hash-set fields name value)))
   (define order (fields->fill-order fields options))
   (define conflict (order-conflict order))
   (when conflict
-    (raise-fill who 'type "transaction ~a is type ~a: ~a" tx-hash (old-type old) conflict))
+    (raise-fill who 'type "transaction ~a is type ~a: ~a" tx-hash type conflict))
   (define to (hash-ref fields 'to))
-  (values to (order/in-place who old address to order)))
+  (values to (order/in-place who old sender address to order)))
 
 ;; The gas limit is the old one or the one given, so there is no estimate to add a margin to.
 (define no-margin 0)
