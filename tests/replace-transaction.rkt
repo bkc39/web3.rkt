@@ -5,12 +5,12 @@
 
 (module+ test
   (require (only-in racket/contract exn:fail:contract:blame?)
-           (only-in racket/list first last second)
            racket/match
            (only-in racket/string string-contains? string-prefix? string-split)
            rackunit
            web3
            (only-in "helpers/accounts.rkt" anvil-keys)
+           (only-in "helpers/entry-points.rkt" both)
            (only-in "helpers/fees.rkt" json->fields)
            (only-in web3/private/fill [fill-transaction unchecked-fill])
            (only-in web3/private/replace
@@ -27,7 +27,9 @@
                     raised seeded))
 
   (define signer1 (local-signer key1))
-  (define both (list anvil-alice signer0))
+  (define signer2
+    (match anvil-keys
+      [(list _ _ key2 _ ...) (local-signer (hex-string->secret-key key2))]))
   (define asked "eth_getTransactionByHash")
 
   (define legacy (signed #:price (* 10 gwei)))
@@ -35,6 +37,7 @@
     (signed #:price (* 10 gwei) #:listed (list (list anvil-bob (make-bytes 32 1)))))
   (define dynamic (signed))
   (define creation (signed #:to #f #:value 0 #:data #"\x60\x80"))
+  (define old-ones (list legacy listed dynamic creation))
 
   ;; A replacement of `stx`, or of the JSON `json` a node gives for it.
   (define (replacing procedure stx from fields #:json [json (info-json stx)] #:node [node (pool json)]
@@ -49,14 +52,26 @@
   (define (modified stx from . fields)
     (replacing modify-transaction stx from fields))
 
-  ;; The fields sent, signed here or by the node, whatever the way.
+  (define changers
+    `((replace-transaction ,replace-transaction ,anvil-bob) (modify-transaction ,modify-transaction)))
+
+  ;; The fields sent, signed here or by the node, whatever the way.  Fields that do not say their type
+  ;; have the one a node gives them.
   (define (normal object)
     (define (field key [default #f])
       (match (hash-ref object key #f)
         [(or #f 'null) default]
         [(? string? s) (string-downcase s)]
         [v v]))
-    (hasheq 'to (field 'to)
+    (hasheq 'type (match (field 'type)
+                    [(? string? hex) (hex-string->number hex)]
+                    [#f (cond
+                          [(field 'maxFeePerGas) 2]
+                          [(field 'accessList) 1]
+                          [else 0])]
+                    [type type])
+            'chain-id (field 'chainId)
+            'to (field 'to)
             'value (field 'value "0x0")
             'data (field 'data "0x")
             'gas (field 'gas)
@@ -74,18 +89,18 @@
       [(list (? transaction? tx)) (normal (transaction->jsexpr tx #:from anvil-alice))]
       [(list) #f]))
 
-  (define (check-refused result calls reason message [label message])
-    (check-pred pair? (cons result calls) label)
-    (check-pred exn:fail:web3:fill? result label)
+  (define (check-refused result calls reason message)
+    (check-pred exn:fail:web3:fill? result message)
     (when (exn:fail:web3:fill? result)
-      (check-equal? (exn:fail:web3:fill-reason result) reason label)
-      (check-equal? (exn-message result) message label)))
+      (check-equal? (exn:fail:web3:fill-reason result) reason message)
+      (check-equal? (exn-message result) message)))
 
   ;;;; beside web3.py
 
   (define pending
     (for/hasheq ([row (in-list (replacement-vectors 'pending))])
-      (values (first row) (second row))))
+      (match-define (list name object) row)
+      (values name object)))
 
   (define refusals
     '(("Supplied gas price must exceed existing transaction gas price" gas-price)
@@ -94,13 +109,14 @@
       ("Found legacy and EIP 1559 transaction values." type)))
 
   ;; The rows where this library parts from web3.py, by decision: what it does instead.
-  (define caps (hasheq 'gas-price #f 'cap "0x29e8d6080" 'priority "0x430e2340"))
+  (define caps (hasheq 'type 2 'gas-price #f 'cap "0x29e8d6080" 'priority "0x430e2340"))
   (define departures
     (hash '(replace "dynamic, no fee") caps          ; type 2 stays type 2
           '(replace "another sender") 'sender        ; refused, not paid by another account
           '(modify "legacy, no fee") (hasheq 'gas-price "0x29e8d6080" 'value "0x6")
           '(modify "dynamic, no fee") (hash-set caps 'value "0x6")))
 
+  ;; The vectors never say a chain id: a signer signs the old transaction's, and a node is told none.
   (define (check-row kind row from)
     (match-define (list name old price given made) row)
     (define json (hash-ref pending old))
@@ -110,7 +126,7 @@
     (define sender
       (match* (from (hash-ref given 'from #f))
         [(_ #f) from]
-        [((? signer?) _) (local-signer (hex-string->secret-key (caddr anvil-keys)))]
+        [((? signer?) _) signer2]
         [(_ other) other]))
     (define-values (result calls)
       (parameterize ([current-gas-price-strategy (and price (lambda (_tx) price))])
@@ -126,18 +142,14 @@
     (define expected
       (match* ((hash-ref departures (list kind name) #f) made)
         [((? symbol? reason) _) reason]
-        [((? hash? changes) (? hash? object))
-         (for/fold ([object (normal object)]) ([(key v) (in-hash changes)])
-           (hash-set object key v))]
+        [((? hash? changes) (? hash? object)) (changed (normal object) changes)]
         [((? hash? changes) (list 'refused _ _))
-         (for/fold ([object (normal (hash-set (hash-remove json 'gasPrice) 'data
-                                              (hash-ref json 'input)))])
-                   ([(key v) (in-hash changes)])
-           (hash-set object key v))]
+         (changed (normal (hash-set (hash-remove json 'gasPrice) 'data (hash-ref json 'input)))
+                  changes)]
         [(#f (list 'refused _ message))
-         (for/first ([row (in-list refusals)]
-                     #:when (string-contains? message (first row)))
-           (second row))]
+         (for/or ([row (in-list refusals)])
+           (match-define (list words reason) row)
+           (and (string-contains? message words) reason))]
         [(#f object) (normal object)]))
     (cond
       [(symbol? expected)
@@ -147,20 +159,27 @@
        (check-equal? (method-names calls) (list asked) label)]
       [else
        (check-pred pair? result label)
-       (check-equal? (sent-object calls) expected label)]))
+       (define chain-id (and (signer? from) (hash-ref json 'chainId)))
+       (check-equal? (sent-object calls) (hash-set expected 'chain-id chain-id) label)]))
+
+  (define (changed object changes)
+    (for/fold ([object object]) ([(key v) (in-hash changes)])
+      (hash-set object key v)))
 
   (test-case "R1: web3.py's two functions, field by field, but for four rows"
-    (define rows
-      (for*/list ([kind (in-list '(replace modify))]
+    (define kinds '(replace modify))
+    (define names
+      (for*/list ([kind (in-list kinds)]
                   [row (in-list (replacement-vectors kind))])
-        (cons kind row)))
-    (check-equal? (length rows) 32)
+        (match-define (list* name _) row)
+        (list kind name)))
+    (check-equal? (length names) 32)
     (for ([departure (in-hash-keys departures)])
-      (check-not-false (member departure (map (lambda (row) (list (first row) (second row))) rows))
-                       (format "~s" departure)))
-    (for* ([row (in-list rows)]
+      (check-not-false (member departure names) (format "~s" departure)))
+    (for* ([kind (in-list kinds)]
+           [row (in-list (replacement-vectors kind))]
            [from (in-list both)])
-      (check-row (car row) (cdr row) from)))
+      (check-row kind row from)))
 
   ;;;; requests
 
@@ -196,8 +215,9 @@
       (define-values (result calls) (apply change stx from fields))
       (define label (format "~a ~a ~s" stx from fields))
       (check-pred pair? result label)
-      (check-equal? (first calls) (list asked (signed-transaction-hash stx)) label)
-      (check-equal? (method-names calls) (cons asked methods) label)))
+      (match-define (list* read others) calls)
+      (check-equal? read (list asked (signed-transaction-hash stx)) label)
+      (check-equal? (method-names others) methods label)))
 
   (test-case "R3: the hash given back is the new transaction's"
     (for ([change (in-list (list replaced modified))])
@@ -205,9 +225,7 @@
       (check-equal? by-node (list (filled-hash #\c)))
       (define-values (by-signer calls) (change legacy signer0))
       (match-define (list (list raw)) (params-of calls raw-sends))
-      (check-equal? by-signer
-                    (list (signed-transaction-hash
-                           (bytes->signed-transaction (hex-string->bytes raw)))))))
+      (check-equal? by-signer (list (raw->hash raw)))))
 
   ;;;; refusals
 
@@ -273,7 +291,6 @@
                        (format "modify-transaction: wrong type: transaction ~a is type ~a: ~a" old type
                                conflict))
         (check-equal? (method-names calls) (list asked)))
-      ;; and with it the type changes, either way
       (define-values (_up up-calls) (apply modified legacy from '#:type 2 both-fees))
       (check-equal? (hash-ref (sent-object up-calls) 'cap) (number->hex-string (* 12 gwei)))
       (define-values (_down down-calls) (modified dynamic from '#:type 0))
@@ -295,31 +312,63 @@
 
   ;;;; a node that lies
 
-  (test-case "R9: a signer signs no field a node changed: the hash and the signature are checked"
-    (define json (info-json dynamic))
-    (for ([changed (in-list
-                    (list (hash-set json 'to (string-downcase anvil-carol))
-                          (hash-set json 'value "0x6")
-                          (hash-set json 'input "0x0103")
-                          (hash-set json 'gas "0xea61")
-                          (hash-set json 'nonce "0x8")
-                          (hash-set json 'maxFeePerGas "0x2540be401")
-                          (hash-set json 'chainId "0x1")
-                          (hash-set json 'r "0x1")
-                          (hash-remove json 's)))])
-      (define-values (result calls)
-        (replacing modify-transaction dynamic signer0 '() #:json changed))
-      (check-pred exn:fail:web3? result (format "~s" changed))
-      (check-true (and (exn? result) (string-prefix? (exn-message result) "modify-transaction: "))
-                  (format "~s" result))
-      (check-equal? (method-names calls) (list asked)))
-    ;; another account's transaction, said to be this one's
+  (define others-list (list (hasheq 'address (string-downcase anvil-carol) 'storageKeys '())))
+  (define huge (number->hex-string (expt 2 200)))
+
+  ;; What a node may say of `stx` that its hash, its signature or its sender gives the lie to.
+  (define (covered stx)
+    (append
+     `((to ,(string-downcase anvil-carol)) (value "0x6") (input "0x0103") (gas "0xea61") (nonce "0x8")
+       (chainId "0x1") (r "0x1") (s null) (from ,(string-downcase anvil-carol)))
+     (match (type-of stx)
+       [0 '((gasPrice "0x1") (type "0x1") (type "0x2"))]
+       [1 `((gasPrice "0x1") (accessList ,others-list) (type "0x0") (type "0x2") (type null))]
+       [2 `((maxFeePerGas "0x2540be401") (maxPriorityFeePerGas "0x1") (accessList ,others-list)
+            (type "0x0") (type "0x1") (type null))])))
+
+  ;; What it may add or change that nothing gives the lie to, since the type's hash does not cover it.
+  (define (uncovered stx)
+    (append
+     `((maxFeePerBlobGas ,huge blobVersionedHashes (,(filled-hash #\1))))
+     (match (type-of stx)
+       [(or 0 1) `((maxFeePerGas ,huge maxPriorityFeePerGas "0x0")
+                   (maxFeePerGas ,huge maxPriorityFeePerGas ,huge)
+                   (maxFeePerGas ,huge)
+                   (maxPriorityFeePerGas ,huge))]
+       [2 `((gasPrice ,huge) (gasPrice null))])
+     (match (type-of stx)
+       [0 `((accessList ,others-list) (chainId null) (type null))]
+       [_ '()])))
+
+  (define (type-of stx)
+    (transaction-type (signed-transaction-transaction stx)))
+
+  (test-case "R9: a signer goes by what the old transaction's hash and signature hold for, no more"
+    (define signers (list (lambda () signer0) (lambda () (nonce-manager signer0))))
     (define stolen (signed #:from signer1))
-    (define-values (result calls)
-      (replacing modify-transaction stolen signer0 '()
-                 #:json (hash-set (info-json stolen) 'from (string-downcase anvil-alice))))
-    (check-pred exn:fail:web3? result)
-    (check-equal? (method-names calls) (list asked)))
+    (for* ([changer (in-list changers)]
+           [signer (in-list signers)])
+      (match-define (list* who procedure positional) changer)
+      (define (run stx . changes)
+        (apply replacing procedure stx (signer) '()
+               #:json (apply hash-set* (info-json stx) changes)
+               positional))
+      (define (check-signs-nothing stx . changes)
+        (define label (format "~a ~s ~s" who stx changes))
+        (define-values (result calls) (apply run stx changes))
+        (check-pred exn:fail:web3? result label)
+        (check-true (and (exn? result) (string-prefix? (exn-message result) (format "~a: " who)))
+                    label)
+        (check-equal? (method-names calls) (list asked) label))
+      (check-signs-nothing stolen 'from (string-downcase anvil-alice))
+      (for ([stx (in-list old-ones)])
+        (for ([changes (in-list (covered stx))])
+          (apply check-signs-nothing stx changes))
+        (define-values (_result honest) (run stx))
+        (check-equal? (length (raw-transactions honest)) 1)
+        (for ([changes (in-list (uncovered stx))])
+          (define-values (_result calls) (apply run stx changes))
+          (check-equal? calls honest (format "~a ~s ~s" who stx changes))))))
 
   (test-case "R10: an answer that is not the transaction asked for is the node's fault, and ends it"
     (define asked-hash (signed-transaction-hash dynamic))
@@ -338,7 +387,7 @@
   ;;;; fees
 
   (define (eighth-more fee)
-    (ceiling (* 9/8 fee)))
+    (max (add1 fee) (ceiling (* 9/8 fee))))
 
   ;; go-ethereum's rule, core/txpool/legacypool/list.go: both fees above the old ones, and at least
   ;; 110% of them, rounded down.
@@ -348,7 +397,7 @@
          (>= cap (quotient (* 110 old-cap) 100))
          (>= tip (quotient (* 110 old-tip) 100))))
 
-  (define fee-sizes (list 1 2 7 8 9 10 100 1234567891 gwei (* 37 gwei) (expt 10 14)))
+  (define fee-sizes (list 0 1 2 7 8 9 10 100 1234567891 gwei (* 37 gwei) (expt 10 14)))
 
   (test-case "R11: the fees not given are an eighth above the old, or what a new transaction pays now"
     (define prng (seeded 43 5 1 8 2 7))
@@ -402,34 +451,17 @@
     (define node
       (pool (info-json dynamic) node-sends (refuse node-sends) raw-sends (refuse raw-sends)))
     (for* ([from (in-list both)]
-           [row (in-list `((,replace-transaction ,anvil-bob) (,modify-transaction)))])
-      (match-define (list* procedure positional) row)
+           [changer (in-list changers)])
+      (match-define (list* _ procedure positional) changer)
       (define-values (result _calls)
         (apply replacing procedure dynamic from low #:node node positional))
       (define-values (plain _plain-calls)
         (run-mock node (lambda () (call-with-fields send-transaction low from anvil-bob))))
-      (check-true (string-contains? (exn-message result) words))
-      (check-equal? (exn-message result) (exn-message plain))
-      (check-equal? (vector-ref (struct->vector result) 0) (vector-ref (struct->vector plain) 0))))
-
-  (test-case "R21: an old fee that is not there, or that cannot be raised, is the node's fault"
-    (define most (number->hex-string (sub1 (expt 2 256))))
-    (for* ([row (in-list
-                 `((,legacy gasPrice null #rx"malformed transaction gas price")
-                   (,legacy gasPrice ,most #rx"malformed fee of the old transaction")
-                   (,dynamic maxPriorityFeePerGas null
-                             #rx"malformed transaction max priority fee per gas")
-                   (,dynamic maxFeePerGas ,most #rx"malformed fee of the old transaction")))]
-           [change (in-list (list replaced modified))])
-      (match-define (list stx key answer message) row)
-      (define json (hash-set (info-json stx) key answer))
-      (define-values (result calls)
-        (if (eq? change replaced)
-            (replacing replace-transaction stx anvil-alice '() #:json json anvil-bob)
-            (replacing modify-transaction stx anvil-alice '() #:json json)))
-      (check-pred exn:fail:web3? result (format "~a ~a" key answer))
-      (check-regexp-match message (exn-message result))
-      (check-false (member node-sends (method-names calls)))))
+      (for ([refusal (in-list (list result plain))])
+        (check-pred exn:fail:web3:rpc? refusal)
+        (check-false (exn:fail:web3:rpc:revert? refusal))
+        (check-true (string-contains? (exn-message refusal) words)))
+      (check-equal? (exn-message result) (exn-message plain))))
 
   (test-case "R14: a chain with no base fee: type 2 is still raised, by an eighth"
     (for ([from (in-list both)])
@@ -454,7 +486,10 @@
       (define (object-after . given)
         (define-values (_result calls) (apply modified stx from given))
         (sent-object calls))
-      (define old (normal (hash-set (info-json stx) 'data (hash-ref (info-json stx) 'input))))
+      ;; a node is told no chain id
+      (define old
+        (hash-set (normal (hash-set (info-json stx) 'data (hash-ref (info-json stx) 'input)))
+                  'chain-id (and (signer? from) "0x7a69")))
       (define kept (object-after))
       (define (without-fees object)
         (for/fold ([object object]) ([key '(gas-price priority cap)]) (hash-remove object key)))
@@ -477,20 +512,14 @@
 
   ;;;; keywords and contracts
 
-  (define (keywords procedure)
-    (define-values (_required allowed) (procedure-keywords procedure))
-    allowed)
-
   (test-case "R17: the keywords are the one table's"
     (define fills (keywords unchecked-fill))
     (define waiting (keywords unchecked-send/receipt))
-    (define (sorted kws) (sort kws keyword<?))
     (define (changing kws) (sorted (cons '#:to (remq '#:gas-margin kws))))
     (check-equal? (keywords unchecked-replace) fills)
     (check-equal? (keywords unchecked-replace/receipt) waiting)
     (check-equal? (keywords unchecked-modify) (changing fills))
     (check-equal? (keywords unchecked-modify/receipt) (changing waiting))
-    ;; and the contracts take the same ones
     (for ([row (in-list
                 `((,replace-transaction ,anvil-bob) (,replace-transaction/receipt ,anvil-bob)
                   (,modify-transaction) (,modify-transaction/receipt)))]
@@ -534,61 +563,178 @@
 
   ;;;; a nonce manager
 
-  (test-case "R19: a replacement leaves a nonce manager's next nonce as it was"
+  (test-case "R19: a replacement, or one refused, leaves a nonce manager's next nonce as it was"
     (define sent '())
     (define answers (pool #f))
+    (define said values)
     ;; a node that has what it was sent, its count as it stood before any of it
     (define node
       (mock-provider
-       (lambda (method params)
-         (match method
-           [(== asked)
-            (for/first ([stx (in-list sent)]
-                        #:when (equal? (signed-transaction-hash stx) (first params)))
-              (info-json stx))]
-           [(== raw-sends)
-            (set! sent (cons (bytes->signed-transaction (hex-string->bytes (first params))) sent))
-            (signed-transaction-hash (first sent))]
-           [_ (match (hash-ref answers method)
-                [(? procedure? answer) (answer params)]
-                [answer answer])]))))
+       (match-lambda**
+        [((== asked) (list tx-hash))
+         (for/first ([stx (in-list sent)]
+                     #:when (equal? (signed-transaction-hash stx) tx-hash))
+           (said (info-json stx)))]
+        [((== raw-sends) (list raw))
+         (set! sent (cons (bytes->signed-transaction (hex-string->bytes raw)) sent))
+         (raw->hash raw)]
+        [(method params)
+         (match (hash-ref answers method)
+           [(? procedure? answer) (answer params)]
+           [answer answer])])))
     (define manager (nonce-manager signer0))
     (define (send) (send-transaction manager anvil-bob #:gas-limit 21000 #:provider node))
-    (define hashes (for/list ([_ (in-range 3)]) (send)))
-    (define faster (modify-transaction (second hashes) manager #:provider node))
-    (define cancel (replace-transaction (last hashes) manager anvil-alice #:provider node))
+    (match-define (list _ second-hash third-hash) (for/list ([_ (in-range 3)]) (send)))
+    (define faster (modify-transaction second-hash manager #:provider node))
+    (define cancel (replace-transaction third-hash manager anvil-alice #:provider node))
     (modify-transaction faster manager #:provider node)
+    (send)
+    (check-not-equal? cancel third-hash)
+    (set! said (lambda (json) (hash-set json 'nonce "0x9")))
+    (check-pred exn:fail:web3?
+                (raised (lambda () (modify-transaction faster manager #:provider node))))
+    (check-pred exn:fail:web3?
+                (raised (lambda () (replace-transaction cancel manager anvil-bob #:provider node))))
     (send)
     (check-equal? (map (lambda (stx) (transaction-nonce (signed-transaction-transaction stx)))
                        (reverse sent))
-                  '(0 1 2 1 2 1 3))
-    (check-false (equal? cancel (last hashes))))
+                  '(0 1 2 1 2 1 3 4)))
 
   ;;;; waiting
 
   (test-case "R20: the forms that wait wait for the new transaction, as any send does"
-    (define (hash-polled calls) (first (last (params-of calls "eth_getTransactionReceipt"))))
+    (define polls "eth_getTransactionReceipt")
     (for* ([from (in-list both)]
            [row (in-list `((,replace-transaction/receipt ,anvil-bob) (,modify-transaction/receipt)))])
       (match-define (list* procedure positional) row)
       (define-values (result calls) (apply replacing procedure dynamic from '() positional))
-      (check-pred receipt? (first result))
+      (match-define (list receipt) result)
+      (check-pred receipt? receipt)
       (define new-hash
         (match (params-of calls raw-sends)
-          [(list (list raw))
-           (signed-transaction-hash (bytes->signed-transaction (hex-string->bytes raw)))]
+          [(list (list raw)) (raw->hash raw)]
           [_ (filled-hash #\c)]))
-      (check-equal? (hash-polled calls) new-hash)
-      (check-equal? (receipt-transaction-hash (first result)) new-hash)
+      (check-equal? (params-of calls polls) (list (list new-hash)))
+      (check-equal? (receipt-transaction-hash receipt) new-hash)
       (define-values (late _late-calls)
         (apply replacing procedure dynamic from '(#:timeout 0)
-               #:node (pool (info-json dynamic) "eth_getTransactionReceipt" 'null) positional))
+               #:node (pool (info-json dynamic) polls 'null) positional))
       (check-pred exn:fail:web3:sent? late)
       (define-values (reverted _reverted-calls)
         (apply replacing procedure dynamic from '()
                #:node (pool (info-json dynamic)
-                            "eth_getTransactionReceipt"
-                            (lambda (params) (hash-set failed 'transactionHash (first params)))
+                            polls (match-lambda [(list hash) (hash-set failed 'transactionHash hash)])
                             "eth_call" (reverting "eth_call"))
                positional))
-      (check-pred exn:fail:web3:transaction? reverted))))
+      (check-pred exn:fail:web3:transaction? reverted)))
+
+  ;;;; the old transaction's fees, type and chain
+
+  (test-case "R21: an old fee that is not there, or that cannot be raised, is the node's fault"
+    (define most (number->hex-string (sub1 (expt 2 256))))
+    (for* ([row (in-list
+                 `((,legacy gasPrice null #rx"malformed transaction gas price")
+                   (,legacy gasPrice ,most #rx"malformed fee of the old transaction")
+                   (,dynamic maxPriorityFeePerGas null
+                             #rx"malformed transaction max priority fee per gas")
+                   (,dynamic maxFeePerGas ,most #rx"malformed fee of the old transaction")))]
+           [change (in-list (list replaced modified))])
+      (match-define (list stx key answer message) row)
+      (define json (hash-set (info-json stx) key answer))
+      (define-values (result calls)
+        (if (eq? change replaced)
+            (replacing replace-transaction stx anvil-alice '() #:json json anvil-bob)
+            (replacing modify-transaction stx anvil-alice '() #:json json)))
+      (check-pred exn:fail:web3? result (format "~a ~a" key answer))
+      (check-regexp-match message (exn-message result))
+      (check-false (member node-sends (method-names calls)))))
+
+  (test-case "R22: a gas price not given is an eighth more, or a strategy's, not what the node asks"
+    (define gas-price "eth_gasPrice")
+    (define node (pool (info-json legacy) gas-price (number->hex-string (* 100 gwei))))
+    (for* ([changer (in-list changers)]
+           [from (in-list both)]
+           [row (in-list `((#f "0x29e8d6080") (,(* 100 gwei) "0x174876e800")))])
+      (match-define (list* _ procedure positional) changer)
+      (match-define (list price expected) row)
+      (define-values (_result calls)
+        (parameterize ([current-gas-price-strategy (and price (lambda (_tx) price))])
+          (apply replacing procedure legacy from '() #:node node positional)))
+      (check-equal? (hash-ref (sent-object calls) 'gas-price) expected)
+      (check-false (member gas-price (method-names calls)))))
+
+  (test-case "R23: a strategy is given the sender and the recipient of the new transaction"
+    (define (seen-by-strategy procedure stx from fields . positional)
+      (define seen #f)
+      (parameterize ([current-gas-price-strategy (lambda (tx) (set! seen tx) #f)])
+        (apply replacing procedure stx from fields positional))
+      (list (hash-ref seen 'from) (hash-ref seen 'to #f)))
+    (for ([from (in-list both)])
+      (check-equal? (seen-by-strategy replace-transaction legacy from '() anvil-carol)
+                    (list anvil-alice anvil-carol))
+      (check-equal? (seen-by-strategy modify-transaction legacy from '())
+                    (list anvil-alice anvil-bob))
+      (check-equal? (seen-by-strategy modify-transaction legacy from (list '#:to anvil-carol))
+                    (list anvil-alice anvil-carol))))
+
+  (test-case "R24: an old fee of 0 is raised by a wei where the node asks for none"
+    (for* ([changer (in-list changers)]
+           [from (in-list both)]
+           [row (in-list `((,(signed #:price 0) (gas-price "0x1"))
+                           (,(signed #:cap 0 #:priority 0) (priority "0x1") (cap "0x1"))
+                           (,(signed #:cap gwei #:priority 0) (priority "0x1") (cap "0x430e2340"))))])
+      (match-define (list* _ procedure positional) changer)
+      (match-define (list* stx fees) row)
+      (define node
+        (pool (info-json stx) tip "0x0" block (hasheq 'number "0x1" 'baseFeePerGas "0x0")))
+      (define-values (_result calls) (apply replacing procedure stx from '() #:node node positional))
+      (for ([fee (in-list fees)])
+        (match-define (list key expected) fee)
+        (check-equal? (hash-ref (sent-object calls) key) expected))))
+
+  (test-case "R25: a signer signs for the old transaction's chain, or for the one given"
+    (define before-eip155 (signed #:chain-id #f #:price (* 10 gwei)))
+    (define (run changer stx from fields)
+      (match-define (list* _ procedure positional) changer)
+      (apply replacing procedure stx from fields #:node (pool (info-json stx) id "0x1") positional))
+    (for ([changer (in-list changers)])
+      (match-define (list* who _) changer)
+      (for ([stx (in-list old-ones)])
+        (define-values (refusal calls) (run changer stx signer0 '()))
+        (check-refused refusal calls 'chain-id
+                       (format "~a: wrong chain: #:chain-id is 31337, but the node's chain is 1" who))
+        (check-equal? (method-names calls)
+                      (if (= (type-of stx) 2) (list asked tip block id) (list asked id)))
+        (define-values (_result given-calls) (run changer stx signer0 '(#:chain-id 1)))
+        (check-equal? (map transaction-chain-id (raw-transactions given-calls)) '(1))
+        (define-values (_by-node node-calls) (run changer stx anvil-alice '()))
+        (check-false (member id (method-names node-calls))))
+      ;; signed for no chain, the old one names none, and the node's is taken
+      (define-values (_result calls) (run changer before-eip155 signer0 '()))
+      (check-equal? (map transaction-chain-id (raw-transactions calls)) '(1)))
+    ;; the chain the node says, when the type cannot be checked
+    (define blobs (hash-set (info-json dynamic) 'type "0x3"))
+    (define-values (refusal calls)
+      (replacing replace-transaction dynamic signer0 '() #:node (pool blobs id "0x1") anvil-bob))
+    (check-refused refusal calls 'chain-id
+                   (string-append "replace-transaction: wrong chain: #:chain-id is 31337, but the "
+                                  "node's chain is 1")))
+
+  (test-case "R26: an old transaction without a type has the one its fees say, but for a signer"
+    (define (untyped stx) (hash-set (info-json stx) 'type 'null))
+    (for ([changer (in-list changers)])
+      (match-define (list* who procedure positional) changer)
+      (define (run stx from)
+        (apply replacing procedure stx from '() #:json (untyped stx) positional))
+      (define-values (_capped capped-calls) (run dynamic anvil-alice))
+      (define sent (sent-object capped-calls))
+      (check-equal? (list (hash-ref sent 'type) (hash-ref sent 'cap)) (list 2 "0x29e8d6080"))
+      (for ([from (in-list both)])
+        (define-values (_priced priced-calls) (run legacy from))
+        (define sent (sent-object priced-calls))
+        (check-equal? (list (hash-ref sent 'type) (hash-ref sent 'gas-price)) (list 0 "0x29e8d6080")))
+      (define-values (refusal calls) (run dynamic signer0))
+      (check-equal? (method-names calls) (list asked))
+      (check-pred exn:fail:web3? refusal)
+      (check-equal? (exn-message refusal)
+                    (format "~a: malformed transaction type from the node: 'null" who)))))
