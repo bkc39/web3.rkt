@@ -9,6 +9,7 @@
            racket/match
            rackunit
            web3
+           (only-in (submod web3/eth internal) current-receipt-clock)
            "helpers/mock.rkt"
            "helpers/waits.rkt"
            (only-in "util.rkt" check-blames-here filled-hash seeded))
@@ -289,6 +290,9 @@
       (define w (simulate-wait at '#:confirmations 3 '#:interval interval '#:timeout #f))
       (check-equal? (block-of w) block)
       (check-true (andmap (lambda (s) (= s interval)) (waited-slept w)))))
+
+  (test-case "C23: a wait's clock is monotonic, so setting the wall clock does not change its limit"
+    (check-eq? (current-receipt-clock) current-inexact-monotonic-milliseconds))
 
   ;;;; arguments
 

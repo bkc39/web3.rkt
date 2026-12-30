@@ -54,7 +54,7 @@
 (define-wait-order wait-order contract-options->wait wait-keywords)
 
 (define current-receipt-sleep (make-parameter sleep))
-(define current-receipt-clock (make-parameter current-inexact-milliseconds))
+(define current-receipt-clock (make-parameter current-inexact-monotonic-milliseconds))
 
 (define first-pause 0.002)
 (define longest-receipt-pause 0.25)
