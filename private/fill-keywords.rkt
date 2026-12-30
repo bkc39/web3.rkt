@@ -130,19 +130,17 @@
    [#:provider provider provider/c (current-provider)])
   #:waiting wait-keywords define/waiting waiting->)
 
-(define-syntax-parse-rule (define/sending (name:id who:id from:id to:id order:id margin:id)
-                            body:expr ...+)
-  (define/filling (name who from to order #:gas-margin [margin default-gas-margin])
-    body ...))
+(define-syntax-parse-rule (define-with-gas-margin define/sending:id sending->:id
+                            define/base:id base->:id)
+  (begin
+    (define-syntax-parse-rule (define/sending (name:id who:id from:id to:id order:id margin:id
+                                               waited:id (... ...))
+                                body:expr (... ...+))
+      (define/base (name who from to order waited (... ...)
+                         #:gas-margin [margin default-gas-margin])
+        body (... ...)))
+    (define-syntax-parse-rule (sending-> first/c:expr result/c:expr)
+      (base-> first/c [#:gas-margin gas-margin/c] result/c))))
 
-(define-syntax-parse-rule (sending-> first/c:expr result/c:expr)
-  (filling-> first/c [#:gas-margin gas-margin/c] result/c))
-
-(define-syntax-parse-rule (define/sending/receipt (name:id who:id from:id to:id order:id margin:id
-                                                           wait:id)
-                            body:expr ...+)
-  (define/waiting (name who from to order wait #:gas-margin [margin default-gas-margin])
-    body ...))
-
-(define-syntax-parse-rule (sending/receipt-> first/c:expr result/c:expr)
-  (waiting-> first/c [#:gas-margin gas-margin/c] result/c))
+(define-with-gas-margin define/sending sending-> define/filling filling->)
+(define-with-gas-margin define/sending/receipt sending/receipt-> define/waiting waiting->)
