@@ -19,7 +19,7 @@
   (struct in-order-node (taken most-open open gates arrived log)
     #:methods gen:provider
     [(define (provider-request p method params)
-       (set-box! (in-order-node-log p) (cons method (methods-asked p)))
+       (log-method! (in-order-node-log p) method)
        (sleep 0)
        (match method
          ["eth_getTransactionCount" (number->hex-string (length (taken-by p)))]
@@ -31,6 +31,11 @@
 
   (define (make-in-order-node [gates (hasheqv)])
     (in-order-node (box '()) (box 0) (box 0) gates (make-semaphore) (box '())))
+
+  (define (log-method! log method)
+    (define methods (unbox log))
+    (unless (box-cas! log methods (cons method methods))
+      (log-method! log method)))
 
   (define (methods-asked p)
     (unbox (in-order-node-log p)))
