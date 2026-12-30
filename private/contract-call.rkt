@@ -10,10 +10,10 @@
          "exn.rkt"
          (only-in "fill-keywords.rkt"
                   contract-options->order
-                  contract-options->wait
                   default-gas-margin
                   fill-order-set)
          (only-in "fill.rkt" fill)
+         (only-in "receipt-wait.rkt" contract-options->wait)
          (only-in "send.rkt" call-order estimate-order submit))
 
 (provide call-function

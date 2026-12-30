@@ -31,14 +31,11 @@
   (format "~a of transaction ~a" what tx-hash))
 
 (define (outcome who tx-hash wait provider creates?)
-  (define (read-receipt _who raw tx-hash)
-    (jsexpr->receipt-of who raw tx-hash (of-transaction "" tx-hash)))
   (define receipt
-    (await-receipt 'wait-for-receipt tx-hash read-receipt
-                   (wait-order-confirmations wait)
-                   (wait-order-timeout wait)
-                   (wait-order-interval wait)
-                   provider))
+    (await-receipt 'wait-for-receipt tx-hash
+                   (lambda (_ raw hash)
+                     (jsexpr->receipt-of who raw hash (of-transaction "" hash)))
+                   wait provider))
   (cond
     [(not (receipt-status receipt))
      (raise-node-missing who (of-transaction "receipt status" tx-hash))]

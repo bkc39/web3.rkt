@@ -3,7 +3,7 @@
 (require (for-syntax racket/base
                      syntax/parse)
          racket/contract/base
-         (only-in racket/match match struct*)
+         (only-in racket/match match match-define struct*)
          (only-in racket/math nan?)
          (only-in racket/string string-contains?)
          syntax/parse/define
@@ -15,11 +15,14 @@
          (only-in "node.rkt" node-natural raise-node-malformed))
 
 (provide await-receipt
+         contract-options->wait
          current-receipt-clock
          current-receipt-sleep
          wait-for-receipt
          wait-for-receipt/c
-         with-wait-keywords)
+         wait-keywords
+         wait-order
+         (for-syntax wait-table))
 
 (define default-wait-timeout 120)
 
@@ -29,11 +32,26 @@
   (flat-named-contract 'wait-timeout/c (or/c #f (and/c real? (not/c nan?)))))
 (define wait-interval/c (or/c #f (>=/c 0)))
 
-;; (with-wait-keywords (form ...)) is (form ... (row ...)), a row for each keyword of a wait.
-(define-syntax-parse-rule (with-wait-keywords (form ...))
-  (form ... ([#:confirmations confirmations confirmations/c 1]
-             [#:timeout timeout wait-timeout/c default-wait-timeout]
-             [#:interval interval wait-interval/c #f])))
+(begin-for-syntax
+  (struct keyword-table (rows))
+  (define-syntax-class wait-table
+    #:description "a table of a wait's keywords"
+    (pattern (~var name (static keyword-table? #f))
+             #:with ([kw:keyword field:id contract:expr default:expr] ...)
+             (keyword-table-rows (attribute name.value)))))
+
+(define-syntax wait-keywords
+  (keyword-table #'([#:confirmations confirmations confirmations/c 1]
+                    [#:timeout timeout wait-timeout/c default-wait-timeout]
+                    [#:interval interval wait-interval/c #f])))
+
+(define-syntax-parse-rule (define-wait-order order:id options->order:id row:wait-table)
+  (begin
+    (struct order (row.field ...))
+    (define (options->order options)
+      (order (hash-ref options 'row.kw (lambda () row.default)) ...))))
+
+(define-wait-order wait-order contract-options->wait wait-keywords)
 
 (define current-receipt-sleep (make-parameter sleep))
 (define current-receipt-clock (make-parameter current-inexact-milliseconds))
@@ -86,41 +104,47 @@
                                     tx-hash
                                     receipt)))
 
-(define (await-receipt who tx-hash read confirmations timeout interval provider)
+(define (await-receipt who tx-hash read wait provider)
+  (match-define (wait-order confirmations timeout interval) wait)
   (define deadline (if timeout (+ ((current-receipt-clock)) (* 1000 timeout)) +inf.0))
   (define (ask)
     (ask-receipt who tx-hash read provider))
-  ;; Gives the length of the next pause.
-  (define (pause seconds longest receipt)
+  (define (pause seconds receipt)
     (define left (/ (- deadline ((current-receipt-clock))) 1000))
     (unless (positive? left)
       (raise-unconfirmed who tx-hash receipt confirmations timeout))
-    ((current-receipt-sleep) (min seconds left))
+    ((current-receipt-sleep) (min seconds left)))
+  (define (next-pause seconds longest)
     (or interval (min longest (* 2 seconds))))
   (define (await-mined seconds)
     (match (ask)
-      [#f (await-mined (pause seconds longest-receipt-pause #f))]
+      [#f
+       (pause seconds #f)
+       (await-mined (next-pause seconds longest-receipt-pause))]
       [receipt (if (eqv? confirmations 1) receipt (await-depth receipt seconds))]))
   (define (await-depth receipt seconds)
     (define last-block (last-confirmed-block who confirmations provider))
     (define (deep-enough? receipt)
       (<= (receipt-block-number receipt) last-block))
-    (cond
-      [(deep-enough? receipt)
-       ;; Asked for after the height: the receipt above may be of a block reorged out before it.
-       (match (ask)
-         [#f (await-mined (pause seconds longest-receipt-pause #f))]
-         [(? deep-enough? confirmed) confirmed]
-         [moved (await-depth moved (pause seconds longest-depth-pause moved))])]
-      [else (await-depth receipt (pause seconds longest-depth-pause receipt))]))
+    ;; Asked for after the height: the receipt above may be of a block reorged out before it.
+    (match (if (deep-enough? receipt) (ask) receipt)
+      [#f
+       (pause seconds #f)
+       (await-mined (next-pause seconds longest-receipt-pause))]
+      [(? deep-enough? confirmed) confirmed]
+      [shallow
+       (pause seconds shallow)
+       (await-depth shallow (next-pause seconds longest-depth-pause))]))
   (await-mined (or interval first-pause)))
 
-(define-syntax-parse-rule (define-receipt-wait name:id name/c:id
-                            ([kw:keyword option:id option/c:expr default:expr] ...))
+(define-syntax-parse-rule (define-receipt-wait name:id name/c:id row:wait-table)
   (begin
-    (define (name tx-hash (~@ kw [option default]) ... #:provider [provider (current-provider)])
-      (await-receipt 'name tx-hash jsexpr->receipt-of option ... provider))
+    (define (name tx-hash (~@ row.kw [row.field row.default]) ...
+                  #:provider [provider (current-provider)])
+      (await-receipt 'name tx-hash jsexpr->receipt-of (wait-order row.field ...) provider))
     (define name/c
-      (->* (hash-argument/c) ((~@ kw option/c) ... #:provider (or/c #f provider?)) receipt?))))
+      (->* (hash-argument/c)
+           ((~@ row.kw row.contract) ... #:provider (or/c #f provider?))
+           receipt?))))
 
-(with-wait-keywords (define-receipt-wait wait-for-receipt wait-for-receipt/c))
+(define-receipt-wait wait-for-receipt wait-for-receipt/c wait-keywords)
