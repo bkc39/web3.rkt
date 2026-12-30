@@ -94,6 +94,7 @@ deploy.  The key below is the published key of anvil's first account, for test c
                                 [signer signer?]
                                 [to (or/c #f address?)])
                                #:more ([#:gas-margin gas-margin uint64/c 100000])
+                               #:waiting
                                receipt?])]{
 @racket[(fill-transaction signer to ....)] signed by @racket[signer] and sent with
 @tt{eth_sendRawTransaction}, returning its hash, or with @racket[send-signed-transaction/receipt]
@@ -103,7 +104,8 @@ address it was filled for, nothing is sent.  The node's refusals, such as @tt{no
 raise @racket[exn:fail:web3:rpc], with a revert decoded against @racket[errors].  A send whose
 outcome is unknown, such as one the node answers with another hash, raises
 @racket[exn:fail:web3:sent].  Waiting and failures are as for @racket[contract-send]: status 0
-raises @racket[exn:fail:web3:transaction].
+raises @racket[exn:fail:web3:transaction], and @racket[confirmations], @racket[timeout] and
+@racket[interval] are those of @racket[wait-for-receipt].
 
 Each call reads the pending nonce, so sends in a row from one signer get consecutive nonces.
 Sends from one signer in several threads at once may get the same one, and only one transaction with
@@ -121,6 +123,7 @@ a nonce is mined.  From a @racket[nonce-manager] each gets its own.
                                 [from (or/c address? signer?)]
                                 [to (or/c #f address?)])
                                #:more ([#:gas-margin gas-margin uint64/c 100000])
+                               #:waiting
                                receipt?])]{
 From a signer, these are @racket[send-signed-transaction] and
 @racket[send-signed-transaction/receipt] with the same arguments: a @racket[node-signer] too signs
@@ -257,7 +260,8 @@ send given a @racket[#:nonce] read before it, with
 receipt.
 
 @racket[cause] is the error, or @racket[#f] when the node answered something other than the
-hash.
+hash.  When the wait for the receipt took too long it is an @racket[exn:fail:web3:unconfirmed], and
+@racket[(wait-for-receipt tx-hash)] goes on waiting.
 
 Failures that mean nothing was sent are raised unchanged: the node's refusals
 (@racket[exn:fail:web3:rpc]) and 4xx answers (@racket[exn:fail:web3:http]), and transport

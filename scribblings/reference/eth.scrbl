@@ -321,20 +321,59 @@ The logs matching @racket[filter], a hash table with keys such as
 @racket[log?] values.}
 
 @defproc[(wait-for-receipt [tx-hash #,hash-argument-contract]
-                           [#:timeout timeout real? 30.0]
+                           [#:confirmations confirmations
+                                            (or/c exact-positive-integer? "safe" "finalized") 1]
+                           [#:timeout timeout (or/c #f (and/c real? (not/c nan?))) 120]
                            [#:interval interval (or/c #f (>=/c 0)) #f]
                            [#:provider provider (or/c #f provider?) (current-provider)])
          receipt?]{
-Asks for the receipt of @racket[tx-hash] every @racket[interval] seconds until the node has it.
-With @racket[#f] the first wait is 2 milliseconds and each is twice the one before, up to a quarter
-second.  The sends that wait for a receipt poll the same way.
-Raises @racket[exn:fail:web3] if no receipt appears within
-@racket[timeout] seconds, or if the receipt is not @racket[tx-hash]'s.
-Its last poll is a read like any other, so its retries may run past @racket[timeout].
+Waits until @racket[tx-hash] is mined and its block has @racket[confirmations], and returns the
+receipt, a failed transaction's too.  @racket[1] is the block itself, and @racket[n] is that block
+and @racket[(- n 1)] blocks on top of it.  @racket["safe"] and @racket["finalized"] wait until the
+node's block of that name is the receipt's or a later one.  @racket[eth-get-transaction-receipt]
+reads a receipt without waiting.
 
-@racketblock[
-(define tx-hash (send-transaction alice bob #:value (ether->wei 1)))
-(wait-for-receipt tx-hash #:interval 4 #:timeout 120)]}
+A chain can replace its last blocks.  The receipt returned was read again once its block was deep
+enough.  When the transaction is then in no block, or in one that is not deep enough, the wait goes
+on, with the time it has left.
+
+Raises @racket[exn:fail:web3:unconfirmed] when the wait has taken @racket[timeout] seconds; with
+@racket[#f] it has no limit.  Its last requests are reads like any other, so their retries may run
+past @racket[timeout].  A node that answers that it is still indexing transactions has no receipt
+yet; its other errors are raised as they are, one for a @racket["safe"] or @racket["finalized"] it
+does not know included.
+
+@racket[interval] is the seconds between two looks.  With @racket[#f] the first wait is 2
+milliseconds and each is twice the one before, up to a quarter second until there is a receipt and
+4 seconds after.  The sends that wait for a receipt take the same three options.
+
+@examples[#:eval results-eval
+          (define tx-hash (hash-ref receipt-json 'transactionHash))
+          (define node
+            (mock-provider
+             (hash "eth_getTransactionReceipt" receipt-json
+                   "eth_blockNumber" "0x4")))
+          (receipt-block-number
+           (wait-for-receipt tx-hash #:confirmations 3 #:provider node))
+          (eval:error
+           (wait-for-receipt tx-hash #:confirmations 4 #:timeout 0.1 #:provider node))]}
+
+@defstruct*[(exn:fail:web3:unconfirmed exn:fail:web3)
+            ([tx-hash #,hash-argument-contract] [receipt (or/c #f receipt?)])]{
+A wait that ended before @racket[tx-hash] had the confirmations asked for.  The transaction may
+still be mined.  @racket[receipt] is the last receipt the wait read, or @racket[#f] when the
+transaction was in no block.  From a send it is the @racket[exn:fail:web3:sent-cause] of an
+@racket[exn:fail:web3:sent].
+
+@examples[#:eval results-eval
+          (define e
+            (with-handlers ([exn:fail:web3:unconfirmed? values])
+              (wait-for-receipt tx-hash #:confirmations "finalized" #:timeout 0
+                                #:provider
+                                (mock-provider
+                                 (hash "eth_getTransactionReceipt" receipt-json
+                                       "eth_getBlockByNumber" 'null)))))
+          (receipt-succeeded? (exn:fail:web3:unconfirmed-receipt e))]}
 
 @section[#:tag "eth-filters"]{Filters}
 

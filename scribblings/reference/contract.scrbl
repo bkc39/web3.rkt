@@ -67,6 +67,7 @@ not filled.
                                  [function (or/c string? symbol? abi-signature?)]
                                  [arg any/c] ...)
                   #:more ([#:gas-margin gas-margin uint64/c 100000])
+                  #:waiting
                   receipt?]{
 Sends a transaction calling @racket[function] from @racket[from], and
 returns its receipt once mined.  Outputs in
@@ -82,9 +83,11 @@ status 0 raises @racket[exn:fail:web3:transaction], with the revert or the halt 
 ended in.  A malformed or zero
 estimate raises @racket[exn:fail:web3] and nothing is sent.
 
-Once the transaction is sent, the receipt is awaited for up to 30 seconds.
+Once the transaction is sent, the receipt is awaited as by @racket[wait-for-receipt] with
+@racket[confirmations], @racket[timeout] and @racket[interval]; a failed transaction is raised
+once its block has @racket[confirmations].
 The node's refusals are raised unchanged; a send whose outcome is unknown,
-such as one whose receipt never came, raises @racket[exn:fail:web3:sent].
+such as one not confirmed in time, raises @racket[exn:fail:web3:sent].
 
 The transaction is the one @racket[send-transaction] sends with the same fields, with
 @racket[#:gas] for its @racket[#:gas-limit]: a signer signs it and it is sent raw, or the node
@@ -99,7 +102,9 @@ transaction types, such as a @racket[gas-price] and a @racket[max-fee-per-gas], 
 (receipt-succeeded? receipt)
 (contract-send token "transfer(address,uint256)" bob 250
                #:from (local-signer key)
-               #:max-priority-fee-per-gas (gwei->wei 2))
+               #:max-priority-fee-per-gas (gwei->wei 2)
+               #:confirmations 3
+               #:timeout 300)
 ]
 
 @examples[#:eval contract-eval
@@ -148,17 +153,20 @@ this one or, when its fees are high enough, replaces the other with it.
                    [constructor (or/c string? abi-signature?) "constructor()"]
                    [arg any/c] ...)
                   #:more ([#:gas-margin gas-margin uint64/c 100000])
+                  #:waiting
                   checksum-address?]
 @defproc/contract[(deploy-contract/receipt
                    [init-code (or/c bytes? (and/c string? #px"^0x(?:[0-9a-fA-F]{2})*$"))]
                    [constructor (or/c string? abi-signature?) "constructor()"]
                    [arg any/c] ...)
                   #:more ([#:gas-margin gas-margin uint64/c 100000])
+                  #:waiting
                   (values checksum-address? receipt?)])]{
 Deploys @racket[init-code] with the @racket[arg]s encoded as the inputs of
 @racket[constructor], a signature named @tt{constructor}, and returns the
 new contract's address, and with @racket[deploy-contract/receipt] its
-receipt.  Senders, the transaction's fields and failures are as for @racket[contract-send].
+receipt.  Senders, the transaction's fields, waiting and failures are as for
+@racket[contract-send].
 
 @racketblock[
 (define token
@@ -312,6 +320,7 @@ that names no indexed parameter of @racket[event], raise
 @defproc/contract[(deploy-contract-instance [abi (and/c contract-abi? contract-abi-bytecode)]
                                             [arg any/c] ...)
                   #:more ([#:gas-margin gas-margin uint64/c 100000])
+                  #:waiting
                   contract-instance?]{
 Deploys @racket[abi]'s bytecode with the @racket[arg]s for its
 constructor, as @racket[deploy-contract] does, and returns the new contract

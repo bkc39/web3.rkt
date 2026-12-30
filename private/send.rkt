@@ -4,7 +4,6 @@
          (only-in "../abi.rkt" abi-revert->string rpc-exn->revert)
          (only-in "../address.rkt" address->checksum-string)
          (only-in "../eth.rkt" eth-call)
-         (only-in (submod "../eth.rkt" internal) wait-for-receipt/who)
          (only-in "../eth/receipt.rkt" receipt-block-number receipt-contract-address receipt-status)
          (only-in (submod "../eth/receipt.rkt" internal) jsexpr->receipt-of)
          (only-in "../halt.rkt" exn->halt)
@@ -15,6 +14,7 @@
          "fill-keywords.rkt"
          "fill.rkt"
          "node.rkt"
+         (only-in "receipt-wait.rkt" await-receipt)
          "sent.rkt"
          (only-in "signer.rkt" signer?))
 
@@ -37,8 +37,8 @@
   raw)
 
 (define (outcome who tx-hash provider creates?)
-  (define raw (wait-for-receipt/who 'wait-for-receipt tx-hash unread-receipt
-                                    #:timeout (receipt-timeout) #:provider provider))
+  (define raw
+    (await-receipt 'wait-for-receipt tx-hash unread-receipt 1 (receipt-timeout) #f provider))
   (define receipt (jsexpr->receipt-of who raw tx-hash (of-transaction "" tx-hash)))
   (cond
     [(not (receipt-status receipt))
