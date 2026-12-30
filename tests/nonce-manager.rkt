@@ -458,4 +458,19 @@
     (check-exn exn:fail:web3:transaction?
                (lambda () (send-transaction/receipt manager anvil-bob #:provider p)))
     (send manager p)
-    (check-equal? (list (sent-nonces p) (count-reads p)) '((0 1) 1))))
+    (check-equal? (list (sent-nonces p) (count-reads p)) '((0 1) 1)))
+
+  (test-case "F6: a nonce given in place of a refused send's leaves the count to be read again"
+    (define count (box 4))
+    (define p
+      (node (hash "eth_sendRawTransaction" (in-turn raw-answer (refuse "nonce too low")))
+            #:count count))
+    (define manager (nonce-manager signer0))
+    (send manager p)
+    (check-exn exn:fail:web3:rpc? (lambda () (send manager p)))
+    (set-box! count 7)
+    (send manager p #:nonce 5)
+    (check-equal? (count-reads p) 1)
+    (send manager p)
+    (send manager p)
+    (check-equal? (list (sent-nonces p) (count-reads p)) '((4 5 5 7 8) 2))))

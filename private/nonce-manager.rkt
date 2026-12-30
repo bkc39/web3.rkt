@@ -105,10 +105,10 @@
   (define old (count-state count))
   (set-count-state! count (struct-copy state old [highest (max nonce (state-highest old))])))
 
-(define (settle! count nonce)
+(define (move-past! count nonce known?)
   (define after (add1 nonce))
   (if (< after (expt 2 64))
-      (set-next! count after (> after (state-highest (count-state count))))
+      (set-next! count after (and known? (> after (state-highest (count-state count)))))
       (set-next! count #f #f)))
 
 (define (call-with-nonce who manager provider chain-id given read-count send)
@@ -121,7 +121,7 @@
      (mark-sent! count nonce)
      (begin0 (send nonce)
              (when (eqv? nonce next)
-               (settle! count nonce))))))
+               (move-past! count nonce (or settled? (not given))))))))
 
 (define (next-nonce who manager provider chain-id read-count)
   (define count (count-for! manager provider chain-id))
