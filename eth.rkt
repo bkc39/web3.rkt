@@ -118,7 +118,7 @@
   (provide call-with-priority-fee-fallback
            chain-id/who
            current-receipt-sleep
-           pending-nonce/who
+           pending-nonce-reader
            wait-for-receipt/who))
 
 (define (quantity->number v)
@@ -271,7 +271,7 @@
 (define (chain-id/who who provider)
   (node-natural who "chain id" (rpc-call "eth_chainId" '() #:provider provider) 64))
 
-(define (pending-nonce/who who address provider)
+(define ((pending-nonce-reader who address provider))
   (node-natural who "transaction count"
                 (rpc-call "eth_getTransactionCount" (list address "pending") #:provider provider)
                 64))

@@ -7,7 +7,7 @@
          (only-in (submod "../abi.rkt" internal) check-error-signatures/who)
          (only-in "../address.rkt" address->checksum-string)
          (only-in (submod "../eth.rkt" internal)
-                  call-with-priority-fee-fallback chain-id/who pending-nonce/who)
+                  call-with-priority-fee-fallback chain-id/who pending-nonce-reader)
          "../rpc.rkt"
          (only-in (submod "../signer.rkt" internal) signer-address/who)
          "../transaction.rkt"
@@ -239,7 +239,7 @@
              'access-list (or (fill-order-access-list order) '()))]
     [(or #f 2) '()]))
 
-(define (nonce->transaction who type order to chain-id gas-limit base-fee provider)
+(define (transaction-maker who type order to chain-id gas-limit base-fee provider)
   (define value (fill-order-value order))
   (define data (fill-order-data order))
   (define access-list (or (fill-order-access-list order) '()))
@@ -267,9 +267,7 @@
   (check-error-signatures/who who (fill-order-errors order))
   (check-conflicts who order))
 
-;; Fills all but the nonce, which it asks `ask-nonce` for before it asks for the fees.  Returns the
-;; address, the chain id, that nonce, and the procedure that makes the transaction from a nonce.
-(define (fill/nonce who from to given margin ask-nonce)
+(define (fill-all-but-nonce who from to given margin #:ask-nonce ask-nonce)
   (define provider (fill-order-provider given))
   (check-order who given)
   (define address (sender-address who from))
@@ -284,30 +282,29 @@
   (define base-fee (and block? (latest-base-fee who provider)))
   (define type (final-type who fixed candidates block? base-fee))
   (values address chain-id nonce
-          (nonce->transaction who type order to chain-id gas-limit base-fee provider)))
+          (transaction-maker who type order to chain-id gas-limit base-fee provider)))
 
 (define (fill who from to order margin)
   (define provider (fill-order-provider order))
   (define (ask-nonce address chain-id)
-    (define (read) (pending-nonce/who who address provider))
+    (define read-count (pending-nonce-reader who address provider))
     (cond
       [(fill-order-nonce order)]
-      [(nonce-manager? from) (next-nonce who from provider chain-id read)]
-      [else (read)]))
-  (define-values (address _chain-id nonce ->transaction)
-    (fill/nonce who from to order margin ask-nonce))
-  (values address (->transaction nonce)))
+      [(nonce-manager? from) (next-nonce who from provider chain-id read-count)]
+      [else (read-count)]))
+  (define-values (address _chain-id nonce make-tx)
+    (fill-all-but-nonce who from to order margin #:ask-nonce ask-nonce))
+  (values address (make-tx nonce)))
 
 (define (fill-managed who manager to order margin send)
   (define provider (fill-order-provider order))
-  (define-values (address chain-id _nonce ->transaction)
-    (fill/nonce who manager to order margin (lambda (_address _chain-id) #f)))
+  (define-values (address chain-id _nonce make-tx)
+    (fill-all-but-nonce who manager to order margin #:ask-nonce void))
   (call-with-nonce who manager provider chain-id (fill-order-nonce order)
-                   (lambda () (pending-nonce/who who address provider))
-                   (lambda (nonce) (send address (->transaction nonce)))))
+                   (pending-nonce-reader who address provider)
+                   (lambda (nonce) (send address (make-tx nonce)))))
 
-;; Calls `send` with the address and the transaction, once for a send: a manager's next send waits
-;; until it returns.
+;; A manager's next send waits until `send` returns.
 (define (call-with-filled who signer to order margin send)
   (cond
     [(nonce-manager? signer) (fill-managed who signer to order margin send)]

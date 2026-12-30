@@ -10,7 +10,7 @@
          (only-in "address.rkt" checksum-address?)
          (only-in "private/address.rkt" address->checksum-string)
          (only-in "eth.rkt" eth-sign eth-sign-transaction eth-sign-typed-data-v4)
-         (only-in (submod "eth.rkt" internal) chain-id/who pending-nonce/who)
+         (only-in (submod "eth.rkt" internal) chain-id/who pending-nonce-reader)
          "private/exn.rkt"
          (only-in "private/hex.rkt" address-hex-string?)
          (only-in "private/argument.rkt" address/c)
@@ -99,8 +99,7 @@
 (define/who (nonce-manager-nonce who manager #:provider [provider (current-provider)])
   (define address (signer-address/who who manager))
   (define chain-id (chain-id/who who provider))
-  (next-nonce who manager provider chain-id
-              (lambda () (pending-nonce/who who address provider))))
+  (next-nonce who manager provider chain-id (pending-nonce-reader who address provider)))
 
 (define (local-sign-digest who signer digest)
   (sign-digest/who who (local-signer-key signer) digest))
