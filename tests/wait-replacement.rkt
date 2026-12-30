@@ -5,11 +5,12 @@
 ;; is simulated, so nothing sleeps.
 
 (module+ test
-  (require (only-in racket/list count first last make-list)
+  (require (only-in racket/list count first last make-list range)
            (only-in racket/math exact-floor)
            racket/match
            rackunit
            web3
+           (only-in "canned-node.rkt" within)
            "helpers/entry-points.rkt"
            "helpers/ledger.rkt"
            "helpers/mock.rkt"
@@ -408,6 +409,91 @@
         (check-false (for/and ([u (in-range t (+ t late) 0.5)])
                        (and (< (+ t late) end) (hash-at u) (equal? (hash-at u) (hash-at t))))
                      (format "~a, true from ~a and given at ~a" label t end)))))
+
+  ;;;; what stays as it was
+
+  (test-case "W20: what else ends the wait of a send is exn:fail:web3:sent or exn:break:web3:sent"
+    (define another-replaced
+      (waited-result (simulate-ledger (mining cancel 101) (wait-by-hash checking))))
+    (check-pred exn:fail:web3:replaced? another-replaced)
+    (define (break-here)
+      (break-thread (current-thread))
+      (sync/timeout 10 never-evt))
+    (define lost (exn:fail:web3:transport "reset" (current-continuation-marks) counts "h" 1 'read #f))
+    (define answers (hash-set (filling) "eth_sendTransaction" own-hash))
+    (for* ([from (in-list both)]
+           [method (in-list (list counts height blocks))]
+           [ending (in-list (list (lambda () "0xzz")
+                                  (lambda () (raise lost))
+                                  (lambda () (raise another-replaced))
+                                  break-here))])
+      (define w
+        (with-handlers ([exn:break? values])
+          (simulate-ledger (mining cancel 101) #:others answers
+                           (lambda (node)
+                             (call-with-fields send-transaction/receipt
+                                               (append `(#:provider ,node) own-fields checking)
+                                               from anvil-bob))
+                           method (lambda (_t _params _usual) (ending)))))
+      (define label (format "~a, ~a, ~a" from method ending))
+      (match w
+        [(? waited?)
+         (define e (waited-result w))
+         (check-pred exn:fail:web3:sent? e label)
+         (when (exn:fail:web3:sent? e)
+           (check-equal? (exn:fail:web3:sent-tx-hash e) own-hash label))]
+        [(? exn:break:web3:sent? e)
+         (check-eq? ending break-here label)
+         (check-equal? (exn:break:web3:sent-tx-hash e) own-hash label)]
+        [other (fail (format "~a: ~e" label other))])))
+
+  (test-case "W21: a send that waits and checks holds up no other from its nonce manager"
+    (define manager (nonce-manager signer0))
+    ;; Sends once more from the manager, in another thread, before each check's count.
+    (define (use node)
+      (define crowded
+        (mock-provider
+         (lambda (method params)
+           (when (and (equal? method counts) (equal? (last params) "latest"))
+             (within 10 (lambda ()
+                          (send-transaction manager anvil-bob #:nonce #f #:gas-limit 21000
+                                            #:provider crowded))))
+           (rpc-call method params #:provider node))))
+      (call-with-fields send-transaction/receipt (list* '#:provider crowded checking)
+                        manager anvil-bob))
+    (define pending-count (number->hex-string first-nonce))
+    (define w
+      (simulate-ledger (mining own 101) use
+                       receipts (lambda (t params _usual)
+                                  (if (< t 12)
+                                      'null
+                                      (hash-set (included 101) 'transactionHash (first params))))
+                       counts (lambda (_t _params _usual) pending-count)))
+    (check-pred receipt? (waited-result w))
+    (check-equal? (map transaction-nonce (raw-transactions (waited-calls w)))
+                  (range first-nonce (+ first-nonce 4))))
+
+  (test-case "W22: what else the block holds is passed over, and an answer that is no block is malformed"
+    (define others
+      (list 'null "0x1" (hasheq) (hasheq 'from (string-downcase anvil-alice) 'nonce 7)
+            ;; a rollup's own transaction, of a type this library does not know
+            (hasheq 'from (string-downcase anvil-alice) 'nonce "0x6" 'type "0x7e")))
+    (define ((with-others . changes) _t _params usual)
+      (define block (usual))
+      (hash-set block 'transactions
+                (append others
+                        (map (lambda (tx) (apply hash-set* tx changes))
+                             (hash-ref block 'transactions)))))
+    (for ([changes (in-list (list '() (list 'nonce "0x07") (list 'from anvil-alice)))])
+      (check-replaced (simulate-ledger (mining faster 101) (wait-by-hash checking)
+                                       blocks (apply with-others changes))
+                      'repriced faster (format "~s" changes)))
+    (for ([answer (in-list (list "0x1" (hasheq) (hasheq 'transactions "none")))])
+      (define e
+        (waited-result (simulate-ledger (mining faster 101) (wait-by-hash checking)
+                                        blocks (lambda (_t _params _usual) answer))))
+      (check-pred exn:fail:web3? e)
+      (check-regexp-match #rx"^wait-for-receipt: malformed block from the node" (exn-message e))))
 
   ;;;; contracts
 

@@ -135,7 +135,8 @@
     (define-values (fill-required fill-allowed) (procedure-keywords unchecked-fill))
     (check-not-false (memq '#:gas-limit fill-allowed))
     (define waits-allowed
-      (sort (append '(#:confirmations #:interval #:timeout) fill-allowed) keyword<?))
+      (sort (append '(#:check-replacement? #:confirmations #:interval #:timeout) fill-allowed)
+            keyword<?))
     (for ([procedure (list unchecked-send unchecked-send/receipt)]
           [expected (list fill-allowed waits-allowed)])
       (define-values (required allowed) (procedure-keywords procedure))

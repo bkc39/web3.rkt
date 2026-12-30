@@ -261,6 +261,7 @@
       (#:block ,marker-hex) (#:block ,(- marker-integer))
       (#:gas-margin ,marker-integer) (#:gas-margin ,marker-hex)
       (#:confirmations ,(- marker-integer)) (#:confirmations ,marker-hex)
+      (#:check-replacement? ,marker-hex)
       (#:timeout ,marker-hex)
       (#:interval ,(- marker-integer)) (#:interval ,marker-hex)))
 
@@ -268,7 +269,8 @@
     (case kw
       [(#:block) (and (memq (contract-entry-kind e) '(call estimate)) #t)]
       [(#:gas-margin) (and (memq (contract-entry-kind e) '(send deploy fill)) #t)]
-      [(#:confirmations #:timeout #:interval) (and (memq (contract-entry-kind e) '(send deploy)) #t)]
+      [(#:check-replacement? #:confirmations #:timeout #:interval)
+       (and (memq (contract-entry-kind e) '(send deploy)) #t)]
       [else #t]))
 
   (define (check-described result calls kw label)
@@ -276,7 +278,8 @@
     (when (exn? result)
       (define message (exn-message result))
       (check-regexp-match #rx"blaming: [^\n]*tests/helpers/entry-points" message label)
-      (check-regexp-match (format "the (?:#:)?~a argument of" (keyword->string kw)) message label)
+      (check-regexp-match (format "the (?:#:)?~a argument of" (regexp-quote (keyword->string kw)))
+                          message label)
       (check-regexp-match #rx"given: an? " message label)
       (check-no-leak message label))
     (check-equal? calls '() label))
@@ -314,7 +317,7 @@
   (define (contract-keywords procedure)
     (sort (cons '#:from (gas-limit->gas (remq '#:data (keywords procedure)))) keyword<?))
 
-  (define waits '(#:confirmations #:interval #:timeout))
+  (define waits '(#:check-replacement? #:confirmations #:interval #:timeout))
 
   (test-case "T6: the keywords are web3/send's, but for #:data, and #:gas for #:gas-limit"
     (define fills (contract-keywords unchecked-fill))
@@ -394,6 +397,7 @@
             ['#:chain-id 31337]
             ['#:max-fee-per-gas (gwei->wei 100)]
             ['#:confirmations 1]
+            ['#:check-replacement? #t]
             [_ 0]))
         (define at-expansion (syntax-error-of ns `(lambda () (,name ,@positional ,kw ,v))))
         (define-values (result calls)
@@ -419,7 +423,7 @@
                   '(kinds-v kinds-p kinds-n/call kinds-y/call kinds-n/estimate-gas
                     kinds-y/estimate-gas kinds-m/estimate-gas kinds-deploy/estimate-gas
                     kinds-n/fill kinds-y/fill kinds-m/fill kinds-deploy/fill))
-    (check-equal? (length (filter wait? (filter values refused))) (* 12 3))
+    (check-equal? (length (filter wait? (filter values refused))) (* 12 (length waits)))
     (check-equal? (filter-not wait? (filter values refused))
                   '((kinds-v #:value) (kinds-v #:gas-margin)
                     (kinds-p #:value) (kinds-p #:gas-margin)

@@ -15,6 +15,7 @@
          "fill.rkt"
          "node.rkt"
          (only-in "receipt-wait.rkt" await-receipt)
+         (only-in "replacement.rkt" raise-replaced signed-transaction->intent)
          "sent.rkt"
          (only-in "signer.rkt" signer?))
 
@@ -30,25 +31,28 @@
 (define (of-transaction what tx-hash)
   (format "~a of transaction ~a" what tx-hash))
 
-(define (outcome who tx-hash wait provider creates?)
-  (define receipt
+(define (outcome who tx-hash stx wait provider creates?)
+  (define-values (receipt reason)
     (await-receipt 'wait-for-receipt tx-hash
                    (lambda (_ raw hash)
                      (jsexpr->receipt-of who raw hash (of-transaction "" hash)))
-                   wait provider))
+                   wait provider #:intent (and stx (signed-transaction->intent stx))))
   (cond
+    [reason (values receipt reason)]
     [(not (receipt-status receipt))
      (raise-node-missing who (of-transaction "receipt status" tx-hash))]
     [(and creates? (eqv? (receipt-status receipt) 1) (not (receipt-contract-address receipt)))
      (raise-node-missing who (of-transaction "receipt contract address" tx-hash))]
-    [else receipt]))
+    [else (values receipt #f)]))
 
 ;; `stx` is the transaction signed here, or #f.  A receipt of a contract
 ;; creation, `creates?`, has the contract's address.
 (define (settle who tx-hash stx tx wait errors provider creates?)
   (define ->sent (sent-transaction who tx-hash stx))
-  (define receipt
-    (call-after-sending ->sent (lambda () (outcome who tx-hash wait provider creates?))))
+  (define-values (receipt reason)
+    (call-after-sending ->sent (lambda () (outcome who tx-hash stx wait provider creates?))))
+  (when reason
+    (raise-replaced who tx-hash reason receipt))
   (match (receipt-status receipt)
     [1 receipt]
     [0

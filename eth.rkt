@@ -64,6 +64,7 @@
          block-param->string
          reward-percentiles/c
          storage-slot/c
+         (struct-out exn:fail:web3:replaced)
          (struct-out exn:fail:web3:unconfirmed)
          web3-client-version
          web3-sha3
