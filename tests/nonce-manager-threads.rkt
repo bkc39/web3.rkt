@@ -3,7 +3,8 @@
 ;; Sends at once from a nonce manager, and sends killed, broken or refused among them.
 
 (module+ test
-  (require (only-in racket/list range)
+  (require (only-in racket/generator generator yield)
+           (only-in racket/list range)
            racket/match
            rackunit
            web3
@@ -232,4 +233,54 @@
     (await-all (list waiting))
     (check-false (thread-dead? holder))
     (kill-thread holder)
-    (check-equal? (taken-by p) '(2 1))))
+    (check-equal? (taken-by p) '(2 1)))
+
+  ;; Leaves the send while it signs a transaction of value 9.
+  (struct yielding-signer ()
+    #:methods gen:signer
+    [(define (signer-address _) anvil-alice)
+     (define (signer-sign-transaction _ tx)
+       (when (= (transaction-value tx) 9)
+         (yield 'signing))
+       (sign-transaction key0 tx))])
+
+  ;; A send that has been left: a procedure that enters it again and gives its outcome.
+  (define (left-send manager p)
+    (define send-left (generator () (outcome (lambda () (send manager p #:value 9)))))
+    (check-equal? (send-left) 'signing)
+    send-left)
+
+  (define (check-not-entered e)
+    (check-pred exn:fail:web3? e)
+    (check-equal? (exn-message e)
+                  (format "send-transaction: a send from ~a cannot be entered again" anvil-alice)))
+
+  (test-case "T13: a send left by a continuation jump and entered again raises, and sends nothing"
+    (define p (make-in-order-node))
+    (define manager (nonce-manager (yielding-signer)))
+    (define enter-again (left-send manager p))
+    (check-not-entered (enter-again))
+    (check-equal? (taken-by p) '())
+    (define enter-late (left-send manager p))
+    (send manager p #:value 1)
+    (check-not-entered (enter-late))
+    (send manager p #:value 2)
+    (check-equal? (taken-by p) '(2 1))
+    (check-equal? (times-asked "eth_sendRawTransaction" (methods-asked p)) 2))
+
+  (test-case "T14: a send entered again leaves another thread's send at the node as it is"
+    (define gate (make-semaphore))
+    (define p (make-in-order-node (hasheqv 1 gate)))
+    (define manager (nonce-manager (yielding-signer)))
+    (define enter-again (left-send manager p))
+    (define result (box #f))
+    (define holder
+      (thread (lambda () (set-box! result (outcome (lambda () (send manager p #:value 1)))))))
+    (within 5 (lambda () (sync (in-order-node-arrived p))))
+    (define waiting (send-in-thread manager p 2))
+    (check-not-entered (enter-again))
+    (check-false (sync/timeout 0.1 waiting))
+    (semaphore-post gate)
+    (await-all (list holder waiting))
+    (check-pred string? (unbox result))
+    (check-equal? (list (taken-by p) (unbox (in-order-node-most-open p))) '((2 1) 1))))

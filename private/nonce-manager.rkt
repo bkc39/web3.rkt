@@ -56,10 +56,15 @@
 ;; Gives `proc` the next nonce and whether it was settled.
 (define (call-with-count who manager count proc)
   (define breaks? (break-enabled))
+  (define entered? #f)
+  (define (enter)
+    (when entered?
+      (raise-web3-error who "a send from ~a cannot be entered again" (nonce-manager-address manager)))
+    (set! entered? #t))
   (parameterize-break #f
     (define-values (next settled?) (hold! who manager count breaks?))
     (dynamic-wind
-      void
+      enter
       (lambda () (parameterize-break breaks? (proc next settled?)))
       (lambda () (release! count)))))
 
