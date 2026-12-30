@@ -30,9 +30,10 @@
 ;; `next` is the first nonce not known to be used, or #f.  The next send has it when `settled?`, and
 ;; otherwise that nonce or a later one.  `highest` is the highest nonce sent, or -1, and a count is
 ;; settled only past it.  `used-above` has the nonces given that got their hash while they were above
-;; `next` or it was #f, in increasing order; `next` goes past them.  A count that is held is not
-;; settled until its send has its hash.  A state is replaced whole, so a holder killed at any point
-;; has changed it or not; the next send takes a dead holder's place.
+;; `next` or it was #f; `next` goes past them.  They are kept as runs, pairs of a first and a last
+;; nonce, in increasing order and with a gap between any two.  A count that is held is not settled
+;; until its send has its hash.  A state is replaced whole, so a holder killed at any point has
+;; changed it or not; the next send takes a dead holder's place.
 (struct state (holder next settled? highest used-above))
 (struct holder (thread released))
 
@@ -45,9 +46,13 @@
 (define (counted-providers manager)
   (map count-provider (unbox (nonce-manager-counts manager))))
 
+;; A run of one nonce is given as that nonce.
 (define (nonces-used-above manager)
   (for/list ([count (in-list (unbox (nonce-manager-counts manager)))])
-    (state-used-above (count-state count))))
+    (for/list ([run (in-list (state-used-above (count-state count)))])
+      (match run
+        [(cons nonce nonce) nonce]
+        [_ run]))))
 
 (define (count-for! manager provider chain-id)
   (define counts (nonce-manager-counts manager))
@@ -106,12 +111,21 @@
   (set-count-state! count (struct-copy state old [holder #f]))
   (semaphore-post (holder-released (state-holder old))))
 
-(define (pass-used nonce used)
-  (match used
-    [(cons lowest higher)
-     #:when (<= lowest nonce)
-     (pass-used (max nonce (add1 lowest)) higher)]
-    [_ (values nonce used)]))
+(define (pass-used nonce runs)
+  (match runs
+    [(cons (cons from to) later)
+     #:when (<= from nonce)
+     (pass-used (max nonce (add1 to)) later)]
+    [_ (values nonce runs)]))
+
+(define (add-run from to runs)
+  (match runs
+    [(cons (and run (cons low high)) later)
+     (cond
+       [(< (add1 high) from) (cons run (add-run from to later))]
+       [(< (add1 to) low) (cons (cons from to) runs)]
+       [else (add-run (min from low) (max to high) later)])]
+    ['() (list (cons from to))]))
 
 (define (move-to! count nonce known?)
   (define old (count-state count))
@@ -143,7 +157,7 @@
 
 (define (add-used-above! count nonce)
   (define old (count-state count))
-  (define used-above (sort (cons nonce (remv nonce (state-used-above old))) <))
+  (define used-above (add-run nonce nonce (state-used-above old)))
   (set-count-state! count (struct-copy state old [used-above used-above])))
 
 ;; `send` gets its nonce and `refuse-as!`: once that is called with an `->exn`, the send entered again

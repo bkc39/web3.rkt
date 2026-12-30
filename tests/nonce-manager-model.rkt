@@ -5,7 +5,7 @@
 ;; count it reports may be behind.
 
 (module+ test
-  (require (only-in racket/list first last)
+  (require (only-in racket/list first last range)
            racket/match
            rackunit
            web3
@@ -266,4 +266,41 @@
     (define last-nonce (sub1 (expt 2 64)))
     (define p (node #:count (box (sub1 last-nonce))))
     (send-all (nonce-manager signer0) p (list last-nonce #f #f))
-    (check-equal? (sent-nonces p) (list last-nonce (sub1 last-nonce) last-nonce))))
+    (check-equal? (sent-nonces p) (list last-nonce (sub1 last-nonce) last-nonce)))
+
+  ;; What the one count of `manager` keeps after sends with `nonces`.
+  (define (kept-after manager p nonces)
+    (send-all manager p nonces)
+    (match-define (list kept) (nonces-used-above manager))
+    kept)
+
+  (test-case "P13: a program that gives every nonce keeps one entry, and not one for each send"
+    (define p (node))
+    (define manager (nonce-manager signer0))
+    (check-equal? (kept-after manager p (range 200)) '((0 . 199)))
+    (check-equal? (kept-after manager p '(#f)) '())
+    (check-equal? (last (sent-nonces p)) 200))
+
+  (test-case "P14: two runs of nonces given become one when the nonce between them is given"
+    (define p (node #:count (box 5)))
+    (define manager (nonce-manager signer0))
+    (check-equal? (kept-after manager p '(10 11 7 8)) '((7 . 8) (10 . 11)))
+    (check-equal? (kept-after manager p '(8 14)) '((7 . 8) (10 . 11) 14))
+    (check-equal? (kept-after manager p '(9)) '((7 . 11) 14))
+    (check-equal? (kept-after manager p '(13 6)) '((6 . 11) (13 . 14)))
+    (check-equal? (kept-after manager p '(#f #f #f)) '())
+    (check-equal? (sent-nonces p) '(10 11 7 8 8 14 9 13 6 5 12 15)))
+
+  (test-case "P15: the count goes past a run of nonces given, and later past the next"
+    (define p (node #:count (box 5)))
+    (define manager (nonce-manager signer0))
+    (check-equal? (kept-after manager p '(6 7 9 10 #f)) '((9 . 10)))
+    (check-equal? (kept-after manager p '(#f)) '())
+    (send manager p)
+    (check-equal? (sent-nonces p) '(6 7 9 10 5 8 11)))
+
+  (test-case "P16: a node's count inside a run of nonces given goes past the whole run"
+    (define p (node #:count (box 9)))
+    (define manager (nonce-manager signer0))
+    (check-equal? (kept-after manager p '(7 8 9 10 #f)) '())
+    (check-equal? (sent-nonces p) '(7 8 9 10 11))))
