@@ -18,7 +18,8 @@ A transaction from @racket[from], an address or a signer, to @racket[to] (@racke
 contract).  It has the fields given; each field given as @racket[#f] comes from the node behind
 @racket[provider]:
 @itemlist[
- @item{the nonce, from @tt{eth_getTransactionCount} of @racket["pending"];}
+ @item{the nonce, from @tt{eth_getTransactionCount} of @racket["pending"], or the next one of a
+       @racket[nonce-manager];}
  @item{the gas limit, from @tt{eth_estimateGas}, with @racket[gas-margin] added;}
  @item{for type 2, the priority fee from @racket[eth-max-priority-fee-per-gas], and a fee cap of
        twice the latest block's base fee plus the priority fee;}
@@ -105,7 +106,8 @@ outcome is unknown, such as one the node answers with another hash, raises
 raises @racket[exn:fail:web3:transaction].
 
 Each call reads the pending nonce, so sends in a row from one signer get consecutive nonces.
-Sends from one signer in several threads at once may get the same one.
+Sends from one signer in several threads at once may get the same one, and only one transaction with
+a nonce is mined.  From a @racket[nonce-manager] each gets its own.
 
 @examples[#:eval send-eval
           (send-signed-transaction signer recipient #:value (ether->wei "1.5")

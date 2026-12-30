@@ -25,6 +25,10 @@
          (only-in (submod "typed-data.rkt" internal) typed-data/c))
 
 (define signer/c (opaque/c 'signer? "a signer" signer?))
+(define (nonce-manager? _v)
+  (error 'unimplemented))
+
+(define nonce-manager/c (opaque/c 'nonce-manager? "a nonce manager" nonce-manager?))
 (define provider/c (or/c #f provider?))
 
 (provide gen:signer
@@ -39,7 +43,11 @@
           [local-signer (opaque-> secret-key/c local-signer?)]
           [local-signer? (opaque-> any/c boolean?)]
           [node-signer (opaque-> address/c [#:provider provider/c] node-signer?)]
-          [node-signer? (opaque-> any/c boolean?)]))
+          [node-signer? (opaque-> any/c boolean?)]
+          [nonce-manager (opaque-> signer/c nonce-manager?)]
+          [nonce-manager? (opaque-> any/c boolean?)]
+          [nonce-manager-nonce (opaque-> nonce-manager/c [#:provider provider/c] uint64/c)]
+          [nonce-manager-reset! (opaque-> nonce-manager/c void?)]))
 
 (module* internal #f
   (provide raise-signer
@@ -88,6 +96,15 @@
 
 (define (node-signer address #:provider [provider #f])
   (new-node-signer (address->checksum-string address) provider))
+
+(define (nonce-manager _signer)
+  (error 'unimplemented))
+
+(define (nonce-manager-nonce _manager #:provider [_provider (current-provider)])
+  (error 'unimplemented))
+
+(define (nonce-manager-reset! _manager)
+  (error 'unimplemented))
 
 (define (local-sign-digest who signer digest)
   (sign-digest/who who (local-signer-key signer) digest))

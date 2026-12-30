@@ -74,6 +74,72 @@ another order than the EIP's; a @racket[local-signer] signs such typed data.
 @defproc[(node-signer? [v any/c]) boolean?]{
 Whether @racket[v] is a signer made by @racket[node-signer].}
 
+@section[#:tag "signer-nonces"]{Nonce Managers}
+
+@defproc[(nonce-manager [signer signer?]) nonce-manager?]{
+A signer that signs as @racket[signer] does and counts the nonces its sends use, so that sends from
+several threads at once each get their own.  Give it to a send, to @racket[current-account] or to
+@racket[#:from] in place of @racket[signer].
+
+The first send reads the count from @tt{eth_getTransactionCount} of @racket["pending"], and each one
+after it takes the next nonce without asking.  A manager's sends to one provider go one at a time,
+from taking the nonce, through signing, until the node answers with the hash.  Estimating, asking
+for fees and waiting for a receipt hold up no other send.
+
+A send that ends without its hash is not made again.  Its error is raised as from @racket[signer],
+and the next send reads the count again.  It takes the node's count, or the nonce of the send that
+failed when the node's is lower.  So a refused send leaves no gap, and after @tt{nonce too low} the
+next send has a good nonce.  After @racket[exn:fail:web3:sent] the next send may have the lost
+transaction's nonce, if the node says it is free; at most one of the two is mined.
+
+A @racket[#:nonce] given to a send is the one used, and the manager counts it only when it is the
+next.  @racket[fill-transaction] and the other fills give the next nonce and do not take it, and the
+send after a fill reads the count again.
+
+A manager counts for each provider, by its identity, and for each chain id the provider gives.  Use
+one manager for a key, through one provider.  Another manager, another program or the key's own
+signer may take the same nonce.  The node then refuses one of the two transactions, or replaces a
+pending one with one whose fees are high enough.  A manager is for the threads of one place.
+
+A transaction that is never mined holds up every later one from its account, with a manager or
+without.  So does one the node has dropped: see @racket[nonce-manager-reset!].
+
+A send from an address leaves the nonce to the node.  To manage an account the node holds, make the
+manager from a @racket[node-signer].
+
+@examples[#:eval signer-eval
+          (define manager (nonce-manager signer))
+          manager
+          (define (transaction-hash-of params)
+            (signed-transaction-hash
+             (bytes->signed-transaction (hex-string->bytes (car params)))))
+          (define node
+            (mock-provider (hash "eth_chainId" "0x7a69"
+                                 "eth_getTransactionCount" "0x5"
+                                 "eth_sendRawTransaction" transaction-hash-of)))
+          (define (pay)
+            (send-transaction manager "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+                              #:gas-limit 21000 #:max-fee-per-gas (gwei->wei 2)
+                              #:max-priority-fee-per-gas (gwei->wei 1)
+                              #:provider node))
+          (equal? (pay) (pay))
+          (map car (mock-provider-calls node))
+          (nonce-manager-nonce manager #:provider node)]}
+
+@defproc[(nonce-manager? [v any/c]) boolean?]{
+Whether @racket[v] is a signer made by @racket[nonce-manager].}
+
+@defproc[(nonce-manager-nonce [manager nonce-manager?]
+                              [#:provider provider (or/c #f provider?) (current-provider)])
+         uint64/c]{
+The nonce the next send through @racket[provider] would use.  Nothing takes it, and as after a fill,
+the next send reads the count again.  It waits for a send under way.}
+
+@defproc[(nonce-manager-reset! [manager nonce-manager?]) void?]{
+Forgets every count, after the sends under way, so that the next send takes the node's count even
+when it is lower.  Use it when the node has gone back: it dropped pending transactions, or a
+development chain was reset or taken back with @racket[evm-revert].}
+
 @section[#:tag "signer-writing"]{Writing a Signer}
 
 @defthing[gen:signer any/c]{
