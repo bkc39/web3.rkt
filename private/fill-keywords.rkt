@@ -6,14 +6,18 @@
          racket/contract/base
          (only-in "../rpc.rkt" current-provider)
          (only-in "../transaction.rkt" access-list/c uint256/c uint64/c)
-         (only-in "contracts.rkt" errors/c provider/c)
+         (only-in "contracts.rkt" errors/c provider/c to/c)
          (only-in "opaque.rkt" opaque opaque->)
          (only-in "receipt-wait.rkt" wait-keywords wait-order wait-table)
          syntax/parse/define
          (only-in "who.rkt" define/who))
 
-(provide contract-options->order
+(provide changing->
+         changing/receipt->
+         contract-options->order
          default-gas-margin
+         define/changing
+         define/changing/receipt
          define/filling
          define/sending
          define/sending/receipt
@@ -33,6 +37,7 @@
          fill-order-set
          fill-order-type
          fill-order-value
+         fields->fill-order
          fill-table-contracts
          filling->
          gas-margin/c
@@ -50,20 +55,27 @@
               (~optional (~seq #:contract-keyword (~and other (~or* _:keyword #f))))]
              #:with contract-keyword #'(~? other kw))))
 
+(define (or-false/c contract)
+  (if ((flat-contract-predicate contract) #f) contract (or/c #f contract)))
+
 (define-syntax-parse-rule (define-fill-keywords order:id define/filling:id filling->:id
                             options->order:id table-contracts:id
                             #:fields (sent:fill-keyword ...)
                             #:options (option:fill-keyword ...)
-                            #:waiting wait:wait-table)
+                            #:waiting wait:wait-table
+                            #:changing define/changing:id changing->:id)
   #:with (key:fill-keyword ...) #'(sent ... option ...)
   #:with new-order (format-id #'order "new-~a" #'order)
   #:with order-ref (format-id #'order "~a-ref" #'order)
   #:with order-set (format-id #'order "~a-set" #'order)
   #:with order->hash (format-id #'order "~a->hash" #'order)
+  #:with fields->order (format-id #'order "fields->~a" #'order)
   #:with (accessor ...) (for/list ([field (in-list (attribute key.field))])
                           (format-id #'order "~a-~a" #'order field))
   #:with (sent-accessor ...) (for/list ([field (in-list (attribute sent.field))])
                                (format-id #'order "~a-~a" #'order field))
+  #:with (option-accessor ...) (for/list ([field (in-list (attribute option.field))])
+                                 (format-id #'order "~a-~a" #'order field))
   (begin
     (struct order (key.field ...) #:constructor-name new-order #:omit-define-syntaxes)
     (define (order (~@ key.kw [key.field key.unset]) ...)
@@ -79,6 +91,8 @@
                    [unset (in-list (list sent.unset ...))]
                    #:unless (equal? value unset))
         (values name value)))
+    (define (fields->order fields options)
+      (new-order (hash-ref fields 'sent.field sent.unset) ... (option-accessor options) ...))
     (module names racket/base
       (provide contract-fields contract-options wait-options)
       (define contract-fields (filter values '(sent.contract-keyword ...)))
@@ -103,7 +117,28 @@
                                          [extra-kw:keyword extra/c:expr] (... ...)
                                          result/c:expr)
       (opaque-> positional/c (... ...) [key.kw key.contract] ...
-                [extra-kw extra/c] (... ...) result/c))))
+                [extra-kw extra/c] (... ...) result/c))
+    ;; `given` is a hash of the fields given, 'to among them, and `options` an order without fields.
+    (define-syntax-parse-rule (define/changing (name:id who:id (positional:id (... ...)) given:id
+                                                 options:id
+                                                 (~seq extra-kw:keyword [extra:id default:expr])
+                                                 (... ...))
+                                body:expr (... ...+))
+      (define/who (name who positional (... ...) #:to [to #f] (~@ sent.kw [sent.field #f]) ...
+                        (~@ option.kw [option.field option.unset]) ...
+                        (... (~@ extra-kw [extra default])) (... ...))
+        (define given
+          (for/hasheq ([field (in-list '(to sent.field ...))]
+                       [value (in-list (list to sent.field ...))]
+                       #:when value)
+            (values field value)))
+        (define options (order (~@ option.kw option.field) ...))
+        body (... ...)))
+    (define-syntax-parse-rule (changing-> (positional/c:expr (... ...))
+                                          [extra-kw:keyword extra/c:expr] (... ...)
+                                          result/c:expr)
+      (opaque-> positional/c (... ...) [#:to to/c] [sent.kw (or-false/c sent.contract)] ...
+                [option.kw option.contract] ... [extra-kw extra/c] (... ...) result/c))))
 
 (define-fill-keywords fill-order define/filling filling->
   contract-options->order fill-table-contracts
@@ -121,7 +156,8 @@
   #:options
   ([#:errors errors errors/c '()]
    [#:provider provider provider/c (current-provider)])
-  #:waiting wait-keywords)
+  #:waiting wait-keywords
+  #:changing define/changing changing->)
 
 (define-syntax-parse-rule (define-with-wait define/waiting:id waiting->:id
                             define/base:id base->:id wait:wait-table)
@@ -137,6 +173,7 @@
       (base-> positional/c extra (... ...) [wait.kw wait.contract] ... result/c))))
 
 (define-with-wait define/waiting waiting-> define/filling filling-> wait-keywords)
+(define-with-wait define/changing/receipt changing/receipt-> define/changing changing-> wait-keywords)
 
 (define-syntax-parse-rule (define-with-gas-margin define/sending:id sending->:id
                             define/base:id base->:id)

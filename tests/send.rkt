@@ -282,7 +282,8 @@
 
   (define send-names
     '(call-transaction current-gas-price-strategy estimate-transaction fill-transaction
-                       rpc-gas-price-strategy send-signed-transaction
+                       modify-transaction modify-transaction/receipt replace-transaction
+                       replace-transaction/receipt rpc-gas-price-strategy send-signed-transaction
                        send-signed-transaction/receipt send-transaction send-transaction/receipt
                        exn:fail:web3:fill exn:fail:web3:fill? exn:fail:web3:fill-reason
                        struct:exn:fail:web3:fill exn:fail:web3:sent exn:fail:web3:sent?

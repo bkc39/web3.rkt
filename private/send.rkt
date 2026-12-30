@@ -22,6 +22,7 @@
 (provide call-order
          call-transaction
          estimate-order
+         send-from
          send-signed-transaction
          send-signed-transaction/receipt
          send-transaction
@@ -171,12 +172,15 @@
           (settle who tx-hash #f (order->call-object order address to gas) wait
                   (fill-order-errors order) (fill-order-provider order) creates?)))
 
+(define (send-from who sender to order margin)
+  (cond
+    [(signer? sender) (signed-transaction-hash (send-raw who sender to order margin))]
+    [else
+     (define-values (tx-hash _gas) (send-from-node who sender to order margin))
+     tx-hash]))
+
 (define/sending (send-transaction who (sender to) order margin)
-  (define-values (tx-hash _gas)
-    (if (signer? sender)
-        (values (signed-transaction-hash (send-raw who sender to order margin)) #f)
-        (send-from-node who sender to order margin)))
-  tx-hash)
+  (send-from who sender to order margin))
 
 (define/sending/receipt (send-transaction/receipt who (sender to) order margin wait)
   (define-values (_tx-hash receipt)

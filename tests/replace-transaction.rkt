@@ -412,6 +412,25 @@
       (check-equal? (exn-message result) (exn-message plain))
       (check-equal? (vector-ref (struct->vector result) 0) (vector-ref (struct->vector plain) 0))))
 
+  (test-case "R21: an old fee that is not there, or that cannot be raised, is the node's fault"
+    (define most (number->hex-string (sub1 (expt 2 256))))
+    (for* ([row (in-list
+                 `((,legacy gasPrice null #rx"malformed transaction gas price")
+                   (,legacy gasPrice ,most #rx"malformed fee of the old transaction")
+                   (,dynamic maxPriorityFeePerGas null
+                             #rx"malformed transaction max priority fee per gas")
+                   (,dynamic maxFeePerGas ,most #rx"malformed fee of the old transaction")))]
+           [change (in-list (list replaced modified))])
+      (match-define (list stx key answer message) row)
+      (define json (hash-set (info-json stx) key answer))
+      (define-values (result calls)
+        (if (eq? change replaced)
+            (replacing replace-transaction stx anvil-alice '() #:json json anvil-bob)
+            (replacing modify-transaction stx anvil-alice '() #:json json)))
+      (check-pred exn:fail:web3? result (format "~a ~a" key answer))
+      (check-regexp-match message (exn-message result))
+      (check-false (member node-sends (method-names calls)))))
+
   (test-case "R14: a chain with no base fee: type 2 is still raised, by an eighth"
     (for ([from (in-list both)])
       (define-values (_result calls)

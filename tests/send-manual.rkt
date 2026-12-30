@@ -42,6 +42,21 @@
                         (gas . "0x1d8a8"))))))
       ((void)
        (void)
+       (void)
+       (void)
+       (void)
+       (value "0x3f78fbf06463785e7696a1d83dabaeda499970e06d89d28d699a2a57181c8db8")
+       (value ("eth_getTransactionByHash" "eth_chainId" "eth_estimateGas" "eth_sendRawTransaction"))
+       (raises ,(string-append "replace-transaction: wrong sender: transaction "
+                               "0x0b5a507f3974513cd546ccb2607fa33f71e90055ca98d9e7b728024a3e5e08e7 is from "
+                               "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266, not "
+                               "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")))
+      ((value "0xc9074438d2ea242f9acb1fe1a647326618efbc303a8228cfec5e4e423a4dae4d")
+       (void)
+       (value 11250000000)
+       (value 5))
+      ((void)
+       (void)
        (value 0)
        (value 10000000000))
       ((void)
@@ -70,6 +85,9 @@
 
   (define claims
     '("An estimate is the gas limit the transaction would need now"
+      "so that at most one of the two is mined."
+      "To cancel it, send nothing to yourself."
+      "A fee not given is an eighth more than the old one's, rounded up, or what a new"
       "Ethereum charges for the gas a transaction uses, not for its gas limit"
       "spends all the gas it is given, as one that halts does"
       "A chain that charges for the gas limit charges for the margin."
