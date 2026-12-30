@@ -260,8 +260,9 @@ send given a @racket[#:nonce] read before it, with
 receipt.
 
 @racket[cause] is the error, or @racket[#f] when the node answered something other than the
-hash.  When the wait for the receipt took too long it is an @racket[exn:fail:web3:unconfirmed], and
-@racket[(wait-for-receipt tx-hash)] goes on waiting.
+hash.  When the wait ended too soon it is an @racket[exn:fail:web3:unconfirmed].  Then
+@racket[wait-for-receipt] with @racket[tx-hash] and the same @racket[#:confirmations] goes on
+waiting.
 
 Failures that mean nothing was sent are raised unchanged: the node's refusals
 (@racket[exn:fail:web3:rpc]) and 4xx answers (@racket[exn:fail:web3:http]), and transport

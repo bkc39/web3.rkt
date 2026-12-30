@@ -4,6 +4,7 @@
   (require (only-in racket/match match-define)
            (only-in racket/string string-contains? string-normalize-spaces string-split)
            rackunit
+           (only-in web3/anvil anvil-mine)
            (only-in web3/private/fill fill-reasons)
            "helpers/manual.rkt")
 
@@ -100,4 +101,17 @@
                                 "An estimate of the gas @racket[tx] would use"
                                 "Gas that is not used is not paid for"
                                 "needs a @racket[gas-margin] of 0"))])
-      (check-false (string-contains? manual falsehood) falsehood))))
+      (check-false (string-contains? manual falsehood) falsehood)))
+
+  (test-case "M4: the manual says how to go on waiting, and what ends a wait for a depth on an anvil"
+    (define manual (string-normalize-spaces (manual-text)))
+    (for ([claim (in-list (list
+                           (string-append
+                            "@racket[wait-for-receipt] with @racket[tx-hash] and the same "
+                            "@racket[#:confirmations] goes on waiting.")
+                           (string-append
+                            "a wait there for more than one confirmation ends only when further "
+                            "blocks are mined. @racket[anvil-mine] mines one")))])
+      (check-true (string-contains? manual claim) claim))
+    (check-false (string-contains? manual "@racket[(wait-for-receipt tx-hash)] goes on waiting"))
+    (check-pred procedure? anvil-mine)))

@@ -76,11 +76,15 @@ that waits takes it too.
 
 A block that is @racket["finalized"] is not replaced.  On mainnet a block is finalized after about a
 quarter of an hour, and each confirmation takes 12 seconds.  A wait has 120 seconds unless it is
-given a @racket[#:timeout], so a longer one needs it.
+given a @racket[#:timeout], so a longer wait needs one.
 
 @racketblock[
 (wait-for-receipt tx-hash #:confirmations 30 #:timeout 600)
 (wait-for-receipt tx-hash #:confirmations "finalized" #:timeout 1800)]
+
+A local anvil mines a block only when a transaction arrives, so a wait there for more than one
+confirmation ends only when further blocks are mined.  @racket[anvil-mine] mines one, and an anvil
+started with @racket[#:args '("--block-time" "1")] mines one every second.
 
 A wait that ends too soon raises @racket[exn:fail:web3:unconfirmed], which holds the receipt if the
 transaction is in a block.  From a send it is the cause of an @racket[exn:fail:web3:sent].  The

@@ -340,7 +340,6 @@
     result
     body ...))
 
-;; The keywords of a procedure that sends and waits.
 (begin-for-syntax
   (define-splicing-syntax-class waiting
     (pattern (~seq #:waiting)

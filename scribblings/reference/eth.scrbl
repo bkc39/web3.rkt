@@ -333,9 +333,8 @@ and @racket[(- n 1)] blocks on top of it.  @racket["safe"] and @racket["finalize
 node's block of that name is the receipt's or a later one.  @racket[eth-get-transaction-receipt]
 reads a receipt without waiting.
 
-A chain can replace its last blocks.  The receipt returned was read again once its block was deep
-enough.  When the transaction is then in no block, or in one that is not deep enough, the wait goes
-on, with the time it has left.
+A chain can replace its last blocks, so the receipt is read again once its block is deep enough.  If
+the transaction is no longer in a block that deep, the wait goes on in the time left.
 
 Raises @racket[exn:fail:web3:unconfirmed] when the wait has taken @racket[timeout] seconds; with
 @racket[#f] it has no limit.  Its last requests are reads like any other, so their retries may run
@@ -343,9 +342,9 @@ past @racket[timeout].  A node that answers that it is still indexing transactio
 yet; its other errors are raised as they are, one for a @racket["safe"] or @racket["finalized"] it
 does not know included.
 
-@racket[interval] is the seconds between two looks.  With @racket[#f] the first wait is 2
-milliseconds and each is twice the one before, up to a quarter second until there is a receipt and
-4 seconds after.  The sends that wait for a receipt take the same three options.
+@racket[interval] is the seconds between two polls.  With @racket[#f] the first pause is 2
+milliseconds and each is twice the one before, up to a quarter second while there is no receipt and
+4 seconds while there is one.  The sends that wait for a receipt take the same three options.
 
 @examples[#:eval results-eval
           (define tx-hash (hash-ref receipt-json 'transactionHash))
