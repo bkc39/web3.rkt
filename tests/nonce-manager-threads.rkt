@@ -199,4 +199,15 @@
        (check-equal? (unbox (strict-taken p)) '())
        (semaphore-post gate)
        (await-all (list holder waiting))
-       (check-equal? (unbox (strict-taken p)) '(2 1))))))
+       (check-equal? (unbox (strict-taken p)) '(2 1)))))
+
+  (test-case "T11: a thread suspended at the node holds the manager until it resumes"
+    (with-held-send
+     (lambda (p manager holder gate _)
+       (define waiting (send-in-thread manager p 2))
+       (thread-suspend holder)
+       (semaphore-post gate)
+       (check-false (sync/timeout 0.1 waiting))
+       (thread-resume holder)
+       (await-all (list holder waiting))
+       (check-equal? (list (unbox (strict-taken p)) (strict-counts p)) '((2 1) 1))))))

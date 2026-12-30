@@ -317,6 +317,23 @@
     (check-equal? (list (remove-duplicates (sent-nonces p)) (count-requests p))
                   (list (list (- (expt 2 64) 1)) 2)))
 
+  (test-case "G10: a malformed count or chain id raises exn:fail:web3, and is not kept"
+    (define (check-malformed p what)
+      (define e (raised (lambda () (nonce-manager-nonce manager #:provider p))))
+      (check-pred exn:fail:web3? e)
+      (check-regexp-match (format "^nonce-manager-nonce: malformed ~a from the node" what)
+                          (exn-message e)))
+    (define manager (nonce-manager signer0))
+    (define answer (box "0x10000000000000000"))
+    (define p (node (hash "eth_getTransactionCount" (lambda (_) (unbox answer)))))
+    (check-malformed p "transaction count")
+    (set-box! answer "many")
+    (check-malformed p "transaction count")
+    (set-box! answer "0x5")
+    (send manager p)
+    (check-equal? (sent-nonces p) '(5))
+    (check-malformed (node (hash "eth_chainId" "0x10000000000000000")) "chain id"))
+
   ;;;; a send that fails
 
   ;; Each fails the second send, whose nonce is 5; `raises` is what it raises.

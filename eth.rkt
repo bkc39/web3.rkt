@@ -32,6 +32,7 @@
          (only-in "private/field-contracts.rkt" bytes32/c hash-string/c)
          (only-in "private/node.rkt"
                   node-hash->string
+                  node-natural
                   node-quantity->number
                   node-quantity?
                   raise-node-malformed)
@@ -115,7 +116,9 @@
 
 (module* internal #f
   (provide call-with-priority-fee-fallback
+           chain-id/who
            current-receipt-sleep
+           pending-nonce/who
            wait-for-receipt/who))
 
 (define (quantity->number v)
@@ -264,6 +267,14 @@
 (define-jsonrpc-endpoint eth_getFilterChanges (-> hex-string? (listof (or/c hex-string? hash?))))
 (define-jsonrpc-endpoint eth_getFilterLogs (-> hex-string? objects/c))
 (define-jsonrpc-endpoint eth_uninstallFilter (-> hex-string? boolean?))
+
+(define (chain-id/who who provider)
+  (node-natural who "chain id" (rpc-call "eth_chainId" '() #:provider provider) 64))
+
+(define (pending-nonce/who who address provider)
+  (node-natural who "transaction count"
+                (rpc-call "eth_getTransactionCount" (list address "pending") #:provider provider)
+                64))
 
 (define history-blocks 10)
 (define history-newest "pending")

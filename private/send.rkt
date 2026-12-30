@@ -93,8 +93,11 @@
                     sender address)))
 
 (define (send-raw who signer to order margin)
+  (call-with-filled who signer to order margin
+                    (lambda (address tx) (send-filled who signer address tx order))))
+
+(define (send-filled who signer address tx order)
   (define provider (fill-order-provider order))
-  (define-values (address tx) (fill who signer to order margin))
   (define stx (signed-for who signer tx address provider))
   (define tx-hash (signed-transaction-hash stx))
   (define raw (bytes->hex-string (signed-transaction->bytes stx)))
