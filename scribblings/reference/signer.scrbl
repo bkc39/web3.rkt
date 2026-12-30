@@ -82,9 +82,13 @@ several threads at once each get their own.  Give it to a send, to @racket[curre
 @racket[#:from] in place of @racket[signer].
 
 The first send reads the count from @tt{eth_getTransactionCount} of @racket["pending"], and each one
-after it takes the next nonce without asking.  A manager's sends to one provider go one at a time,
-from taking the nonce, through signing, until the node answers with the hash.  Estimating, asking
-for fees and waiting for a receipt hold up no other send.
+after it takes the next nonce without asking.  The manager asks again after a send given another
+nonce than the next, and until the count is past the highest nonce it has sent; a reset does not
+change that.
+
+A manager's sends to one provider go one at a time, from taking the nonce, through signing, until
+the node answers with the hash.  Estimating, asking for fees and waiting for a receipt hold up no
+other send.
 
 A send that ends without its hash is not made again, and raises what it would raise from
 @racket[signer].  The next send reads the count again, and takes the higher of the node's count and
@@ -108,7 +112,7 @@ pending one with one whose fees are high enough.  A manager is for the threads o
 While a send is under way, its signer and its provider must not send from the same manager.  In the
 same thread that raises @racket[exn:fail:web3]; from another thread that the first waits for, both
 wait for ever.  A send left by a continuation jump cannot be entered again: that raises
-@racket[exn:fail:web3] too.
+@racket[exn:fail:web3], or @racket[exn:fail:web3:sent] when its transaction may have been sent.
 
 A transaction that is never mined holds up every later one.  So does one that the node drops, until
 @racket[nonce-manager-reset!].

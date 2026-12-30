@@ -282,9 +282,9 @@ does.
           (for-each thread-wait (map transfer '(1 2 3 4)))
           (- (token-balance-of gold bob) before)]
 
-The manager reads the count from the node once.  After a send that fails it reads the count again,
-so the send after it has a good nonce.  It does not know of transactions sent without it, so make
-one manager for a key and send everything from it.
+The manager reads the count from the node at its first send, and again after a send that fails, so
+the send after that has a good nonce.  It does not know of transactions sent without it, so make one
+manager for a key and send everything from it.
 
 A transaction that is never mined holds up the ones after it.  The entry of @racket[nonce-manager]
 says more, and when to call @racket[nonce-manager-reset!].
