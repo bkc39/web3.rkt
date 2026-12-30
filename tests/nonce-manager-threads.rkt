@@ -283,4 +283,34 @@
     (semaphore-post gate)
     (await-all (list holder waiting))
     (check-pred string? (unbox result))
-    (check-equal? (list (taken-by p) (unbox (in-order-node-most-open p))) '((2 1) 1))))
+    (check-equal? (list (taken-by p) (unbox (in-order-node-most-open p))) '((2 1) 1)))
+
+  (test-case "T15: a look and a fill wait for the send under way, and answer after it"
+    (call-with-held-send
+     (lambda (p manager holder gate _)
+       (define looked (box #f))
+       (define filled (box #f))
+       (define looking
+         (thread (lambda () (set-box! looked (nonce-manager-nonce manager #:provider p)))))
+       (define filling
+         (thread (lambda () (set-box! filled (fill-transaction manager anvil-bob #:provider p)))))
+       (wait-until (lambda ()
+                     (and (= (times-asked "eth_chainId" (methods-asked p)) 3)
+                          (= (times-asked "eth_estimateGas" (methods-asked p)) 2))))
+       (check-false (sync/timeout 0.1 looking filling))
+       (semaphore-post gate)
+       (await-all (list holder looking filling))
+       (check-equal? (list (unbox looked) (transaction-nonce (unbox filled))) '(1 1)))))
+
+  (test-case "T16: a send runs its requests with breaks on or off, as its caller has them"
+    (define seen (box '()))
+    (define ((noting answer) params)
+      (set-box! seen (cons (break-enabled) (unbox seen)))
+      (answer params))
+    (define p
+      (node (hash "eth_getTransactionCount" (noting (lambda (_) "0x0"))
+                  "eth_sendRawTransaction" (noting raw-answer))))
+    (for ([breaks? (in-list '(#f #t))])
+      (set-box! seen '())
+      (parameterize-break breaks? (send (nonce-manager signer0) p))
+      (check-equal? (unbox seen) (list breaks? breaks?)))))

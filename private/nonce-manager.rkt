@@ -11,6 +11,9 @@
          nonce-manager-signer
          nonce-manager?)
 
+(module* internal #f
+  (provide counted-providers))
+
 (struct nonce-manager (signer address counts)
   #:property prop:custom-write
   (lambda (manager port _mode)
@@ -33,6 +36,10 @@
 
 (define (count-provider count)
   (weak-box-value (nonce-count-weak-provider count)))
+
+;; One for each count, #f where the provider is gone.
+(define (counted-providers manager)
+  (map count-provider (unbox (nonce-manager-counts manager))))
 
 (define (count-for! manager provider chain-id)
   (define counts (nonce-manager-counts manager))

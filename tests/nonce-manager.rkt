@@ -8,6 +8,7 @@
            racket/match
            rackunit
            web3
+           (only-in (submod web3/private/nonce-manager internal) counted-providers)
            "helpers/entry-points.rkt"
            "helpers/mock.rkt"
            "helpers/nonces.rkt"
@@ -218,6 +219,14 @@
     (collect-garbage)
     (check-false (weak-box-value kept))
     (check-pred signer? manager))
+
+  (test-case "C9: a manager drops the count of a provider that is gone"
+    (define manager (nonce-manager signer0))
+    (for ([_ (in-range 5)]) (send manager (node)))
+    (collect-garbage)
+    (define p (node))
+    (send manager p)
+    (check-equal? (counted-providers manager) (list p)))
 
   ;;;; a nonce given, a fill, a look, a reset
 
