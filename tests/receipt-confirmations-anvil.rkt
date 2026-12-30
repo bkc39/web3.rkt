@@ -161,11 +161,14 @@
            (define tx-hash (send-transaction anvil-alice anvil-bob #:value 1))
            ;; cast asks for the receipt twice, and for the height once it waits
            (define waiting (make-semaphore 0))
+           (define receipt-asked? #f)
            (define (forward request)
              (match-define (hash-table ('id id) ('method method) ('params params) _ ...) request)
              (define answer (rpc-call method params #:provider node))
-             (when (equal? method "eth_blockNumber")
-               (semaphore-post waiting))
+             (match method
+               ["eth_getTransactionReceipt" (set! receipt-asked? #t)]
+               ["eth_blockNumber" #:when receipt-asked? (semaphore-post waiting)]
+               [_ (void)])
              (result-body id answer))
            (define (check-cast-waits forwarder _seen)
              (define result (make-channel))
