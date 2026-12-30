@@ -84,8 +84,8 @@ ended in.  A malformed or zero
 estimate raises @racket[exn:fail:web3] and nothing is sent.
 
 Once the transaction is sent, the receipt is awaited as by @racket[wait-for-receipt] with
-@racket[confirmations], @racket[timeout] and @racket[interval]; a failed transaction is raised
-once its block has @racket[confirmations].
+@racket[confirmations], @racket[timeout], @racket[interval] and @racket[check-replacement?]; a failed
+transaction is raised once its block has @racket[confirmations].
 The node's refusals are raised unchanged; a send whose outcome is unknown,
 such as one not confirmed in time, raises @racket[exn:fail:web3:sent].
 

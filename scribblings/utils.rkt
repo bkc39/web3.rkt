@@ -105,6 +105,7 @@
          contract-eval
          data-argument-contract
          defproc/contract
+         defproc/changing
          defproc/filling
          event-eval
          guide-introduction
@@ -132,7 +133,7 @@
 (define transaction-eval (make-base-eval '(require web3)))
 (define typed-data-eval (make-base-eval '(require web3)))
 (define signer-eval (make-base-eval '(require racket/match web3)))
-(define send-eval (make-base-eval '(require web3)))
+(define send-eval (make-base-eval '(require racket/match web3)))
 (define results-eval
   (make-base-eval
    '(require web3)
@@ -347,7 +348,8 @@
              #'([#:confirmations confirmations
                                  (or/c exact-positive-integer? "safe" "finalized") 1]
                 [#:timeout timeout (or/c #f (and/c real? (not/c nan?))) 120]
-                [#:interval interval (or/c #f (>=/c 0)) #f]))
+                [#:interval interval (or/c #f (>=/c 0)) #f]
+                [#:check-replacement? check-replacement? boolean? #f]))
     (pattern (~seq)
              #:with (row ...) #'())))
 
@@ -373,5 +375,25 @@
     #:gas [#:gas-limit gas-limit]
     #:before-options ()
     #:after-options (more ... wait.row ...)
+    result
+    body ...))
+
+(define-syntax-parse-rule (defproc/changing (name:id positional ...) wait:waiting
+                            result:expr body ...)
+  (defproc (name positional ...
+            [#:to to (or/c #f address?) #f]
+            [#:value value (or/c #f uint256/c) #f]
+            [#:data data (or/c #f bytes?) #f]
+            [#:nonce nonce (or/c #f uint64/c) #f]
+            [#:gas-limit gas-limit (or/c #f uint64/c) #f]
+            [#:chain-id chain-id (or/c #f uint64/c) #f]
+            [#:type type (or/c #f 0 1 2) #f]
+            [#:gas-price gas-price (or/c #f uint256/c) #f]
+            [#:max-priority-fee-per-gas max-priority-fee-per-gas (or/c #f uint256/c) #f]
+            [#:max-fee-per-gas max-fee-per-gas (or/c #f uint256/c) #f]
+            [#:access-list access-list (or/c #f access-list/c) #f]
+            [#:errors errors (listof (or/c string? abi-signature?)) '()]
+            [#:provider provider (or/c #f provider?) (current-provider)]
+            wait.row ...)
     result
     body ...))
