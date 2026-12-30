@@ -10,7 +10,6 @@
            racket/string
            rackunit
            web3
-           (only-in web3/private/define-contract solidity-name->racket-name)
            "../examples/common.rkt"
            "helpers/define-contract.rkt"
            "helpers/mock.rkt"
@@ -37,7 +36,7 @@
         (for/list ([item (in-list (hash-ref (artifact contract) 'abi))]
                    #:when (equal? (hash-ref item 'type) "function")
                    #:unless (member (hash-ref item 'stateMutability) '("view" "pure")))
-          (string->symbol (format "c-~a/call" (solidity-name->racket-name (hash-ref item 'name))))))
+          (string->symbol (format "c-~a/call" (abi-name->symbol (hash-ref item 'name))))))
       (define names
         (contract-names '#:file (path->string (path->complete-path (artifact-path contract)))))
       (check-true (pair? expected) contract)
@@ -320,7 +319,7 @@
       ((set! vault-take/call 5)
        "vault-take/call: cannot mutate a bound procedure")
       ((vault-take ,token 1 #:block 5)
-       "vault-take: take is nonpayable; #:block is not allowed" #:block)))
+       "vault-take: take is sent, not called; #:block is not allowed" #:block)))
 
   (test-case "a mistake where a call procedure is applied is a syntax error there"
     (define ns (fresh-namespace))

@@ -878,3 +878,15 @@ The JSON ABI of @racket[d].
 @examples[#:eval description-eval
  (contract-abi->jsexpr
   (contract-abi '((function count () #:view #:returns ([#f uint256])))))]}
+
+@defproc[(abi-name->symbol [name abi-identifier/c]) (or/c #f symbol?)]{
+The name @racket[define-contract] gives a function or event named @racket[name], without the
+contract's name before it or a suffix such as @racketidfont{-event}: its words in lowercase, joined
+with @litchar{-}.
+@secref["binding-contracts"] says where words split.  A name with no words, such as @tt{_}, gives
+@racket[#f].
+
+@examples[#:eval description-eval
+ (abi-name->symbol "balanceOf")
+ (abi-name->symbol "onERC721Received")
+ (abi-name->symbol "_")]}

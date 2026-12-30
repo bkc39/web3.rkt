@@ -9,7 +9,7 @@
          "type.rkt"
          (submod "type.rkt" private)
          "../private/abi-item.rkt"
-         (only-in "../private/binding-rules.rkt" count-of or-list))
+         (only-in "../private/binding-rules.rkt" abi-name->symbol count-of or-list))
 
 (provide
  abi-item-spec/c
@@ -66,7 +66,9 @@
   [contract-abi-event (-> contract-abi? event-key/c abi-event?)]
   [contract-abi-error (-> contract-abi? signature-key/c abi-error?)]
   [jsexpr->contract-abi (-> any/c contract-abi?)]
-  [contract-abi->jsexpr (-> contract-abi? (listof hash?))]))
+  [contract-abi->jsexpr (-> contract-abi? (listof hash?))]
+
+  [abi-name->symbol (-> abi-identifier/c (or/c #f symbol?))]))
 
 (define parameter-spec/c
   (flat-named-contract 'parameter-spec/c

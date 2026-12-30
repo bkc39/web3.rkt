@@ -322,15 +322,19 @@ The logs matching @racket[filter], a hash table with keys such as
 
 @defproc[(wait-for-receipt [tx-hash #,hash-argument-contract]
                            [#:timeout timeout real? 30.0]
-                           [#:interval interval real? 0.002]
+                           [#:interval interval (or/c #f (>=/c 0)) #f]
                            [#:provider provider (or/c #f provider?) (current-provider)])
          receipt?]{
-Polls for the receipt of @racket[tx-hash], starting every
-@racket[interval] seconds and backing off to every quarter second, or keeping
-@racket[interval] when it is longer.
+Asks for the receipt of @racket[tx-hash] every @racket[interval] seconds until the node has it.
+With @racket[#f] the first wait is 2 milliseconds and each is twice the one before, up to a quarter
+second.  The sends that wait for a receipt poll the same way.
 Raises @racket[exn:fail:web3] if no receipt appears within
 @racket[timeout] seconds, or if the receipt is not @racket[tx-hash]'s.
-Its last poll is a read like any other, so its retries may run past @racket[timeout].}
+Its last poll is a read like any other, so its retries may run past @racket[timeout].
+
+@racketblock[
+(define tx-hash (send-transaction alice bob #:value (ether->wei 1)))
+(wait-for-receipt tx-hash #:interval 4 #:timeout 120)]}
 
 @section[#:tag "eth-filters"]{Filters}
 

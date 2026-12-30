@@ -3,7 +3,7 @@
 (require (only-in compiler/cm-accomplice register-external-file)
          (only-in racket/list append-map filter-not index-of remove-duplicates)
          (only-in racket/match match)
-         (only-in racket/string string-contains? string-join string-prefix?)
+         (only-in racket/string string-contains? string-prefix?)
          syntax/parse
          "../abi/description.rkt"
          (only-in (submod "../abi/description.rkt" private) described-items raw-contract-abi)
@@ -27,19 +27,9 @@
          deployment?
          description-bindings
          rename-clause
-         solidity-name->racket-name
          source
          source-conflict
          syntax->abi-item)
-
-(define (solidity-name->racket-name name)
-  (define words
-    (for*/list ([chunk (in-list (regexp-split #rx"_+" name))]
-                #:unless (string=? chunk "")
-                [word (in-list (regexp-split #px"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"
-                                             chunk))])
-      (string-downcase word)))
-  (and (pair? words) (string-join words "-")))
 
 (define (keyword->mutability kw)
   (string->symbol (keyword->string (syntax-e kw))))
@@ -423,7 +413,7 @@
   (define (named suffix)
     (datum->syntax name (string->symbol (format "~a-~a" (syntax-e name) suffix)) name))
   (define (racket-name item)
-    (or (solidity-name->racket-name (item-name item))
+    (or (abi-name->symbol (item-name item))
         (fail form (hash-ref where item)
               (format "no Racket name for ~a; use #:rename" (item-name item)))))
   (define (binding-of id targets)

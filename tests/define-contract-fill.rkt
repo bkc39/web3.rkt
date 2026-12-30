@@ -83,7 +83,7 @@
       ((vault-deploy/fill 1 #:block 5)
        "vault-deploy/fill: the constructor is filled, not called; #:block is not allowed" #:block)
       ((vault-deploy 1 #:block 5)
-       "vault-deploy: the constructor is not payable; #:block is not allowed" #:block)
+       "vault-deploy: the constructor is sent, not called; #:block is not allowed" #:block)
       ((vault-take/estimate-gas ,token 1 #:gas-margin 0)
        "vault-take/estimate-gas: take is estimated, not sent; #:gas-margin is not allowed"
        #:gas-margin)
