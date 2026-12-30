@@ -11,6 +11,7 @@
            rackunit
            web3
            (only-in "helpers/accounts.rkt" anvil-addresses anvil-keys)
+           (only-in "helpers/manual.rkt" manual-page-forms)
            (only-in "helpers/mock.rkt" call-with-fields)
            (only-in "helpers/replacements.rkt" gwei)
            (only-in "util.rkt" alice raised))
@@ -18,9 +19,10 @@
   (define-contract counter #:file "../examples/contracts/out/Counter.sol/Counter.json")
 
   ;; One account a test, so that none depends on another's nonces.
-  (match-define (list key0 key1 key2 key3 key4 key5 key6 _ ...)
+  (match-define (list key0 key1 key2 key3 key4 key5 key6 key7 _ ...)
     (map (lambda (hex) (local-signer (hex-string->secret-key hex))) anvil-keys))
   (define bob (list-ref anvil-addresses 9))
+  (define-namespace-anchor anchor)
 
   (define (info tx-hash) (eth-get-transaction-by-hash tx-hash))
   (define (nonce-of tx-hash) (transaction-info-nonce (info tx-hash)))
@@ -33,7 +35,7 @@
       (check-equal? (exn:fail:web3:fill-reason e) reason)
       (check-true (string-contains? (exn-message e) (symbol->string who)))))
 
-  ;; Calls `change` with the hash a wait in another thread is for, once it has looked for a
+  ;; Calls `change` with the hash a wait in another thread is for, once it has checked for a
   ;; replacement, and gives what the wait gave or raised.
   (define (while-waiting wait change)
     (define node (current-provider))
@@ -168,7 +170,38 @@
                                                      #:interval 0.05 #:timeout 15 #:provider node))
                        (lambda (_) (anvil-mine))))
       (check-pred receipt? receipt)
-      (check-equal? (eth-get-transaction-count (signer-address key6)) 4)))
+      (check-equal? (eth-get-transaction-count (signer-address key6)) 4))
+
+    (test-case "P8: the Guide's programs speed up, cancel and wait out a stuck transaction"
+      (match-define (list _ ... (and send `(define tx-hash ,_)) speed-up cancel wait _ ...)
+        (manual-page-forms (collection-file-path "mainnet.scrbl" "web3" "scribblings" "guide")
+                           "racketblock"))
+      (define ns (namespace-anchor->empty-namespace anchor))
+      (define (run form) (eval form ns))
+      (parameterize ([current-namespace ns])
+        (namespace-require 'racket/base)
+        (namespace-require 'web3))
+      (namespace-set-variable-value! 'alice key7 #t ns)
+      (namespace-set-variable-value! 'bob bob #t ns)
+      (define (run-on-pending form)
+        (run send)
+        (define new (run form))
+        (check-false (info (run 'tx-hash)))
+        (anvil-mine)
+        (eth-get-transaction-receipt new))
+      (check-equal? (receipt-to (run-on-pending speed-up)) bob)
+      (define cancelled (run-on-pending cancel))
+      (check-equal? (receipt-to cancelled) (signer-address key7))
+      (check-equal? (transaction-info-gas-limit (info (hash-of cancelled))) 21000)
+      (run send)
+      (define mined #f)
+      (define seen
+        (while-waiting (lambda (node) (parameterize ([current-provider node]) (run wait)))
+                       (lambda (faster)
+                         (set! mined (replace-transaction faster key7 bob #:value 7))
+                         (anvil-mine))))
+      (check-pred receipt? seen)
+      (check-equal? (hash-of seen) mined)))
 
   (if (current-anvil-path)
       (with-anvil (#:args '("--no-mining")) (cases))
