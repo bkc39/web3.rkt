@@ -98,9 +98,9 @@
      (and (not (string-ci=? other tx-hash))
           (find-receipt other (why-replaced old (transaction-info->intent info))))]))
 
-;; A thunk that gives (find-receipt hash reason) of the transaction that used the nonce: `reason` is #f
-;; for the one waited for, which may have been mined since the wait last asked.  `known` is that one's
-;; intent, or #f to have the node asked for it, once: a node forgets a transaction that is replaced.
+;; A thunk that gives (find-receipt hash reason) of the transaction that used the nonce: `reason` is
+;; #f for the one waited for, which may have been mined since the wait last asked.  `known` is that
+;; one's intent, or #f to have the node asked for it, once: a node forgets a replaced transaction.
 (define (replacement-check who tx-hash known find-receipt provider)
   (define old known)
   (define (check)
