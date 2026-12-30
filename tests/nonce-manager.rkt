@@ -247,7 +247,7 @@
     (send manager p)
     (send manager p #:nonce 1)
     (send manager p)
-    (check-equal? (sent-nonces p) '(0 1 2)))
+    (check-equal? (list (sent-nonces p) (count-reads p)) '((0 1 2) 1)))
 
   (test-case "G3: a fill has the next nonce and takes none, on every procedure that fills"
     (define count (box 4))

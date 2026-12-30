@@ -303,4 +303,13 @@
     (define p (node #:count (box 9)))
     (define manager (nonce-manager signer0))
     (check-equal? (kept-after manager p '(7 8 9 10 #f)) '())
-    (check-equal? (sent-nonces p) '(7 8 9 10 11))))
+    (check-equal? (sent-nonces p) '(7 8 9 10 11)))
+
+  (test-case "P17: a nonce given to one provider is not counted as used for another"
+    (define left (node #:count (box 5)))
+    (define right (node #:count (box 5)))
+    (define manager (nonce-manager signer0))
+    (send manager right)
+    (send manager left #:nonce 7)
+    (send-all manager right '(#f #f #f))
+    (check-equal? (sent-nonces right) '(5 6 7 8))))
