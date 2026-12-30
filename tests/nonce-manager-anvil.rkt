@@ -188,7 +188,21 @@
         (at-once 3 1 (lambda (i) (send key4 (add1 i) #:nonce (+ nonce i)))))
       (check-equal? (map nonce-of hashes) (range nonce (+ nonce 3)))
       (anvil-mine)
-      (check-true (all-mined? hashes))))
+      (check-true (all-mined? hashes)))
+
+    (test-case "A13: a payment at a nonce above the count is not replaced by a later send"
+      (define manager (nonce-manager key5))
+      (define payee (integer->address #xbeef))
+      (define next (nonce-manager-nonce manager))
+      (define above (send-transaction manager payee #:value 5 #:nonce (add1 next)))
+      (define below (send manager 1))
+      (define after
+        (send-transaction manager alice #:value 2 #:max-priority-fee-per-gas (gwei->wei 5)
+                          #:max-fee-per-gas (gwei->wei 50)))
+      (check-equal? (map nonce-of (list below above after)) (range next (+ next 3)))
+      (anvil-mine)
+      (check-true (all-mined? (list above below after)))
+      (check-equal? (eth-get-balance payee) 5)))
 
   (when (current-anvil-path)
     (with-anvil () (mining-cases))

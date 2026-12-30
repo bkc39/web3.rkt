@@ -24,10 +24,11 @@
 (struct nonce-count (weak-provider chain-id state-box))
 
 ;; `next` is the first nonce not known to be used, or #f.  The next send has it when `settled?`, and
-;; otherwise that nonce or a later one.  A count that is held is not settled until its send has its
-;; hash.  A state is replaced whole, so a holder killed at any point has changed it or not; the next
-;; send takes a dead holder's place.
-(struct state (holder next settled?))
+;; otherwise that nonce or a later one.  `highest` is the highest nonce sent, or -1, and a count is
+;; settled only past it.  A count that is held is not settled until its send has its hash.  A state is
+;; replaced whole, so a holder killed at any point has changed it or not; the next send takes a dead
+;; holder's place.
+(struct state (holder next settled? highest))
 (struct holder (thread released))
 
 (define (count-provider count)
@@ -42,7 +43,7 @@
     (cond
       [(findf sought? old)]
       [else
-       (define new (nonce-count (make-weak-box provider) chain-id (box (state #f #f #f))))
+       (define new (nonce-count (make-weak-box provider) chain-id (box (state #f #f #f -1))))
        (if (box-cas! counts old (cons new (filter count-provider old))) new (retry))])))
 
 (define (count-state count)
@@ -67,10 +68,10 @@
   (define taking (holder (current-thread) (make-semaphore)))
   (let retry ()
     (define old (count-state count))
-    (match-define (state current next settled?) old)
+    (match-define (state current next settled? highest) old)
     (cond
       [(or (not current) (thread-dead? (holder-thread current)))
-       (if (box-cas! (nonce-count-state-box count) old (state taking next #f))
+       (if (box-cas! (nonce-count-state-box count) old (state taking next #f highest))
            (values next settled?)
            (retry))]
       [(eq? (holder-thread current) (current-thread))
@@ -94,10 +95,15 @@
   (set-next! count nonce #f)
   nonce)
 
+;; Before it is sent, since a send that is killed or gets no hash may still have reached the node.
+(define (mark-sent! count nonce)
+  (define old (count-state count))
+  (set-count-state! count (struct-copy state old [highest (max nonce (state-highest old))])))
+
 (define (settle! count nonce)
   (define after (add1 nonce))
   (if (< after (expt 2 64))
-      (set-next! count after #t)
+      (set-next! count after (> after (state-highest (count-state count))))
       (set-next! count #f #f)))
 
 (define (call-with-nonce who manager provider chain-id given read-count send)
@@ -107,6 +113,7 @@
    (lambda (stored settled?)
      (define next (if given stored (read-next! count stored settled? read-count)))
      (define nonce (or given next))
+     (mark-sent! count nonce)
      (begin0 (send nonce)
              (when (eqv? nonce next)
                (settle! count nonce))))))
