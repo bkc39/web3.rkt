@@ -21,25 +21,24 @@
 (provide call-order
          call-transaction
          estimate-order
-         receipt-timeout
          send-signed-transaction
          send-signed-transaction/receipt
          send-transaction
          send-transaction/receipt
          submit)
 
-(define receipt-timeout (make-parameter 30.0))
-
 (define (of-transaction what tx-hash)
   (format "~a of transaction ~a" what tx-hash))
 
-(define (unread-receipt _who raw _tx-hash)
-  raw)
-
-(define (outcome who tx-hash provider creates?)
-  (define raw
-    (await-receipt 'wait-for-receipt tx-hash unread-receipt 1 (receipt-timeout) #f provider))
-  (define receipt (jsexpr->receipt-of who raw tx-hash (of-transaction "" tx-hash)))
+(define (outcome who tx-hash wait provider creates?)
+  (define (read-receipt _who raw tx-hash)
+    (jsexpr->receipt-of who raw tx-hash (of-transaction "" tx-hash)))
+  (define receipt
+    (await-receipt 'wait-for-receipt tx-hash read-receipt
+                   (wait-order-confirmations wait)
+                   (wait-order-timeout wait)
+                   (wait-order-interval wait)
+                   provider))
   (cond
     [(not (receipt-status receipt))
      (raise-node-missing who (of-transaction "receipt status" tx-hash))]
@@ -49,10 +48,10 @@
 
 ;; `stx` is the transaction signed here, or #f.  A receipt of a contract
 ;; creation, `creates?`, has the contract's address.
-(define (settle who tx-hash stx tx errors provider creates?)
+(define (settle who tx-hash stx tx wait errors provider creates?)
   (define ->sent (sent-transaction who tx-hash stx))
   (define receipt
-    (call-after-sending ->sent (lambda () (outcome who tx-hash provider creates?))))
+    (call-after-sending ->sent (lambda () (outcome who tx-hash wait provider creates?))))
   (match (receipt-status receipt)
     [1 receipt]
     [0
@@ -121,26 +120,26 @@
                #:gas (transaction-gas-limit tx)
                #:access-list (and (positive? (transaction-type tx)) (transaction-access-list tx))))
 
-(define (send-raw/receipt who signer to order margin #:creates? [creates? #f])
+(define (send-raw/receipt who signer to order margin wait #:creates? [creates? #f])
   (define stx (send-raw who signer to order margin))
   (define tx-hash (signed-transaction-hash stx))
   (values tx-hash
-          (settle who tx-hash stx (replay-object stx) (fill-order-errors order)
+          (settle who tx-hash stx (replay-object stx) wait (fill-order-errors order)
                   (fill-order-provider order) creates?)))
 
 (define/sending (send-signed-transaction who signer to order margin)
   (signed-transaction-hash (send-raw who signer to order margin)))
 
-(define/sending (send-signed-transaction/receipt who signer to order margin)
-  (define-values (_tx-hash receipt) (send-raw/receipt who signer to order margin))
+(define/sending/receipt (send-signed-transaction/receipt who signer to order margin wait)
+  (define-values (_tx-hash receipt) (send-raw/receipt who signer to order margin wait))
   receipt)
 
 ;;;; contract paths
 
-(define (submit who sender to order margin)
+(define (submit who sender to order margin wait)
   (if (signer? sender)
-      (send-raw/receipt who sender to order margin #:creates? (not to))
-      (send-from-node/receipt who sender to order margin #:creates? (not to))))
+      (send-raw/receipt who sender to order margin wait #:creates? (not to))
+      (send-from-node/receipt who sender to order margin wait #:creates? (not to))))
 
 ;;;; signed by the node
 
@@ -165,10 +164,10 @@
                                                     #:provider provider)))))))
   (values tx-hash gas))
 
-(define (send-from-node/receipt who address to order margin #:creates? [creates? #f])
+(define (send-from-node/receipt who address to order margin wait #:creates? [creates? #f])
   (define-values (tx-hash gas) (send-from-node who address to order margin))
   (values tx-hash
-          (settle who tx-hash #f (order->call-object order address to gas)
+          (settle who tx-hash #f (order->call-object order address to gas) wait
                   (fill-order-errors order) (fill-order-provider order) creates?)))
 
 (define/sending (send-transaction who sender to order margin)
@@ -178,11 +177,11 @@
         (send-from-node who sender to order margin)))
   tx-hash)
 
-(define/sending (send-transaction/receipt who sender to order margin)
+(define/sending/receipt (send-transaction/receipt who sender to order margin wait)
   (define-values (_tx-hash receipt)
     (if (signer? sender)
-        (send-raw/receipt who sender to order margin)
-        (send-from-node/receipt who sender to order margin)))
+        (send-raw/receipt who sender to order margin wait)
+        (send-from-node/receipt who sender to order margin wait)))
   receipt)
 
 ;;;; calls

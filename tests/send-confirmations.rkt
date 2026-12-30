@@ -4,12 +4,14 @@
 ;; wait-for-receipt does.  The chain is simulated, so nothing sleeps.
 
 (module+ test
-  (require (only-in racket/list drop index-where last)
+  (require (only-in racket/list count drop index-where last range)
            racket/match
            rackunit
            web3
+           (only-in "canned-node.rkt" within)
            "helpers/entry-points.rkt"
            "helpers/mock.rkt"
+           (only-in "helpers/signers.rkt" signer0)
            "helpers/waits.rkt"
            (only-in "util.rkt" anvil-bob check-blames-here))
 
@@ -164,4 +166,24 @@
     (check-refused send-transaction/receipt (car both))
     (check-refused send-transaction/receipt (cadr both))
     (check-refused send-signed-transaction/receipt (cadr both))
-    (check-equal? (mock-provider-calls node) '())))
+    (check-equal? (mock-provider-calls node) '()))
+
+  (test-case "D8: a send that waits for three confirmations holds up no other from its nonce manager"
+    (define manager (nonce-manager signer0))
+    ;; Sends once more from the manager, in another thread, before each answer with the height.
+    (define (use node)
+      (define crowded
+        (mock-provider
+         (lambda (method params)
+           (when (equal? method "eth_blockNumber")
+             (within 10 (lambda () (send-transaction manager anvil-bob #:provider crowded))))
+           (rpc-call method params #:provider node))))
+      (send-transaction/receipt manager anvil-bob #:confirmations 3 #:interval 4
+                                #:provider crowded))
+    (define w (simulate (moving) use))
+    (check-pred receipt? (waited-result w))
+    (define heights
+      (count (lambda (method) (equal? method "eth_blockNumber")) (methods w)))
+    (check-true (> heights 1))
+    (check-equal? (map transaction-nonce (raw-transactions (waited-calls w)))
+                  (range (add1 heights)))))

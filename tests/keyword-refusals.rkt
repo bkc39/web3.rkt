@@ -5,7 +5,8 @@
 ;; #:value is refused for a function's mutability.
 
 (module+ test
-  (require racket/match
+  (require (only-in racket/list last take)
+           racket/match
            rackunit
            syntax/parse/define
            web3
@@ -45,7 +46,19 @@
       (plain-deploy ,plain-deploy () #:value
                     "the constructor is not payable; #:value is not allowed")
       (vault-look ,vault-look (,token) #:gas-margin
-                  "look is called, not sent; #:gas-margin is not allowed")))
+                  "look is called, not sent; #:gas-margin is not allowed")
+      ,@(for*/list ([row (in-list `((vault-look ,vault-look (,token) "look is called, not sent")
+                                    (vault-mix ,vault-mix (,token) "mix is called, not sent")
+                                    (vault-pay/call ,vault-pay/call (,token)
+                                                    "pay is called, not sent")
+                                    (vault-pay/estimate-gas ,vault-pay/estimate-gas (,token)
+                                                            "pay is estimated, not sent")
+                                    (vault-pay/fill ,vault-pay/fill (,token)
+                                                    "pay is filled, not sent")
+                                    (vault-deploy/fill ,vault-deploy/fill ()
+                                                       "the constructor is filled, not sent")))]
+                    [keyword (in-list '(#:confirmations #:timeout #:interval))])
+          (append (take row 3) (list keyword (format "~a; ~s is not allowed" (last row) keyword))))))
 
   (define (message name reason)
     (format "~a: ~a" name reason))

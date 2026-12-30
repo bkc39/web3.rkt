@@ -7,7 +7,11 @@
          (only-in "private/contracts.rkt" from/c sender/c)
          (only-in "private/eth-params.rkt" block-param/c)
          "private/exn.rkt"
-         (only-in "private/fill-keywords.rkt" define/filling filling-> sending->)
+         (only-in "private/fill-keywords.rkt"
+                  define/filling
+                  filling->
+                  sending->
+                  sending/receipt->)
          (only-in "private/fill.rkt"
                   current-gas-price-strategy
                   fill-transaction
@@ -35,9 +39,9 @@
           [fill-transaction (sending-> sender/c transaction?)]
           [rpc-gas-price-strategy (opaque-> hash? uint256/c)]
           [send-signed-transaction (sending-> signer/c transaction-hash/c)]
-          [send-signed-transaction/receipt (sending-> signer/c receipt?)]
+          [send-signed-transaction/receipt (sending/receipt-> signer/c receipt?)]
           [send-transaction (sending-> sender/c transaction-hash/c)]
-          [send-transaction/receipt (sending-> sender/c receipt?)]))
+          [send-transaction/receipt (sending/receipt-> sender/c receipt?)]))
 
 (define strategy-procedure/c
   (opaque/c 'procedure? "a procedure of one argument"
