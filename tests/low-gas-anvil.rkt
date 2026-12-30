@@ -9,7 +9,6 @@
            racket/match
            rackunit
            web3
-           (only-in (submod web3/contract internal) receipt-timeout)
            (only-in "helpers/accounts.rkt" anvil-keys)
            (only-in "helpers/mock.rkt" call-with-fields)
            (only-in "util.rkt" anvil-alice anvil-bob raised raised-or-value))
@@ -31,9 +30,9 @@
       (,nobody #"" ,access-list 0)
       (#f ,init () 6)))
 
-  (define (send from to data access-list limit)
+  (define (send from to data access-list limit #:timeout [timeout 120])
     (call-with-fields send-transaction/receipt
-                      (append (list '#:data data '#:gas-limit limit)
+                      (append (list '#:data data '#:gas-limit limit '#:timeout timeout)
                               (if (null? access-list) '() (list '#:access-list access-list)))
                       from to))
 
@@ -42,9 +41,7 @@
 
   (define (check-never-mined from to data access-list limit)
     (define before (alice-nonce))
-    (define e
-      (parameterize ([receipt-timeout 0.2])
-        (raised (lambda () (send from to data access-list limit)))))
+    (define e (raised (lambda () (send from to data access-list limit #:timeout 0.2))))
     (define label (format "~s" (list (signer? from) to data access-list limit)))
     (check-true (or (exn:fail:web3:sent? e) (exn:fail:web3:rpc? e)) label)
     (anvil-mine)

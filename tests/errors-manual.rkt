@@ -7,7 +7,7 @@
            web3
            (only-in "canned-node.rkt" answer call-with-canned-node failed-call raw)
            (only-in "helpers/manual.rkt" manual-text)
-           (only-in "helpers/mock.rkt" failed reverting sending)
+           (only-in "helpers/mock.rkt" failed reverting sending tx-hash)
            (only-in "util.rkt" anvil-alice anvil-bob raised))
 
   (define kinds
@@ -15,7 +15,8 @@
           'exn:fail:web3:transaction exn:fail:web3:transaction?
           'exn:fail:web3:transport exn:fail:web3:transport?
           'exn:fail:web3:http exn:fail:web3:http?
-          'exn:fail:web3:sent exn:fail:web3:sent?))
+          'exn:fail:web3:sent exn:fail:web3:sent?
+          'exn:fail:web3:unconfirmed exn:fail:web3:unconfirmed?))
 
   (define (kind-of e)
     (for/list ([(name kind?) (in-hash kinds)]
@@ -38,7 +39,10 @@
      (list (raised (lambda () (rpc-call "eth_noSuchMethod" '() #:provider (mock-provider (hash)))))
            (sent-to (hash-set (sending) "eth_estimateGas" (reverting "eth_estimateGas")))
            (sent-to (sending #:receipt failed #:replay (reverting "eth_call")))
-           (sent-to (hash-set (sending) "eth_sendTransaction" "0x12")))
+           (sent-to (hash-set (sending) "eth_sendTransaction" "0x12"))
+           (raised (lambda ()
+                     (wait-for-receipt tx-hash #:timeout 0
+                                       #:provider (mock-provider (sending #:receipt 'null))))))
      (call-with-canned-node (list (answer 500 '() "busy") (raw #""))
                             (lambda (p _seen) (list (failed-call p) (failed-call p))))))
 

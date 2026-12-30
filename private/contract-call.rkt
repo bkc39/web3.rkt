@@ -13,7 +13,8 @@
                   default-gas-margin
                   fill-order-set)
          (only-in "fill.rkt" fill)
-         (only-in "send.rkt" call-order estimate-order receipt-timeout submit))
+         (only-in "receipt-wait.rkt" contract-options->wait)
+         (only-in "send.rkt" call-order estimate-order submit))
 
 (provide call-function
          current-account
@@ -25,7 +26,6 @@
          fill-function
          init-code->bytes
          options-within
-         receipt-timeout
          send-function)
 
 (define current-account (make-parameter #f))
@@ -61,7 +61,8 @@
 (define (send who to data options)
   (define-values (_tx-hash receipt)
     (submit who (required-sender who options) to (order-with-data options data)
-            (hash-ref options '#:gas-margin default-gas-margin)))
+            (hash-ref options '#:gas-margin default-gas-margin)
+            (contract-options->wait options)))
   receipt)
 
 (define (estimate who to data options)

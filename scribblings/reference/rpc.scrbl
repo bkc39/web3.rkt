@@ -377,7 +377,7 @@ The requests @racket[provider] has received, oldest first, each as
 
 @defstruct*[(exn:fail:web3 exn:fail) ()]{
 Raised for failures specific to this library, such as calling an
-endpoint with no provider or timing out while waiting for a receipt.}
+endpoint with no provider.}
 
 @defstruct*[(exn:fail:web3:rpc exn:fail:web3)
             ([method string?]

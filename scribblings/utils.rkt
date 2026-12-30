@@ -8,6 +8,7 @@
                     racket/generic
                     racket/list
                     racket/match
+                    (only-in racket/math nan?)
                     racket/runtime-path
                     (except-in web3 keccak256)
                     web3/abi
@@ -37,6 +38,7 @@
                     web3/typed-data
                     web3/units)
          (for-syntax racket/base
+                     syntax/parse
                      (only-in compiler/cm-accomplice register-external-file)
                      (only-in "recording.rkt" mainnet-recording)
                      (only-in "logged-eval.rkt" chapter-log docs-mode record-command))
@@ -338,25 +340,38 @@
     result
     body ...))
 
+(begin-for-syntax
+  (define-splicing-syntax-class waiting
+    (pattern (~seq #:waiting)
+             #:with (row ...)
+             #'([#:confirmations confirmations
+                                 (or/c exact-positive-integer? "safe" "finalized") 1]
+                [#:timeout timeout (or/c #f (and/c real? (not/c nan?))) 120]
+                [#:interval interval (or/c #f (>=/c 0)) #f]))
+    (pattern (~seq)
+             #:with (row ...) #'())))
+
 (define-syntax-parse-rule (defproc/contract (name:id positional ...)
                             (~optional (~seq #:more (more ...)) #:defaults ([(more 1) '()]))
+                            wait:waiting
                             result:expr body ...)
   (defproc/fields (name positional ...
                    [#:from from (or/c #f address? signer?) (current-account)])
     #:data ()
     #:gas [#:gas gas]
-    #:before-options (more ...)
+    #:before-options (more ... wait.row ...)
     #:after-options ()
     result
     body ...))
 
 (define-syntax-parse-rule (defproc/filling (name:id positional ...)
                             (~optional (~seq #:more (more ...)) #:defaults ([(more 1) '()]))
+                            wait:waiting
                             result:expr body ...)
   (defproc/fields (name positional ...)
     #:data ([#:data data bytes? #""])
     #:gas [#:gas-limit gas-limit]
     #:before-options ()
-    #:after-options (more ...)
+    #:after-options (more ... wait.row ...)
     result
     body ...))

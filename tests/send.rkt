@@ -6,7 +6,6 @@
            rackunit
            (only-in scribble/example make-base-eval)
            web3
-           (only-in (submod web3/contract internal) receipt-timeout)
            (only-in "helpers/accounts.rkt" random-natural)
            "helpers/mock.rkt"
            (only-in "helpers/signers.rkt" key0 signer0)
@@ -228,8 +227,7 @@
     (check-equal? (last failure-calls)
                   `("eth_call" ,(hash-set transfer-estimate 'gas "0x1d8a8") "0x5"))
     (define-values (lost _lost-calls)
-      (parameterize ([receipt-timeout 0.05])
-        (filled (filling #:receipt 'null) '() #:procedure send-signed-transaction/receipt)))
+      (filled (filling #:receipt 'null) '(#:timeout 0) #:procedure send-signed-transaction/receipt))
     (check-pred exn:fail:web3:sent? lost)
     (check-regexp-match
      (pregexp (string-append "^send-signed-transaction/receipt: sent transaction 0x[0-9a-f]{64}, "

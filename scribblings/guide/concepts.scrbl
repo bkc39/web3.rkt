@@ -162,6 +162,8 @@ A failed request raises an @racket[exn:fail:web3], and its subtypes say what hap
                      @racket[exn:fail:web3:rpc])
                (list "A mined transaction failed"
                      @racket[exn:fail:web3:transaction])
+               (list "A wait ended before the transaction was confirmed"
+                     @racket[exn:fail:web3:unconfirmed])
                (list "The exchange with the node failed"
                      @racket[exn:fail:web3:transport])
                (list "The node answered with an HTTP error"

@@ -24,6 +24,7 @@
          (struct-out exn:fail:web3:signature)
          (struct-out exn:fail:web3:signer)
          (struct-out exn:fail:web3:typed-data)
+         (struct-out exn:fail:web3:unconfirmed)
          (struct-out exn:fail:web3:units)
          raise-no-provider
          raise-web3-error)
@@ -56,4 +57,5 @@
 (struct exn:fail:web3:signature exn:fail:web3 ())
 (struct exn:fail:web3:signer exn:fail:web3 (reason))
 (struct exn:fail:web3:typed-data exn:fail:web3 (path))
+(struct exn:fail:web3:unconfirmed exn:fail:web3 (tx-hash receipt))
 (struct exn:fail:web3:units exn:fail:web3 (index reason))

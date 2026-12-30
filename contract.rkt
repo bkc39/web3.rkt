@@ -308,5 +308,4 @@
 (module* internal #f
   (provide contract-call/who
            contract-send/who
-           deploy-contract/who
-           receipt-timeout))
+           deploy-contract/who))

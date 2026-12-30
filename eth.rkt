@@ -29,6 +29,7 @@
                   storage-slots->jsexpr
                   transaction-object/c
                   transaction-object->jsexpr)
+         "private/exn.rkt"
          (only-in "private/field-contracts.rkt" bytes32/c hash-string/c)
          (only-in "private/node.rkt"
                   node-hash->string
@@ -36,6 +37,11 @@
                   node-quantity->number
                   node-quantity?
                   raise-node-malformed)
+         (only-in "private/receipt-wait.rkt"
+                  current-receipt-clock
+                  current-receipt-sleep
+                  wait-for-receipt
+                  wait-for-receipt/c)
          (only-in "private/record.rkt"
                   address-field
                   data-field
@@ -44,7 +50,6 @@
                   read-field
                   record-field
                   word-field)
-         "private/who.rkt"
          "rpc.rkt"
          (only-in "typed-data.rkt" typed-data->jsexpr)
          (only-in (submod "typed-data.rkt" internal) typed-data/c)
@@ -59,6 +64,7 @@
          block-param->string
          reward-percentiles/c
          storage-slot/c
+         (struct-out exn:fail:web3:unconfirmed)
          web3-client-version
          web3-sha3
          net-version
@@ -109,17 +115,14 @@
           [rename max-priority-fee eth-max-priority-fee-per-gas
                   (closed-call/c
                    (->* () (#:provider (or/c #f provider?)) exact-nonnegative-integer?))]
-          [wait-for-receipt
-           (->* (hash-argument/c)
-                (#:timeout real? #:interval (or/c #f (>=/c 0)) #:provider (or/c #f provider?))
-                receipt?)]))
+          [wait-for-receipt wait-for-receipt/c]))
 
 (module* internal #f
   (provide call-with-priority-fee-fallback
            chain-id/who
+           current-receipt-clock
            current-receipt-sleep
-           pending-nonce-reader
-           wait-for-receipt/who))
+           pending-nonce-reader))
 
 (define (quantity->number v)
   (and (node-quantity? v) (node-quantity->number 'quantity->number "quantity" v)))
@@ -322,31 +325,3 @@
                        provider
                        (lambda () (eth-max-priority-fee-per-gas #:provider provider))))
                     'eth-max-priority-fee-per-gas))
-
-(define first-receipt-wait 0.002)
-(define longest-receipt-wait 0.25)
-(define current-receipt-sleep (make-parameter sleep))
-
-;; A node may answer eth_sendTransaction before the receipt is queryable.
-(define (poll-receipt who tx-hash timeout interval provider)
-  (define deadline (+ (current-inexact-milliseconds) (* 1000 timeout)))
-  (let loop ([wait (or interval first-receipt-wait)])
-    (define raw (rpc-call "eth_getTransactionReceipt" (list tx-hash) #:provider provider))
-    (cond
-      [(not (eq? raw 'null)) raw]
-      [(> (current-inexact-milliseconds) deadline)
-       (raise (exn:fail:web3
-               (format "~a: no receipt for ~a after ~as" who tx-hash timeout)
-               (current-continuation-marks)))]
-      [else
-       (define left (/ (- deadline (current-inexact-milliseconds)) 1000))
-       ((current-receipt-sleep) (min wait (max 0 left)))
-       (loop (or interval (min longest-receipt-wait (* 2 wait))))])))
-
-(define/who (wait-for-receipt who
-                              tx-hash
-                              [read-receipt #:public jsexpr->receipt-of]
-                              #:timeout [timeout 30.0]
-                              #:interval [interval #f]
-                              #:provider [provider (current-provider)])
-  (read-receipt who (poll-receipt who tx-hash timeout interval provider) tx-hash))

@@ -131,14 +131,18 @@
       (check-equal? (method-names receipt-calls) (append methods '("eth_getTransactionReceipt"))
                     name)))
 
-  (test-case "S1: the keywords are fill-transaction's"
+  (test-case "S1: the keywords are fill-transaction's, and the waits' for one that waits"
     (define-values (fill-required fill-allowed) (procedure-keywords unchecked-fill))
     (check-not-false (memq '#:gas-limit fill-allowed))
-    (for ([procedure (list unchecked-send unchecked-send/receipt)])
+    (define waits-allowed
+      (sort (append '(#:confirmations #:interval #:timeout) fill-allowed) keyword<?))
+    (for ([procedure (list unchecked-send unchecked-send/receipt)]
+          [expected (list fill-allowed waits-allowed)])
       (define-values (required allowed) (procedure-keywords procedure))
       (check-equal? required fill-required (format "~a" (object-name procedure)))
-      (check-equal? allowed fill-allowed (format "~a" (object-name procedure))))
-    (for ([procedure (list send-transaction send-transaction/receipt)])
+      (check-equal? allowed expected (format "~a" (object-name procedure))))
+    (for ([procedure (list send-transaction send-transaction/receipt)]
+          [expected (list fill-allowed waits-allowed)])
       (define name (format "~a" (object-name procedure)))
       (define e
         (with-handlers ([exn:fail:contract? values])
@@ -150,7 +154,7 @@
          (define keywords
            (for/list ([word (in-list (string-split listed " or "))])
              (string->keyword (substring word 2))))
-         (check-equal? (sort keywords keyword<?) fill-allowed name)]
+         (check-equal? (sort keywords keyword<?) expected name)]
         [_ (fail (format "~a: no list of keywords in ~s" name (and e (exn-message e))))])))
 
   (test-case "S2: fields of two types are refused before any request"

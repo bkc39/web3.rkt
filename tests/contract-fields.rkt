@@ -27,7 +27,8 @@
 
   (define node
     (hash-set* (filling #:receipt (hash-set mined 'contractAddress token) #:replay (hex-word 5))
-               "eth_sendTransaction" tx-hash))
+               "eth_sendTransaction" tx-hash
+               "eth_blockNumber" "0x10"))
 
   (define (entry-label e from [detail ""])
     (format "~a from ~a ~s" (contract-entry-name e) (if (signer? from) "a signer" "an address")
@@ -174,7 +175,12 @@
     (append (if (contract-entry-payable? e) fields (without fields '#:value))
             (list '#:errors (list insufficient-balance))
             (match (contract-entry-kind e)
-              [(or 'send 'deploy 'fill) (sometimes '#:gas-margin (random 200000 prng))]
+              [(or 'send 'deploy)
+               (append (sometimes '#:gas-margin (random 200000 prng))
+                       (sometimes '#:confirmations (add1 (random 5 prng)))
+                       (sometimes '#:timeout (pick prng '(#f 60)))
+                       (sometimes '#:interval (pick prng '(#f 0 2))))]
+              ['fill (sometimes '#:gas-margin (random 200000 prng))]
               [(or 'call 'estimate) (sometimes '#:block (pick prng '(5 "latest" "pending")))])))
 
   (test-case "T2: with any fields, the requests and the outcome are web3/send's for the same data"
@@ -253,12 +259,16 @@
       (#:errors ,marker-hex) (#:errors (,marker))
       (#:provider ,marker-hex)
       (#:block ,marker-hex) (#:block ,(- marker-integer))
-      (#:gas-margin ,marker-integer) (#:gas-margin ,marker-hex)))
+      (#:gas-margin ,marker-integer) (#:gas-margin ,marker-hex)
+      (#:confirmations ,(- marker-integer)) (#:confirmations ,marker-hex)
+      (#:timeout ,marker-hex)
+      (#:interval ,(- marker-integer)) (#:interval ,marker-hex)))
 
   (define (takes? e kw)
     (case kw
       [(#:block) (and (memq (contract-entry-kind e) '(call estimate)) #t)]
       [(#:gas-margin) (and (memq (contract-entry-kind e) '(send deploy fill)) #t)]
+      [(#:confirmations #:timeout #:interval) (and (memq (contract-entry-kind e) '(send deploy)) #t)]
       [else #t]))
 
   (define (check-described result calls kw label)
@@ -304,16 +314,23 @@
   (define (contract-keywords procedure)
     (sort (cons '#:from (gas-limit->gas (remq '#:data (keywords procedure)))) keyword<?))
 
+  (define waits '(#:confirmations #:interval #:timeout))
+
   (test-case "T6: the keywords are web3/send's, but for #:data, and #:gas for #:gas-limit"
-    (define sends (contract-keywords unchecked-send))
+    (define fills (contract-keywords unchecked-fill))
     (define calls (contract-keywords unchecked-call))
-    (check-equal? (length sends) 13)
-    (check-equal? (contract-keywords unchecked-fill) sends)
-    (for ([procedure (list contract-send deploy-contract deploy-contract/receipt
-                           deploy-contract-instance contract-fill deploy-contract/fill)])
-      (check-equal? (keywords procedure) sends (format "~a" procedure))
-      (check-exn (regexp (format "procedure: ~a\n  given keyword: #:data\n" (object-name procedure)))
-                 (lambda () (keyword-apply procedure '(#:data) '(#"") (list token "f()")))))
+    (define sends (sort (append waits fills) keyword<?))
+    (check-equal? (length fills) 13)
+    (check-equal? (contract-keywords unchecked-send) fills)
+    (for ([row (list (list sends contract-send deploy-contract deploy-contract/receipt
+                           deploy-contract-instance)
+                     (list fills contract-fill deploy-contract/fill))])
+      (match-define (list* expected procedures) row)
+      (for ([procedure (in-list procedures)])
+        (check-equal? (keywords procedure) expected (format "~a" procedure))
+        (define refusal (format "procedure: ~a\n  given keyword: #:data\n" (object-name procedure)))
+        (check-exn (regexp refusal)
+                   (lambda () (keyword-apply procedure '(#:data) '(#"") (list token "f()"))))))
     (for ([procedure (list contract-call contract-estimate-gas deploy-contract/estimate-gas)])
       (check-equal? (keywords procedure) calls (format "~a" procedure)))
     (define (sorted kws) (sort kws keyword<?))
@@ -326,10 +343,10 @@
     (for ([mutability '(view pure)])
       (check-equal? (sorted (keywords-of 'function mutability)) (remq '#:value calls)))
     (check-equal? (sorted (keywords-of 'estimate 'payable)) calls)
-    (check-equal? (sorted (keywords-of 'fill 'payable)) sends)
+    (check-equal? (sorted (keywords-of 'fill 'payable)) fills)
     (for ([mutability '(nonpayable view pure)])
       (check-equal? (sorted (keywords-of 'estimate mutability)) (remq '#:value calls))
-      (check-equal? (sorted (keywords-of 'fill mutability)) (remq '#:value sends)))
+      (check-equal? (sorted (keywords-of 'fill mutability)) (remq '#:value fills)))
     (check-equal? (sorted all-keywords) (sorted (remove-duplicates (append sends calls)))))
 
   (define-contract kinds
@@ -376,6 +393,7 @@
             ['#:block "latest"]
             ['#:chain-id 31337]
             ['#:max-fee-per-gas (gwei->wei 100)]
+            ['#:confirmations 1]
             [_ 0]))
         (define at-expansion (syntax-error-of ns `(lambda () (,name ,@positional ,kw ,v))))
         (define-values (result calls)
@@ -394,7 +412,15 @@
           [else
            (check-false (exn? result) label)
            #f])))
-    (check-equal? (filter values refused)
+    (define (wait? row)
+      (match row
+        [(list _ kw) (memq kw waits)]))
+    (check-equal? (remove-duplicates (map first (filter wait? (filter values refused))))
+                  '(kinds-v kinds-p kinds-n/call kinds-y/call kinds-n/estimate-gas
+                    kinds-y/estimate-gas kinds-m/estimate-gas kinds-deploy/estimate-gas
+                    kinds-n/fill kinds-y/fill kinds-m/fill kinds-deploy/fill))
+    (check-equal? (length (filter wait? (filter values refused))) (* 12 3))
+    (check-equal? (filter-not wait? (filter values refused))
                   '((kinds-v #:value) (kinds-v #:gas-margin)
                     (kinds-p #:value) (kinds-p #:gas-margin)
                     (kinds-n #:value) (kinds-n #:block)

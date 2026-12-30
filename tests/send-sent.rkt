@@ -10,10 +10,11 @@
            racket/match
            rackunit
            web3
-           (only-in (submod web3/contract internal) contract-send/who receipt-timeout)
+           (only-in (submod web3/contract internal) contract-send/who)
            "canned-node.rkt"
            "helpers/mock.rkt"
            (only-in "helpers/signers.rkt" key0 signer0)
+           (only-in "helpers/waits.rkt" call-without-waiting)
            (only-in "util.rkt" anvil-alice anvil-bob filled-hash raised))
 
   (define value (ether->wei "1.5"))
@@ -237,8 +238,7 @@
       (if signed?
           (filling #:receipt receipt #:replay replay)
           (sending #:receipt receipt #:replay replay)))
-    (parameterize ([receipt-timeout 0.05])
-      (run-mock answers thunk)))
+    (call-without-waiting (lambda () (run-mock answers thunk))))
 
   (define (run-path signed? thunk #:receipt receipt #:replay [replay "0x"])
     (define-values (result _calls)
