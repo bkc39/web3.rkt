@@ -95,6 +95,34 @@ transaction can still be confirmed, so do not send it again: wait for its hash.
   (wait-for-receipt (exn:fail:web3:sent-tx-hash e)
                     #:confirmations 3 #:timeout 600))]
 
+@section[#:tag "guide-node-stuck"]{A Transaction That Is Stuck}
+
+A transaction whose fees are too low waits at the nodes, and so does every later one from its
+account.  Of the transactions an account sends with one nonce a chain mines one, so the way out is to
+send another with the same nonce, at higher fees.  @racket[modify-transaction] sends the same
+transaction again and raises its fees by an eighth, or to what the node asks for now if that is more.
+
+@racketblock[
+(define tx-hash (send-transaction alice bob #:value (gwei->wei 5)))
+(define faster (modify-transaction tx-hash alice))]
+
+To cancel it, send nothing to yourself in its place.  That costs the gas of a transfer.
+
+@racketblock[
+(replace-transaction tx-hash alice (signer-address alice))]
+
+Either can come too late: the first may be mined before the second.  Then the second is refused, or
+never mined.  A wait for one of them would run out of time after the other is mined.
+@racket[#:check-replacement?] makes a wait look for that, and raise @racket[exn:fail:web3:replaced],
+which holds the other's receipt.
+
+@racketblock[
+(with-handlers ([exn:fail:web3:replaced? exn:fail:web3:replaced-receipt])
+  (wait-for-receipt faster #:check-replacement? #t #:timeout 600))]
+
+Replace a transaction by its hash.  A second @racket[send-transaction] takes the next nonce, and both
+are mined.
+
 @section[#:tag "guide-node-errors"]{Which Error Is Which}
 
 @secref["guide-errors"] lists the exceptions a node's failures raise.  A timeout is a kind of
