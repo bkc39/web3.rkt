@@ -93,9 +93,12 @@ send has a good nonce.  After @racket[exn:fail:web3:sent] the next send may have
 transaction's nonce, if the node says it is free; at most one of the two is mined.
 
 A send given @racket[#:nonce] uses it, and the manager's count moves only when it is the next one.
-After a nonce above the count each send asks the node, until the count is past that nonce, so that it
-is not given out again.  @racket[fill-transaction] and the other fills give the next nonce and do not
-take it, and the send after a fill reads the count again.
+A nonce above the count whose send gave a hash is not given out again.  Its transaction waits at the
+node until the nonces before it are sent, and if the node drops it, later sends wait behind it until
+@racket[nonce-manager-reset!].
+
+@racket[fill-transaction] and the other fills give the next nonce and do not take it, and the send
+after a fill reads the count again.
 
 A manager counts for each provider, by its identity, and for each chain id the provider gives.  Use
 one manager for a key, through one provider.  Another manager, another program or the key's own
