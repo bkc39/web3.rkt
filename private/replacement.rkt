@@ -20,7 +20,6 @@
          replacement-check
          signed-transaction->intent)
 
-;; What a transaction does, and the nonce of its sender it does it with.
 (struct intent (from nonce to value data))
 
 (define (transaction-info->intent info)
@@ -48,11 +47,7 @@
     (rpc-call "eth_getTransactionCount" (list (intent-from old) block) #:provider provider))
   (> (node-natural who "transaction count" count 64) (intent-nonce old)))
 
-(define (nonce-used? who old provider)
-  (nonce-used-at? who old "latest" provider))
-
-;; The first block of a chain with the last block `head` in which `used?`, which holds of `head` and
-;; of every block after the first.
+;; The first block in which `used?` holds; it holds of every later block up to `head`.
 (define (first-block-used used? head)
   (define (between unused used)
     (define middle (quotient (+ unused used) 2))
@@ -89,7 +84,7 @@
     [(_ _) 'replaced]))
 
 ;; #f when no other transaction used the nonce: this one did, or an EIP-7702 authorization.
-(define (find-replacement who tx-hash old ask provider)
+(define (find-replacement who tx-hash old find-receipt provider)
   (define head
     (node-natural who "block number" (rpc-call "eth_blockNumber" '() #:provider provider) 64))
   (define (used? number)
@@ -101,23 +96,23 @@
      (define info (jsexpr->transaction-info/who who raw))
      (define other (transaction-info-hash info))
      (and (not (string-ci=? other tx-hash))
-          (ask other (why-replaced old (transaction-info->intent info))))]))
+          (find-receipt other (why-replaced old (transaction-info->intent info))))]))
 
-;; A thunk that gives (ask hash reason) of the transaction that used the nonce: `reason` is #f for the
-;; one waited for, which may have been mined since the wait last asked.  `known` is that one's intent,
-;; or #f to have the node asked for it, once: a node forgets a transaction that is replaced.
-(define (replacement-check who tx-hash known ask provider)
+;; A thunk that gives (find-receipt hash reason) of the transaction that used the nonce: `reason` is #f
+;; for the one waited for, which may have been mined since the wait last asked.  `known` is that one's
+;; intent, or #f to have the node asked for it, once: a node forgets a transaction that is replaced.
+(define (replacement-check who tx-hash known find-receipt provider)
   (define old known)
-  (define (look)
+  (define (check)
     (unless old
       (set! old (read-intent who tx-hash provider)))
     (and old
-         (nonce-used? who old provider)
-         (or (ask tx-hash #f)
-             (find-replacement who tx-hash old ask provider))))
+         (nonce-used-at? who old "latest" provider)
+         (or (find-receipt tx-hash #f)
+             (find-replacement who tx-hash old find-receipt provider))))
   (lambda ()
     (with-handlers ([exn:fail:web3:rpc? (lambda (_) #f)])
-      (look))))
+      (check))))
 
 (define (raise-replaced who tx-hash reason receipt)
   (raise (exn:fail:web3:replaced

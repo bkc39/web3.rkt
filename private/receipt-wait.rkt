@@ -59,7 +59,7 @@
 (define first-pause 0.002)
 (define longest-receipt-pause 0.25)
 (define longest-depth-pause 4.0)
-(define check-pause 4.0)
+(define replacement-check-interval 4.0)
 
 ;; web3.py's test of the message, which minds the case.
 (define (indexing? e)
@@ -111,8 +111,8 @@
                                     tx-hash
                                     receipt)))
 
-;; What `look` gives, or #f less than `seconds` after it was last called.
-(define (at-most-every seconds look)
+;; What `check` gives, or #f less than `seconds` after it was last called.
+(define (at-most-every seconds check)
   (define next -inf.0)
   (lambda ()
     (define now ((current-receipt-clock)))
@@ -120,20 +120,21 @@
       [(< now next) #f]
       [else
        (set! next (+ now (* 1000 seconds)))
-       (look)])))
+       (check)])))
 
 ;; Two values: a receipt, and why it is another transaction's, or #f.  `known` is the intent of the
 ;; transaction, or #f to have the node asked for it.
 (define (await-receipt who tx-hash read wait provider #:intent [known #f])
   (match-define (wait-order confirmations timeout interval check-replacement?) wait)
   (define deadline (if timeout (+ ((current-receipt-clock)) (* 1000 timeout)) +inf.0))
-  (define (ask hash reason)
+  (define (find-receipt hash reason)
     (match (ask-receipt who hash read provider)
       [#f #f]
       [receipt (found hash receipt reason)]))
-  (define check
+  (define check-replacement
     (if check-replacement?
-        (at-most-every (or interval check-pause) (replacement-check who tx-hash known ask provider))
+        (at-most-every (or interval replacement-check-interval)
+                       (replacement-check who tx-hash known find-receipt provider))
         (lambda () #f)))
   (define (pause seconds seen)
     (define left (/ (- deadline ((current-receipt-clock))) 1000))
@@ -143,7 +144,7 @@
   (define (next-pause seconds longest)
     (or interval (min longest (* 2 seconds))))
   (define (await-mined seconds)
-    (match (or (ask tx-hash #f) (check))
+    (match (or (find-receipt tx-hash #f) (check-replacement))
       [#f
        (pause seconds #f)
        (await-mined (next-pause seconds longest-receipt-pause))]
@@ -153,7 +154,7 @@
     (define (deep-enough? seen)
       (<= (receipt-block-number (found-receipt seen)) last-block))
     ;; Asked for after the height: the receipt above may be of a block reorged out before it.
-    (match (if (deep-enough? seen) (ask (found-tx-hash seen) (found-reason seen)) seen)
+    (match (if (deep-enough? seen) (find-receipt (found-tx-hash seen) (found-reason seen)) seen)
       [#f
        (pause (or interval (min seconds longest-receipt-pause)) #f)
        (await-mined (next-pause seconds longest-receipt-pause))]
