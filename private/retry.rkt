@@ -6,7 +6,8 @@
          (only-in racket/string string-trim)
          (only-in "argument.rkt" argument/c closed-call/c count/c)
          "exn.rkt"
-         (only-in "provider.rkt" gen:provider provider-close provider-request provider?))
+         (only-in "provider.rkt" gen:provider provider-close provider-request provider?)
+         (only-in "resend.rkt" call-resending raw-send-method resendable-hash))
 
 (provide (contract-out
           [retry-policy (closed-call/c
@@ -22,7 +23,8 @@
           [retry-provider (closed-call/c (->* (inner-provider/c) (policy/c) retry-provider?))]
           [retry-provider? (-> any/c boolean?)]
           [read-method? (closed-call/c (-> method/c boolean?))]
-          [retryable-exn? (closed-call/c (-> exn/c boolean?))])
+          [retryable-exn? (closed-call/c (-> exn/c boolean?))]
+          [retryable-method? (closed-call/c (-> method/c boolean?))])
          call-with-retries
          retry/c)
 
@@ -85,7 +87,7 @@
                       #:backoff [backoff 0.125]
                       #:max-delay [max-delay 30]
                       #:jitter [jitter 0.5]
-                      #:retry-method? [retry-method? read-method?]
+                      #:retry-method? [retry-method? retryable-method?]
                       #:retry-exn? [retry-exn? retryable-exn?])
   (new-retry-policy attempts backoff max-delay jitter retry-method? retry-exn?))
 
@@ -109,8 +111,11 @@
 (define (read-method? method)
   (hash-ref reads method #f))
 
-(define (send-method? method)
-  (regexp-match? #rx"(?i:send)" method))
+(define (retryable-method? method)
+  (or (read-method? method) (string=? method raw-send-method)))
+
+(define (tried-once? method)
+  (and (regexp-match? #rx"(?i:send)" method) (not (string=? method raw-send-method))))
 
 (define (retryable-status? status)
   (and (memv status '(429 502 503 504)) #t))
@@ -163,12 +168,21 @@
 
 ;;;; retrying
 
-(define (call-with-retries policy method attempt #:stopped? [stopped? (lambda () #f)])
-  (if (and policy
-           (not (send-method? method))
-           ((retry-policy-retry-method? policy) method))
-      (retrying policy stopped? attempt 1)
-      (attempt)))
+(define (call-with-retries policy method params request #:stopped? [stopped? (lambda () #f)])
+  (define (attempt)
+    (request method params))
+  (define (retry thunk)
+    (retrying policy stopped? thunk 1))
+  (define (look-up tx-hash)
+    (call-with-retries policy "eth_getTransactionByHash" (list tx-hash) request
+                       #:stopped? stopped?))
+  (cond
+    [(or (not policy) (tried-once? method)) (attempt)]
+    [(not ((retry-policy-retry-method? policy) method)) (attempt)]
+    [(not (string=? method raw-send-method)) (retry attempt)]
+    [(resendable-hash params)
+     => (lambda (tx-hash) (call-resending tx-hash attempt retry look-up))]
+    [else (attempt)]))
 
 ;; `with-handlers*`, since `with-handlers` would run the handler, and so
 ;; the wait, with breaks disabled.
@@ -200,7 +214,8 @@
      (define inner (retry-provider-inner p))
      (call-with-retries (retry-provider-policy p)
                         method
-                        (lambda () (inner-request inner method params))))
+                        params
+                        (lambda (method params) (inner-request inner method params))))
    (define (provider-close p)
      (inner-close (retry-provider-inner p)))])
 

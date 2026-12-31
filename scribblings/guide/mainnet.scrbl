@@ -46,8 +46,10 @@ that broke during the request.  A refused connection and a timeout are not tried
 between attempts grow, and a node can ask for a longer one.  @secref["retries"] in the Reference
 has the statuses and the waits.
 
-A send is tried once, whatever the policy: the first attempt may have reached the node, and
-@secref["guide-lost-sends"] says what to do then.
+A signed transaction is sent again in the same way.  Every attempt sends the same bytes, which can
+be mined only once.  After an attempt that may have arrived, a node that already has the transaction
+counts as success.  A send from an address, which the node signs, is tried once: a second one could
+pay twice.  @secref["guide-lost-sends"] says what to do when a send still fails.
 
 @racket[#:retry] takes a @racket[retry-policy] of other attempts and waits, or @racket[#f] to try
 every request once.
@@ -56,6 +58,8 @@ every request once.
 (url->http-provider (getenv "ETH_RPC_URL")
                     #:retry (retry-policy #:attempts 3 #:max-delay 5))
 (url->http-provider (getenv "ETH_RPC_URL") #:retry #f)]
+
+@racket[(retry-policy #:retry-method? read-method?)] retries reads alone.
 
 @racket[wait-for-receipt] asks for a receipt about four times a second.  Give it, or the send that
 waits, an @racket[#:interval], the seconds between two polls, when the node limits requests.
@@ -88,7 +92,7 @@ anvil started with @racket[#:args '("--block-time" "1")] mines one every second.
 
 A wait that ends too soon raises @racket[exn:fail:web3:unconfirmed], which holds the receipt if the
 transaction is in a block.  From a send it is the cause of an @racket[exn:fail:web3:sent].  The
-transaction can still be confirmed, so do not send it again: wait for its hash.
+transaction can still be confirmed, so do not call the send again: wait for its hash.
 
 @racketblock[
 (define (wait-longer e)

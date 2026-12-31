@@ -8,8 +8,9 @@
          "exn.rkt")
 
 (provide call-after-sending
-         call-replaying
+         call-explaining
          call-sending
+         certainly-unsent?
          sent-answer
          sent-from
          sent-transaction)
@@ -47,10 +48,16 @@
 (define (call-after-sending ->sent thunk)
   (call-raising-sent ->sent exn:fail? thunk))
 
-(define (call-replaying ->sent thunk)
+(define (call-explaining ->sent thunk)
   (call-raising-sent ->sent (lambda (_) #f) thunk))
 
-(define ((sent-transaction who tx-hash stx) cause)
+;; A provider that sends again raises exn:fail:web3:sent itself, which has no transaction: it is
+;; raised again with `stx`, not as a cause.
+(define ((sent-transaction who tx-hash stx) e)
+  (define cause
+    (match e
+      [(exn:fail:web3:sent _ _ (== tx-hash) #f (? exn:fail? cause)) cause]
+      [_ e]))
   (sent who (format "transaction ~a" tx-hash) tx-hash stx cause))
 
 (define ((sent-from who address) cause)

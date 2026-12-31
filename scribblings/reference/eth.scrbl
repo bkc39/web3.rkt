@@ -257,7 +257,8 @@ transaction hash, in lowercase.  An answer that is not a hash raises @racket[exn
                                    [#:provider provider (or/c #f provider?) (current-provider)])
          #,hash-string-contract]{
 Submits an already signed, serialized transaction, such as
-@racket[(signed-transaction->bytes stx)], and returns its hash; see @racket[sign-transaction].}
+@racket[(signed-transaction->bytes stx)], and returns its hash; see @racket[sign-transaction].
+An HTTP provider sends it again after a failure that may pass, as @secref["retries"] describes.}
 
 @defproc[(eth-sign [address address?] [data #,data-argument-contract]
                    [#:provider provider (or/c #f provider?) (current-provider)])

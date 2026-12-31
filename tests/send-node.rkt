@@ -233,7 +233,7 @@
       (check-pred exn:fail:web3:transaction? e)
       (check-equal? (method-names (mock-provider-calls failing))
                     '("eth_estimateGas" "eth_sendTransaction" "eth_getTransactionReceipt"
-                      "eth_call"))
+                      "debug_traceTransaction" "eth_call"))
       (check-equal? (mock-provider-calls trap) '())))
 
   (test-case "S8: wrong arguments blame the caller"

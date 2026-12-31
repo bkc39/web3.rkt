@@ -44,6 +44,14 @@
   (define (mined row)
     (sent-failure (destination row) #:data (halting-input row) #:gas-limit (halting-gas row)))
 
+  (define (untraced)
+    (define node (current-provider))
+    (mock-provider
+     (lambda (method params)
+       (when (equal? method "debug_traceTransaction")
+         (raise-rpc-error method -32601 "Method not found"))
+       (rpc-call method params #:provider node))))
+
   (define (called-creation row)
     (raised (lambda () (call-transaction anvil-alice #f #:data (init-code row)))))
 
@@ -84,13 +92,16 @@
       (for ([row (in-list rows)])
         (check-rpc-halt (called row) (halting-halt row) (halting-words row))))
 
-    (test-case "A2: a send mined with status 0 carries the replay's halt and no revert"
+    (test-case "A2: a send mined with status 0 carries its halt and no revert"
       (for ([row (in-list rows)])
         (check-mined-halt (mined row) (halting-halt row) (halting-words row))))
 
-    (test-case "A3: the message of a mined halt ends with the replay's words"
+    (test-case "A3: a mined halt ends with the tracer's words, or with no trace the replay's"
       (for ([row (in-list rows)])
-        (check-message-ends (mined row) (halting-words row))))
+        (check-message-ends (mined row) (halting-tracer row))
+        (define e (parameterize ([current-provider (untraced)]) (mined row)))
+        (check-mined-halt e (halting-halt row) (halting-words row))
+        (check-message-ends e (halting-words row))))
 
     (test-case "A4: the call tracer's error for the mined transaction names the same halt"
       (for ([row (in-list rows)])
@@ -156,17 +167,18 @@
                                                   #:data (code-bytes return-a-zero-byte))))
                       'address-collision "EVM error CreateCollision"))
 
-    (test-case "A15: a mined collision is replayed from the next nonce, where it does not fail"
-      (define nonce (eth-get-transaction-count anvil-carol "pending"))
-      (anvil-set-code (create-address anvil-carol nonce) #"\0")
-      (define e
+    (test-case "A15: a mined collision is one, though its replay from the next nonce does not fail"
+      (define (collide)
+        (define nonce (eth-get-transaction-count anvil-carol "pending"))
+        (anvil-set-code (create-address anvil-carol nonce) #"\0")
         (sent-failure #f #:from anvil-carol #:data (code-bytes return-a-zero-byte)
                       #:gas-limit 1000000))
-      (check-pred exn:fail:web3:transaction? e)
-      (check-equal? (receipt-status (exn:fail:web3:transaction-receipt e)) 0)
-      (check-false (exn:fail:web3:transaction-revert e))
-      (check-false (exn:fail:web3:transaction-halt e))
-      (check-message-ends e "replaying it did not fail"))
+      (define e (collide))
+      (check-mined-halt e 'address-collision "contract address collision")
+      (check-message-ends e "contract address collision")
+      (define replayed (parameterize ([current-provider (untraced)]) (collide)))
+      (check-false (exn:fail:web3:transaction-halt replayed))
+      (check-message-ends replayed "replaying it did not fail"))
 
     (test-case "A16: the call tracer names a mined collision"
       (define nonce (eth-get-transaction-count anvil-carol "pending"))

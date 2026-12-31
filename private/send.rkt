@@ -1,21 +1,21 @@
 #lang racket/base
 
 (require (only-in racket/match match)
-         (only-in "../abi.rkt" abi-revert->string rpc-exn->revert)
          (only-in "../address.rkt" address->checksum-string)
          (only-in "../eth.rkt" eth-call)
          (only-in "../eth/receipt.rkt" receipt-block-number receipt-contract-address receipt-status)
          (only-in (submod "../eth/receipt.rkt" internal) jsexpr->receipt-of)
-         (only-in "../halt.rkt" exn->halt)
          "../rpc.rkt"
          (only-in (submod "../signer.rkt" internal) raise-signer signer-sign-transaction/who)
          "../transaction.rkt"
          "exn.rkt"
+         (only-in "failure.rkt" failure-reason)
          "fill-keywords.rkt"
          "fill.rkt"
          "node.rkt"
          (only-in "receipt-wait.rkt" await-receipt)
          (only-in "replacement.rkt" raise-replaced signed-transaction->intent)
+         (only-in "resend.rkt" raw-send-method)
          "sent.rkt"
          (only-in "signer.rkt" signer?))
 
@@ -59,26 +59,13 @@
     [0
      (define block (receipt-block-number receipt))
      (define-values (revert halt tail)
-       (call-replaying ->sent (lambda () (replay tx block errors provider))))
+       (call-explaining ->sent (lambda () (failure-reason tx-hash tx block errors provider))))
      (raise (exn:fail:web3:transaction
              (format "~a: transaction ~a failed in block ~a: ~a" who tx-hash block tail)
              (current-continuation-marks)
              receipt
              revert
              halt))]))
-
-(define (rpc-replay-outcome e errors)
-  (define revert (rpc-exn->revert e #:errors errors))
-  (cond
-    [revert (values revert #f (format "reverted with ~a" (abi-revert->string revert)))]
-    [else (values #f (exn->halt e) (exn:fail:web3:rpc-rpc-message e))]))
-
-(define (replay tx block errors provider)
-  (with-handlers ([exn:fail:web3:rpc? (lambda (e) (rpc-replay-outcome e errors))]
-                  [exn:fail?
-                   (lambda (e) (values #f #f (format "replaying it raised: ~a" (exn-message e))))])
-    (eth-call tx block #:provider provider)
-    (values #f #f "replaying it did not fail")))
 
 ;;;; sending
 
@@ -106,11 +93,11 @@
   (define ->sent (sent-transaction who tx-hash stx))
   (define (hand-over)
     (refuse-as! ->sent)
-    (rpc-call "eth_sendRawTransaction" (list raw) #:provider provider))
+    (rpc-call raw-send-method (list raw) #:provider provider))
   (define answer
     (call-raising-reverts
      (fill-order-errors order)
-     (lambda () (call-sending ->sent provider "eth_sendRawTransaction" hand-over))))
+     (lambda () (call-sending ->sent provider raw-send-method hand-over))))
   (if (and (string? answer) (string=? (string-downcase answer) tx-hash))
       stx
       (raise (sent-answer who tx-hash stx answer))))

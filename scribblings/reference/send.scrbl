@@ -144,7 +144,7 @@ chain id only when @racket[chain-id] is given, and one other than the node's rai
 @racket[exn:fail:web3:fill].  Fields of a type other than @racket[type], or of two types, raise
 @racket[exn:fail:contract] before any request.  An answer that is not a hash raises
 @racket[exn:fail:web3:sent].  Waiting and failures are as for
-@racket[send-signed-transaction/receipt]; a failed transaction is replayed without its nonce and
+@racket[send-signed-transaction/receipt]; a replay of a failed transaction leaves out its nonce and
 fees.
 
 @examples[#:eval send-eval
@@ -341,11 +341,12 @@ that cannot be modified or has no such field.}
             ([tx-hash (or/c #f string?)]
              [transaction (or/c #f signed-transaction?)]
              [cause (or/c #f exn?)])]{
-Raised by a send when the transaction may have been sent and its outcome is unknown.  Do not
-call the send again: that makes a new transaction, and both can be mined.  Send the same
-@racket[transaction] again, as below: it can only be mined once.  If the node answers that it
-already knows it, the first one arrived.  If it answers that the nonce is too low, a transaction
-with that nonce has been mined: look for the receipt of @racket[tx-hash].
+Raised by a send when the transaction may have been sent and its outcome is unknown, after the
+last attempt when the provider sends it again (see @secref["retries"]).  Do not call the send
+again: that makes a new transaction, and both can be mined.  Send the same @racket[transaction]
+again, as below: it can only be mined once.  If the node answers that it already knows it, an
+earlier copy arrived.  If it answers that the nonce is too low, a transaction with that nonce has
+been mined: look for the receipt of @racket[tx-hash].
 
 @racket[transaction] is @racket[#f] when the node signed the transaction, and @racket[tx-hash]
 is too when its answer was lost.  A chain mines one transaction for each nonce of an account, so a
@@ -359,10 +360,15 @@ hash.  When the wait ended too soon it is an @racket[exn:fail:web3:unconfirmed].
 @racket[wait-for-receipt] with @racket[tx-hash] and the same @racket[#:confirmations] goes on
 waiting.
 
-Failures that mean nothing was sent are raised unchanged: the node's refusals
-(@racket[exn:fail:web3:rpc]) and 4xx answers (@racket[exn:fail:web3:http]), and transport
-failures at stage @racket['pool], @racket['connect] or @racket['tls], timeouts included.  A
-JSON-RPC error with status 502, 503 or 504 comes from a gateway, not the node, and raises this.
+Failures that mean nothing was sent are raised unchanged when no earlier attempt may have arrived:
+the node's refusals (@racket[exn:fail:web3:rpc]) and 4xx answers (@racket[exn:fail:web3:http]), and
+transport failures at stage @racket['pool], @racket['connect] or @racket['tls], timeouts included.
+A JSON-RPC error with status 502, 503 or 504 comes from a gateway, not the node, and is not one of
+them.  After an earlier attempt that may have arrived, one of them is the cause of this exception
+instead, unless it is the node's refusal and the node turns out to have the transaction: then the
+send succeeds, as @secref["retries"] describes.  For such a cause it is the provider that raises
+this exception, so @racket[eth-send-raw-transaction] and @racket[rpc-call] can raise it too, with
+@racket[transaction] @racket[#f].
 An interrupted send raises @racket[exn:break:web3:sent].  A transaction mined with status 0
 raises @racket[exn:fail:web3:transaction].  @racket[exn->halt] and @racket[exn->abi-revert]
 return @racket[#f] for this.  A wait that learns that another transaction took the nonce raises

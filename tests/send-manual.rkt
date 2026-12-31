@@ -103,10 +103,6 @@
       "Such a transaction is type 0, or type 1 with an access list or @racket[#:type] 1."
       "and no strategy set, so a fill or send inside it asks no strategy."))
 
-  (define (check-claims text claims)
-    (for ([claim (in-list claims)])
-      (check-true (string-contains? text claim) claim)))
-
   (test-case "M1: the manual's sending examples give what the manual shows"
     (check-manual-examples 'send-eval expectations pending-definitions))
 
