@@ -86,15 +86,16 @@ after it takes the next nonce without asking.  The manager asks again after a se
 nonce than the next, and until the count is past the highest nonce it has sent; a reset does not
 change that.
 
-A manager's sends to one provider go one at a time, from taking the nonce, through signing, until
-the node answers with the hash.  Estimating, asking for fees and waiting for a receipt hold up no
-other send.
+A manager's sends to one provider go one at a time, from taking the nonce, through signing and any
+further attempts of the provider, until the node answers with the hash.  Estimating, asking for
+fees and waiting for a receipt hold up no other send.
 
-A send that ends without its hash is not made again, and raises what it would raise from
-@racket[signer].  The next send reads the count again, and takes the higher of the node's count and
-the manager's own next nonce.  So a refused send leaves no gap, and after @tt{nonce too low} the next
-send has a good nonce.  After @racket[exn:fail:web3:sent] the next send may have the lost
-transaction's nonce, if the node says it is free; at most one of the two is mined.
+A send that ends without its hash is not made again with another nonce, and raises what it would
+raise from @racket[signer].  The next send reads the count again, and takes the higher of the
+node's count and the manager's own next nonce.  So a refused send leaves no gap, and after
+@tt{nonce too low} the next send has a good nonce.  After @racket[exn:fail:web3:sent] the next send
+may have the lost transaction's nonce, if the node says it is free; at most one of the two is
+mined.
 
 A send given @racket[#:nonce] uses it, and the manager's count moves only when it is the next one.
 A nonce above the count whose send gave a hash is not given out again.  Its transaction waits at the

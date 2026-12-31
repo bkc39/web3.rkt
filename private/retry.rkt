@@ -22,7 +22,8 @@
           [retry-provider (closed-call/c (->* (inner-provider/c) (policy/c) retry-provider?))]
           [retry-provider? (-> any/c boolean?)]
           [read-method? (closed-call/c (-> method/c boolean?))]
-          [retryable-exn? (closed-call/c (-> exn/c boolean?))])
+          [retryable-exn? (closed-call/c (-> exn/c boolean?))]
+          [retryable-method? (closed-call/c (-> method/c boolean?))])
          call-with-retries
          retry/c)
 
@@ -108,6 +109,9 @@
 
 (define (read-method? method)
   (hash-ref reads method #f))
+
+(define (retryable-method? method)
+  (error 'unimplemented))
 
 (define (send-method? method)
   (regexp-match? #rx"(?i:send)" method))

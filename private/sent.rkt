@@ -10,6 +10,7 @@
 (provide call-after-sending
          call-replaying
          call-sending
+         certainly-unsent?
          sent-answer
          sent-from
          sent-transaction)

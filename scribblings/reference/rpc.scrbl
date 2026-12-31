@@ -187,8 +187,9 @@ stage it had reached.  An answer read whole as they pass is returned.  With @rac
             (rpc-call "eth_chainId" '()
                       #:provider (url->http-provider "http://127.0.0.1:1")))]
 
-Reads are tried up to five times by default, as @secref["retries"] describes, each attempt
-with @racket[timeout] seconds of its own.  With @racket[#:retry #f], every request is tried once.
+Reads and signed transactions are tried up to five times by default, as @secref["retries"]
+describes, each attempt with @racket[timeout] seconds of its own.  With @racket[#:retry #f], every
+request is tried once.
 
 The provider can be shared between threads.  It opens up to @racket[max-connections]
 connections as they are needed, so requests from different threads run at once, each on a
@@ -222,14 +223,15 @@ The URL @racket[provider] was made from, as given, with any password or key in i
 @section[#:tag "retries"]{Retries}
 
 A read that fails in a way that may pass, such as a node too busy to answer, is tried again
-after a pause.  The HTTP provider does this by default, and @racket[retry-provider] does it
-for any provider.  Other requests are tried once, and sends always are, whatever the policy.
+after a pause, and so is a signed transaction, which can be mined only once.  The HTTP provider
+does this by default, and @racket[retry-provider] does it for any provider.  Other requests are
+tried once.
 
 @defproc[(retry-policy [#:attempts attempts exact-positive-integer? 5]
                        [#:backoff backoff (and/c real? (>=/c 0)) 0.125]
                        [#:max-delay max-delay (and/c real? (>=/c 0)) 30]
                        [#:jitter jitter (real-in 0 1) 0.5]
-                       [#:retry-method? retry-method? (-> string? any/c) read-method?]
+                       [#:retry-method? retry-method? (-> string? any/c) retryable-method?]
                        [#:retry-exn? retry-exn? (-> exn? any/c) retryable-exn?])
          retry-policy?]{
 A request whose method satisfies @racket[retry-method?] is made up to @racket[attempts]
@@ -241,12 +243,15 @@ If the node answers with a @tt{Retry-After} header in seconds, the wait is at le
 if it asks for more than @racket[max-delay], the failure is raised at once.  After the last
 attempt, the last failure is raised.  A wait holds no connection, and a break ends it.
 
-A method with @tt{send} in its name, in upper or lower case, is always tried once, whatever
-@racket[retry-method?] says: sending it again could pay twice.
+Any method but @tt{eth_sendRawTransaction} with @tt{send} in its name, in upper or lower case, is
+tried once, whatever @racket[retry-method?] says: sending it again could pay twice.  The second
+policy below tries signed transactions once too.
 
 @racketblock[
 (url->http-provider "https://node.example/rpc"
-                    #:retry (retry-policy #:attempts 3))]}
+                    #:retry (retry-policy #:attempts 3))
+(url->http-provider "https://node.example/rpc"
+                    #:retry (retry-policy #:retry-method? read-method?))]}
 
 @defproc[(retry-policy? [v any/c]) boolean?]{
 Recognizes values made by @racket[retry-policy].}
@@ -301,6 +306,41 @@ Whether @racket[method] is one of these reads, which ask the node and change not
 @tt{debug_traceCall}, @tt{debug_traceTransaction}, @tt{trace_call} and @tt{trace_transaction}.
 
 Any other method is not a read.}
+
+@defproc[(retryable-method? [method string?]) boolean?]{
+Whether @racket[method] is a read, as @racket[read-method?] says, or
+@tt{eth_sendRawTransaction}.
+
+Each attempt at @tt{eth_sendRawTransaction} sends the same bytes.  Once an earlier attempt may have
+reached the node, these answers mean that it did, in upper or lower case, and give the
+transaction's hash:
+
+@itemlist[
+ @item{@litchar{already known}}
+ @item{@litchar{transaction already imported}}
+ @item{@litchar{known transaction}}]
+
+After any other refusal, such as @tt{nonce too low}, the node is asked once for the transaction with
+@tt{eth_getTransactionByHash}, and the hash is given if it has it.  If not,
+@racket[exn:fail:web3:sent] is raised, with the refusal as its cause.
+
+A blob transaction, and one of a type later than 4, is tried once.
+
+@examples[#:eval provider-eval
+          (define first-try? #t)
+          (define gateway
+            (mock-provider
+             (lambda (method params)
+               (cond
+                 [first-try?
+                  (set! first-try? #f)
+                  (raise (exn:fail:web3:http "gateway timeout"
+                                             (current-continuation-marks)
+                                             method "node.example" 443 504
+                                             '() #""))]
+                 [else (raise-rpc-error method -32000 "already known")]))))
+          (rpc-call "eth_sendRawTransaction" '("0xc0")
+                    #:provider (retry-provider gateway (retry-policy #:backoff 0)))]}
 
 @defproc[(retryable-exn? [e exn?]) boolean?]{
 Whether @racket[e] is an @racket[exn:fail:web3:http] or @racket[exn:fail:web3:rpc:http] with
