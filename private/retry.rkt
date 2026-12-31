@@ -114,8 +114,8 @@
 (define (retryable-method? method)
   (or (read-method? method) (string=? method "eth_sendRawTransaction")))
 
-(define (send-method? method)
-  (regexp-match? #rx"(?i:send)" method))
+(define (tried-once? method)
+  (and (regexp-match? #rx"(?i:send)" method) (not (string=? method "eth_sendRawTransaction"))))
 
 (define (retryable-status? status)
   (and (memv status '(429 502 503 504)) #t))
@@ -171,17 +171,18 @@
 (define (call-with-retries policy method params request #:stopped? [stopped? (lambda () #f)])
   (define (attempt)
     (request method params))
-  (define (retry attempt)
-    (retrying policy stopped? attempt 1))
+  (define (retry thunk)
+    (retrying policy stopped? thunk 1))
   (define (look-up tx-hash)
     (call-with-retries policy "eth_getTransactionByHash" (list tx-hash) request
                        #:stopped? stopped?))
   (cond
-    [(not (and policy ((retry-policy-retry-method? policy) method))) (attempt)]
+    [(or (not policy) (tried-once? method)) (attempt)]
+    [(not ((retry-policy-retry-method? policy) method)) (attempt)]
+    [(not (string=? method "eth_sendRawTransaction")) (retry attempt)]
     [(resent-hash method params)
      => (lambda (tx-hash) (call-resending tx-hash attempt retry look-up))]
-    [(send-method? method) (attempt)]
-    [else (retry attempt)]))
+    [else (attempt)]))
 
 ;; `with-handlers*`, since `with-handlers` would run the handler, and so
 ;; the wait, with breaks disabled.

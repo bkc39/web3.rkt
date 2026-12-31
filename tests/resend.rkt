@@ -129,6 +129,23 @@
       (check-equal? (tried p #:by (lambda (p) (rpc-call send-method (list raw) #:provider p))) (list "0x1" '(0.125) 2 0)
                     raw)))
 
+  (test-case "B9: #:retry-method? is asked about eth_sendRawTransaction and about no other send"
+    (define asked '())
+    (define known (hash "eth_estimateGas" #t send-method #t))
+    (define (known-method? method)
+      (set! asked (cons method asked))
+      (hash-ref known method))
+    (define policy (retry-policy #:retry-method? known-method?))
+    (define p (mock-provider (sending)))
+    (check-equal? (outcome (lambda ()
+                             (send-transaction anvil-alice anvil-bob #:value value
+                                               #:provider (retry-provider p policy))))
+                  tx-hash)
+    (check-equal? (reverse asked) '("eth_estimateGas"))
+    (set! asked '())
+    (check-equal? (send-raw (retry-provider (node raw-answer) policy)) eip1559-hash)
+    (check-equal? asked (list send-method)))
+
   ;;;; how an answer after a lost one is read
 
   (test-case "C1: each of the table's messages, after a lost attempt, is the hash, and nothing is asked"
