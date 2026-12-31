@@ -737,4 +737,17 @@
       (check-equal? (method-names calls) (list asked))
       (check-pred exn:fail:web3? refusal)
       (check-equal? (exn-message refusal)
-                    (format "~a: malformed transaction type from the node: 'null" who)))))
+                    (format "~a: malformed transaction type from the node: 'null" who))))
+
+  (test-case "R27: no gas price strategy is asked for fee caps"
+    (define (never _tx) (error "a strategy was asked"))
+    (for* ([changer (in-list changers)]
+           [from (in-list both)])
+      (match-define (list* who procedure positional) changer)
+      (define (sent-with strategy)
+        (define-values (result calls)
+          (parameterize ([current-gas-price-strategy strategy])
+            (apply replacing procedure dynamic from '() positional)))
+        (check-pred pair? result (format "~a from ~a" who from))
+        calls)
+      (check-equal? (sent-with never) (sent-with #f)))))

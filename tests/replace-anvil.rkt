@@ -19,7 +19,7 @@
   (define-contract counter #:file "../examples/contracts/out/Counter.sol/Counter.json")
 
   ;; One account a test, so that none depends on another's nonces.
-  (match-define (list key0 key1 key2 key3 key4 key5 key6 key7 _ ...)
+  (match-define (list key0 key1 key2 key3 key4 key5 key6 key7 key8 _ ...)
     (map (lambda (hex) (local-signer (hex-string->secret-key hex))) anvil-keys))
   (define bob (list-ref anvil-addresses 9))
   (define-namespace-anchor anchor)
@@ -34,6 +34,12 @@
     (when (exn:fail:web3:fill? e)
       (check-equal? (exn:fail:web3:fill-reason e) reason)
       (check-true (string-contains? (exn-message e) (symbol->string who)))))
+
+  ;; A channel for what `thunk` gives or raises in another thread.
+  (define (start thunk)
+    (define result (make-channel))
+    (thread (lambda () (channel-put result (with-handlers ([exn:fail? values]) (thunk)))))
+    result)
 
   ;; Calls `change` with the hash a wait in another thread is for, once it has checked for a
   ;; replacement, and gives what the wait gave or raised.
@@ -50,8 +56,7 @@
            [("eth_getTransactionCount" (list _ "latest")) (async-channel-put asked polled)]
            [(_ _) (void)])
          answer)))
-    (define result (make-channel))
-    (thread (lambda () (channel-put result (with-handlers ([exn:fail? values]) (wait watched)))))
+    (define result (start (lambda () (wait watched))))
     (define tx-hash (sync/timeout 10 asked))
     (check-not-false tx-hash)
     (change tx-hash)
@@ -67,6 +72,22 @@
       (check-equal? (exn:fail:web3:replaced-tx-hash e) tx-hash)
       (check-equal? (exn:fail:web3:replaced-reason e) reason)
       (check-equal? (exn:fail:web3:replaced-receipt e) (eth-get-transaction-receipt other))))
+
+  ;; The send of a transaction that is stuck, and what the Guide does about it.
+  (match-define (list _ ... (and guide-send `(define tx-hash ,_)) guide-speed-up guide-cancel
+                      guide-wait _ ...)
+    (manual-page-forms (collection-file-path "mainnet.scrbl" "web3" "scribblings" "guide")
+                       "racketblock"))
+
+  ;; Runs a form of the Guide, whose alice is `sender`.
+  (define (guide-runner sender)
+    (define ns (namespace-anchor->empty-namespace anchor))
+    (parameterize ([current-namespace ns])
+      (namespace-require 'racket/base)
+      (namespace-require 'web3))
+    (namespace-set-variable-value! 'alice sender #t ns)
+    (namespace-set-variable-value! 'bob bob #t ns)
+    (lambda (form) (eval form ns)))
 
   (define (cases)
     (test-case "P1: a faster transaction takes the place of a pending one, of each type"
@@ -172,36 +193,48 @@
       (check-pred receipt? receipt)
       (check-equal? (eth-get-transaction-count (signer-address key6)) 4))
 
-    (test-case "P8: the Guide's programs speed up, cancel and wait out a stuck transaction"
-      (match-define (list _ ... (and send `(define tx-hash ,_)) speed-up cancel wait _ ...)
-        (manual-page-forms (collection-file-path "mainnet.scrbl" "web3" "scribblings" "guide")
-                           "racketblock"))
-      (define ns (namespace-anchor->empty-namespace anchor))
-      (define (run form) (eval form ns))
-      (parameterize ([current-namespace ns])
-        (namespace-require 'racket/base)
-        (namespace-require 'web3))
-      (namespace-set-variable-value! 'alice key7 #t ns)
-      (namespace-set-variable-value! 'bob bob #t ns)
+    (test-case "P8: the Guide's programs speed up, cancel and wait, each on a stuck transaction of its own"
+      (define run (guide-runner key7))
       (define (run-on-pending form)
-        (run send)
+        (run guide-send)
         (define new (run form))
         (check-false (info (run 'tx-hash)))
         (anvil-mine)
         (eth-get-transaction-receipt new))
-      (check-equal? (receipt-to (run-on-pending speed-up)) bob)
-      (define cancelled (run-on-pending cancel))
+      (check-equal? (receipt-to (run-on-pending guide-speed-up)) bob)
+      (define cancelled (run-on-pending guide-cancel))
       (check-equal? (receipt-to cancelled) (signer-address key7))
       (check-equal? (transaction-info-gas-limit (info (hash-of cancelled))) 21000)
-      (run send)
+      (run guide-send)
+      ;; another takes the nonce, and is mined, before the wait first polls
+      (define node (current-provider))
       (define mined #f)
+      (define overtaking
+        (mock-provider
+         (lambda (method params)
+           (define answer (rpc-call method params #:provider node))
+           (when (equal? method "eth_sendRawTransaction")
+             (parameterize ([current-provider node])
+               (set! mined (replace-transaction answer key7 bob #:value 7))
+               (anvil-mine)))
+           answer)))
       (define seen
-        (while-waiting (lambda (node) (parameterize ([current-provider node]) (run wait)))
-                       (lambda (faster)
-                         (set! mined (replace-transaction faster key7 bob #:value 7))
-                         (anvil-mine))))
+        (sync/timeout 30 (start (lambda ()
+                                  (parameterize ([current-provider overtaking])
+                                    (run guide-wait))))))
       (check-pred receipt? seen)
-      (check-equal? (hash-of seen) mined)))
+      (when (receipt? seen)
+        (check-equal? (hash-of seen) mined)))
+
+    (test-case "P9: each of the Guide's programs is refused once the old transaction is mined"
+      (define run (guide-runner key8))
+      (define old (begin (run guide-send) (run 'tx-hash)))
+      (anvil-mine)
+      (for ([program (in-list (list guide-speed-up guide-cancel guide-wait))]
+            [who (in-list '(modify-transaction replace-transaction modify-transaction/receipt))])
+        (check-refused who 'mined (lambda () (run program))))
+      (check-pred receipt? (eth-get-transaction-receipt old))
+      (check-equal? (eth-get-transaction-count (signer-address key8) "pending") 1)))
 
   (if (current-anvil-path)
       (with-anvil (#:args '("--no-mining")) (cases))
