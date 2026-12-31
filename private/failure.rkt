@@ -43,9 +43,10 @@
   (define (failure words data)
     (exn:fail:web3:rpc words (current-continuation-marks) "debug_traceTransaction" #f words data))
   (match (and trace (call-trace-error trace))
-    [(and (? string? words) (regexp #rx"^execution reverted"))
+    [#f #f]
+    [(and words (regexp #rx"^execution reverted"))
      (failure words (bytes->hex (call-trace-output trace)))]
-    [(and (? string? words) (app message->halt (? symbol?))) (failure words #f)]
+    [(and words (app message->halt (? symbol?))) (failure words #f)]
     [_ #f]))
 
 ;;;; the replay

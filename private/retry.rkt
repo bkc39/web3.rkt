@@ -7,7 +7,7 @@
          (only-in "argument.rkt" argument/c closed-call/c count/c)
          "exn.rkt"
          (only-in "provider.rkt" gen:provider provider-close provider-request provider?)
-         (only-in "resend.rkt" call-resending resent-hash))
+         (only-in "resend.rkt" call-resending raw-send-method resendable-hash))
 
 (provide (contract-out
           [retry-policy (closed-call/c
@@ -112,10 +112,10 @@
   (hash-ref reads method #f))
 
 (define (retryable-method? method)
-  (or (read-method? method) (string=? method "eth_sendRawTransaction")))
+  (or (read-method? method) (string=? method raw-send-method)))
 
 (define (tried-once? method)
-  (and (regexp-match? #rx"(?i:send)" method) (not (string=? method "eth_sendRawTransaction"))))
+  (and (regexp-match? #rx"(?i:send)" method) (not (string=? method raw-send-method))))
 
 (define (retryable-status? status)
   (and (memv status '(429 502 503 504)) #t))
@@ -179,8 +179,8 @@
   (cond
     [(or (not policy) (tried-once? method)) (attempt)]
     [(not ((retry-policy-retry-method? policy) method)) (attempt)]
-    [(not (string=? method "eth_sendRawTransaction")) (retry attempt)]
-    [(resent-hash method params)
+    [(not (string=? method raw-send-method)) (retry attempt)]
+    [(resendable-hash params)
      => (lambda (tx-hash) (call-resending tx-hash attempt retry look-up))]
     [else (attempt)]))
 

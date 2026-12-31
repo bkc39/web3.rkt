@@ -10,10 +10,13 @@
          (only-in "sent.rkt" certainly-unsent? sent-transaction))
 
 (provide call-resending
-         resent-hash)
+         raw-send-method
+         resendable-hash)
 
 (module* internal #f
   (provide already-known-messages))
+
+(define raw-send-method "eth_sendRawTransaction")
 
 (define already-known-messages
   '("already known" "transaction already imported" "known transaction"))
@@ -26,17 +29,14 @@
 
 ;; The bytes of a blob transaction, type 3, carry the blobs, which its hash leaves out; those of a
 ;; type not known here may do the like.
-(define (hash-covers? raw)
-  (match raw
-    [(regexp #rx#"^[\1\2\4\300-\377]") #t]
-    [_ #f]))
+(define (hash-covers-bytes? raw)
+  (regexp-match? #rx#"^[\1\2\4\300-\377]" raw))
 
-;; The hash of the transaction a request sends, when the request may be made again, or #f.
-(define (resent-hash method params)
-  (match* (method params)
-    [("eth_sendRawTransaction" (list (? hex-data-string? (app hex->bytes (? hash-covers? raw)))))
+(define (resendable-hash params)
+  (match params
+    [(list (? hex-data-string? (app hex->bytes (? hash-covers-bytes? raw))))
      (bytes->hex (keccak256 raw))]
-    [(_ _) #f]))
+    [_ #f]))
 
 (define (node-has? tx-hash look-up)
   (match (with-handlers ([exn:fail? (lambda (_) #f)])
@@ -44,21 +44,23 @@
     [(hash-table ('hash (? string? hash)) _ ...) (string-ci=? hash tx-hash)]
     [_ #f]))
 
-;; `retry` makes the attempt it is given until one succeeds or no other is to be made.
 (define (call-resending tx-hash attempt retry look-up)
   (define may-have-arrived? #f)
-  (define (attempt-noted)
-    (with-handlers ([(lambda (e) (and may-have-arrived? (already-known? e))) (lambda (_) tx-hash)]
-                    [exn:fail?
-                     (lambda (e)
-                       (unless (certainly-unsent? e)
-                         (set! may-have-arrived? #t))
-                       (raise e))])
+  (define (arrived-earlier? e)
+    (and may-have-arrived? (already-known? e)))
+  (define (unsent-but-may-have-arrived-earlier? e)
+    (and may-have-arrived? (certainly-unsent? e)))
+  (define (attempt/noting-arrival)
+    (with-handlers ([arrived-earlier? (lambda (_) tx-hash)]
+                    [exn:fail? (lambda (e)
+                                 (unless (certainly-unsent? e)
+                                   (set! may-have-arrived? #t))
+                                 (raise e))])
       (attempt)))
-  (define (unsent-after-arrival e)
-    (if (and (exn:fail:web3:rpc? e) (node-has? tx-hash look-up))
-        tx-hash
-        (raise ((sent-transaction 'eth_sendRawTransaction tx-hash #f) e))))
+  (define (look-up-or-raise-sent e)
+    (cond
+      [(and (exn:fail:web3:rpc? e) (node-has? tx-hash look-up)) tx-hash]
+      [else (raise ((sent-transaction (string->symbol raw-send-method) tx-hash #f) e))]))
   ;; `with-handlers*`, so that a break ends the look-up.
-  (with-handlers* ([(lambda (e) (and may-have-arrived? (certainly-unsent? e))) unsent-after-arrival])
-    (retry attempt-noted)))
+  (with-handlers* ([unsent-but-may-have-arrived-earlier? look-up-or-raise-sent])
+    (retry attempt/noting-arrival)))

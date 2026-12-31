@@ -15,6 +15,7 @@
          "node.rkt"
          (only-in "receipt-wait.rkt" await-receipt)
          (only-in "replacement.rkt" raise-replaced signed-transaction->intent)
+         (only-in "resend.rkt" raw-send-method)
          "sent.rkt"
          (only-in "signer.rkt" signer?))
 
@@ -92,11 +93,11 @@
   (define ->sent (sent-transaction who tx-hash stx))
   (define (hand-over)
     (refuse-as! ->sent)
-    (rpc-call "eth_sendRawTransaction" (list raw) #:provider provider))
+    (rpc-call raw-send-method (list raw) #:provider provider))
   (define answer
     (call-raising-reverts
      (fill-order-errors order)
-     (lambda () (call-sending ->sent provider "eth_sendRawTransaction" hand-over))))
+     (lambda () (call-sending ->sent provider raw-send-method hand-over))))
   (if (and (string? answer) (string=? (string-downcase answer) tx-hash))
       stx
       (raise (sent-answer who tx-hash stx answer))))
