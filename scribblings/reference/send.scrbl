@@ -104,8 +104,8 @@ address it was filled for, nothing is sent.  The node's refusals, such as @tt{no
 raise @racket[exn:fail:web3:rpc], with a revert decoded against @racket[errors].  A send whose
 outcome is unknown, such as one the node answers with another hash, raises
 @racket[exn:fail:web3:sent].  Waiting and failures are as for @racket[contract-send]: status 0
-raises @racket[exn:fail:web3:transaction], and @racket[confirmations], @racket[timeout] and
-@racket[interval] are those of @racket[wait-for-receipt].
+raises @racket[exn:fail:web3:transaction], and @racket[confirmations], @racket[timeout],
+@racket[interval] and @racket[check-replacement?] are those of @racket[wait-for-receipt].
 
 Each call reads the pending nonce, so sends in a row from one signer get consecutive nonces.
 Sends from one signer in several threads at once may get the same one, and only one transaction with
@@ -156,6 +156,90 @@ fees.
           (send-transaction "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266" recipient
                             #:value (ether->wei "1.5") #:provider node-account)
           (mock-provider-calls node-account)]}
+
+@deftogether[(@defproc/filling[(replace-transaction [tx-hash #,hash-argument-contract]
+                                                    [from (or/c address? signer?)]
+                                                    [to (or/c #f address?)])
+                               #:more ([#:gas-margin gas-margin uint64/c 100000])
+                               #,hash-string-contract]
+              @defproc/filling[(replace-transaction/receipt
+                                [tx-hash #,hash-argument-contract]
+                                [from (or/c address? signer?)]
+                                [to (or/c #f address?)])
+                               #:more ([#:gas-margin gas-margin uint64/c 100000])
+                               #:waiting
+                               receipt?])]{
+@racket[send-transaction] and @racket[send-transaction/receipt] with the nonce of the pending
+transaction @racket[tx-hash].  A chain mines only one transaction of an account with that nonce.  From
+a signer the chain id too is the old one's, when it has one and @racket[chain-id] is not given.  A
+legacy transaction signed without a chain id is replaced by one for the node's chain.  Nothing else
+is kept of the old transaction.  To cancel it, send nothing to yourself.
+
+The old transaction is read first.  One the node does not have, one already mined, one that is not
+from @racket[from], and a @racket[nonce] that is not its own raise @racket[exn:fail:web3:fill], and
+nothing is sent.  The old one can still be mined after it is read: then the node refuses the new one,
+with @tt{nonce too low}, or never mines it.
+
+From a signer, an old transaction of type 0, 1 or 2 must match its own hash and signature; otherwise
+@racket[exn:fail:web3] is raised and nothing is signed.
+
+The type itself is the node's word.  An old transaction that the node says is of another type, such as
+3 or 4, cannot be checked: its nonce, chain id and fees are then what the node says.  If that nonce
+is false, both transactions can be mined.  Give @racket[nonce] to have a false one refused.
+
+A node takes a replacement only at higher fees; go-ethereum asks for a tenth more of each.  A fee
+not given is an eighth more than the old one's, rounded up, and 1 wei where the old one is 0.  A gas
+price is the one @racket[current-gas-price-strategy] gives when that is more; @tt{eth_gasPrice} is not
+asked.  A priority fee and a fee cap are those a fill gives now when they are more; no strategy is
+asked for them.
+
+An old transaction with fee caps, as types 2, 3 and 4 have, is replaced by one of type 2, and any
+other by one at a gas price, unless @racket[type] or the fees given say otherwise.  In place of a blob
+transaction, type 3, go-ethereum takes only another blob transaction, and these do not send one.
+
+A @racket[gas-price] given must be above the old gas price, or the old fee cap.
+
+A fee cap given that is below the priority fee is refused, and nothing is sent.  The refusal is
+@racket[exn:fail:web3:fill] when the priority fee is chosen as above, and
+@racket[exn:fail:contract], as for any send, when it is given too.  Any other fee cap or priority fee
+that is too low is left to the node, which refuses it with @racket[exn:fail:web3:rpc].
+
+Below, @racket[slow-hash] is the hash of a pending transfer of 5 wei from @racket[signer] at a gas
+price of 10 gwei, and @racket[pool] is a @racket[mock-provider] that answers for a node that has it.
+@secref["guide-node-stuck"] has programs for a real node.
+
+@examples[#:eval send-eval
+          (replace-transaction slow-hash signer (signer-address signer)
+                               #:provider pool)
+          (map car (mock-provider-calls pool))
+          (eval:error (replace-transaction slow-hash recipient recipient #:provider pool))]}
+
+@deftogether[(@defproc/changing[(modify-transaction [tx-hash #,hash-argument-contract]
+                                                    [from (or/c address? signer?)])
+                                #,hash-string-contract]
+              @defproc/changing[(modify-transaction/receipt
+                                 [tx-hash #,hash-argument-contract]
+                                 [from (or/c address? signer?)])
+                                #:waiting
+                                receipt?])]{
+The pending transaction @racket[tx-hash] again, with the fields given changed and every other field
+kept, its gas limit too; nothing is estimated.  With no field given it is the same transaction at
+higher fees, which speeds it up.  Refusals and fees are as for @racket[replace-transaction]; fees not
+given are raised, never kept.
+
+The type is kept unless @racket[type] is given, and a field that type does not have raises
+@racket[exn:fail:web3:fill].  So does an old transaction of another type than 0, 1 or 2.  One of
+type 4 can be replaced instead.
+
+@examples[#:eval send-eval
+          (modify-transaction slow-hash signer #:provider pool)
+          (define (last-sent node)
+            (match (mock-provider-calls node)
+              [(list _ ... (list _ raw))
+               (signed-transaction-transaction
+                (bytes->signed-transaction (hex-string->bytes raw)))]))
+          (transaction-gas-price (last-sent pool))
+          (transaction-value (last-sent pool))]}
 
 @defparam[current-gas-price-strategy strategy (or/c #f (-> hash? (or/c #f uint256/c)))
           #:value #f]{
@@ -237,10 +321,21 @@ answer of 0, or one that is not a quantity below 2@superscript{64}, raises
                                 #:provider estimating)
           (mock-provider-calls estimating)]}
 
-@defstruct*[(exn:fail:web3:fill exn:fail:web3) ([reason (or/c 'chain-id 'no-base-fee 'fee-cap)])]{
-A transaction the node's answers cannot complete: a @racket[#:chain-id] other than the node's, a
-type 2 transaction on a chain without a base fee, or a @racket[#:max-fee-per-gas] below the
-node's priority fee.  Nothing has been signed or sent.}
+@defstruct*[(exn:fail:web3:fill exn:fail:web3) ([reason (or/c 'chain-id 'no-base-fee 'fee-cap
+                                                              'unknown 'mined 'sender 'nonce
+                                                              'gas-price 'type)])]{
+A transaction the node's answers cannot complete: a @racket[#:chain-id] other than the node's
+(@racket['chain-id]), a type 2 transaction on a chain without a base fee (@racket['no-base-fee]), or a
+@racket[#:max-fee-per-gas] below the priority fee, the node's or the one a replacement raises
+(@racket['fee-cap]).  Nothing has been signed or sent.
+
+A replacement from a signer without a @racket[#:chain-id] also raises @racket['chain-id], when the old
+transaction's chain id is not the node's.
+
+The other reasons are why a transaction cannot be replaced: the node does not have it
+(@racket['unknown]), it is @racket['mined], it is from another @racket['sender], its @racket['nonce]
+is not the one given, the @racket['gas-price] given is not above its own, or it is of a @racket['type]
+that cannot be modified or has no such field.}
 
 @defstruct*[(exn:fail:web3:sent exn:fail:web3)
             ([tx-hash (or/c #f string?)]
@@ -270,12 +365,15 @@ failures at stage @racket['pool], @racket['connect] or @racket['tls], timeouts i
 JSON-RPC error with status 502, 503 or 504 comes from a gateway, not the node, and raises this.
 An interrupted send raises @racket[exn:break:web3:sent].  A transaction mined with status 0
 raises @racket[exn:fail:web3:transaction].  @racket[exn->halt] and @racket[exn->abi-revert]
-return @racket[#f] for this.
+return @racket[#f] for this.  A wait that learns that another transaction took the nonce raises
+@racket[exn:fail:web3:replaced] itself, since the outcome is then known.
 
 The sends are @racket[send-signed-transaction], @racket[send-signed-transaction/receipt],
-@racket[send-transaction], @racket[send-transaction/receipt], @racket[contract-send],
-@racket[deploy-contract], @racket[deploy-contract/receipt], @racket[deploy-contract-instance]
-and the procedures @racket[define-contract] binds that send.
+@racket[send-transaction], @racket[send-transaction/receipt], @racket[replace-transaction],
+@racket[replace-transaction/receipt], @racket[modify-transaction],
+@racket[modify-transaction/receipt], @racket[contract-send], @racket[deploy-contract],
+@racket[deploy-contract/receipt], @racket[deploy-contract-instance] and the procedures
+@racket[define-contract] binds that send.
 
 @examples[#:eval send-eval
           (define lost (box #t))

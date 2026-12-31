@@ -12,7 +12,8 @@
          (only-in "../rpc.rkt" current-provider provider? rpc-call)
          (only-in "argument.rkt" hash-argument/c)
          "exn.rkt"
-         (only-in "node.rkt" node-natural raise-node-malformed))
+         (only-in "node.rkt" node-natural raise-node-malformed)
+         (only-in "replacement.rkt" raise-replaced replacement-check))
 
 (provide await-receipt
          contract-options->wait
@@ -41,7 +42,8 @@
 (define-syntax wait-keywords
   (keyword-table #'([#:confirmations confirmations confirmations/c 1]
                     [#:timeout timeout wait-timeout/c default-wait-timeout]
-                    [#:interval interval wait-interval/c #f])))
+                    [#:interval interval wait-interval/c #f]
+                    [#:check-replacement? check-replacement? boolean? #f])))
 
 (define-syntax-parse-rule (define-wait-order order:id options->order:id row:wait-table)
   (begin
@@ -57,6 +59,7 @@
 (define first-pause 0.002)
 (define longest-receipt-pause 0.25)
 (define longest-depth-pause 4.0)
+(define replacement-check-interval 4.0)
 
 ;; web3.py's test of the message, which minds the case.
 (define (indexing? e)
@@ -86,46 +89,72 @@
      (define head (read-block-number who (rpc-call "eth_blockNumber" '() #:provider provider)))
      (- head (sub1 depth))]))
 
-(define (raise-unconfirmed who tx-hash receipt confirmations timeout)
-  (define problem
-    (cond
-      [(not receipt) (format "no receipt for ~a" tx-hash)]
-      [else
-       (format "transaction ~a is in block ~a, ~a"
-               tx-hash
-               (receipt-block-number receipt)
-               (if (string? confirmations)
-                   (format "which is not ~a" confirmations)
-                   (format "without ~a confirmations" confirmations)))]))
+;; A transaction a wait found in a block.  `reason` is why it is there in place of the one waited for,
+;; or #f for that one.
+(struct found (tx-hash receipt reason))
+
+(define (raise-unconfirmed who tx-hash seen confirmations timeout)
+  (define (too-shallow)
+    (format "~a is in block ~a, ~a"
+            (found-tx-hash seen)
+            (receipt-block-number (found-receipt seen))
+            (if (string? confirmations)
+                (format "which is not ~a" confirmations)
+                (format "without ~a confirmations" confirmations))))
+  (define-values (problem receipt)
+    (match seen
+      [#f (values (format "no receipt for ~a" tx-hash) #f)]
+      [(found _ receipt #f) (values (format "transaction ~a" (too-shallow)) receipt)]
+      [_ (values (format "no receipt for ~a; with its nonce, ~a" tx-hash (too-shallow)) #f)]))
   (raise (exn:fail:web3:unconfirmed (format "~a: ~a after ~as" who problem timeout)
                                     (current-continuation-marks)
                                     tx-hash
                                     receipt)))
 
-(define (await-receipt who tx-hash read wait provider)
-  (match-define (wait-order confirmations timeout interval) wait)
+;; What `check` gives, or #f less than `seconds` after it was last called.
+(define (at-most-every seconds check)
+  (define next -inf.0)
+  (lambda ()
+    (define now ((current-receipt-clock)))
+    (cond
+      [(< now next) #f]
+      [else
+       (set! next (+ now (* 1000 seconds)))
+       (check)])))
+
+;; Two values: a receipt, and why it is another transaction's, or #f.  `known` is the intent of the
+;; transaction, or #f to have the node asked for it.
+(define (await-receipt who tx-hash read wait provider #:intent [known #f])
+  (match-define (wait-order confirmations timeout interval check-replacement?) wait)
   (define deadline (if timeout (+ ((current-receipt-clock)) (* 1000 timeout)) +inf.0))
-  (define (ask)
-    (ask-receipt who tx-hash read provider))
-  (define (pause seconds receipt)
+  (define (find-receipt hash reason)
+    (match (ask-receipt who hash read provider)
+      [#f #f]
+      [receipt (found hash receipt reason)]))
+  (define check-replacement
+    (if check-replacement?
+        (at-most-every (or interval replacement-check-interval)
+                       (replacement-check who tx-hash known find-receipt provider))
+        (lambda () #f)))
+  (define (pause seconds seen)
     (define left (/ (- deadline ((current-receipt-clock))) 1000))
     (unless (positive? left)
-      (raise-unconfirmed who tx-hash receipt confirmations timeout))
+      (raise-unconfirmed who tx-hash seen confirmations timeout))
     ((current-receipt-sleep) (min seconds left)))
   (define (next-pause seconds longest)
     (or interval (min longest (* 2 seconds))))
   (define (await-mined seconds)
-    (match (ask)
+    (match (or (find-receipt tx-hash #f) (check-replacement))
       [#f
        (pause seconds #f)
        (await-mined (next-pause seconds longest-receipt-pause))]
-      [receipt (if (eqv? confirmations 1) receipt (await-depth receipt seconds))]))
-  (define (await-depth receipt seconds)
+      [seen (if (eqv? confirmations 1) seen (await-depth seen seconds))]))
+  (define (await-depth seen seconds)
     (define last-block (last-confirmed-block who confirmations provider))
-    (define (deep-enough? receipt)
-      (<= (receipt-block-number receipt) last-block))
+    (define (deep-enough? seen)
+      (<= (receipt-block-number (found-receipt seen)) last-block))
     ;; Asked for after the height: the receipt above may be of a block reorged out before it.
-    (match (if (deep-enough? receipt) (ask) receipt)
+    (match (if (deep-enough? seen) (find-receipt (found-tx-hash seen) (found-reason seen)) seen)
       [#f
        (pause (or interval (min seconds longest-receipt-pause)) #f)
        (await-mined (next-pause seconds longest-receipt-pause))]
@@ -133,13 +162,16 @@
       [shallow
        (pause seconds shallow)
        (await-depth shallow (next-pause seconds longest-depth-pause))]))
-  (await-mined (or interval first-pause)))
+  (match-define (found _ receipt reason) (await-mined (or interval first-pause)))
+  (values receipt reason))
 
 (define-syntax-parse-rule (define-receipt-wait name:id name/c:id row:wait-table)
   (begin
     (define (name tx-hash (~@ row.kw [row.field row.default]) ...
                   #:provider [provider (current-provider)])
-      (await-receipt 'name tx-hash jsexpr->receipt-of (wait-order row.field ...) provider))
+      (define-values (receipt reason)
+        (await-receipt 'name tx-hash jsexpr->receipt-of (wait-order row.field ...) provider))
+      (if reason (raise-replaced 'name tx-hash reason receipt) receipt))
     (define name/c
       (->* (hash-argument/c)
            ((~@ row.kw row.contract) ... #:provider (or/c #f provider?))

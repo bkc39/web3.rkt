@@ -114,8 +114,9 @@ same thread that raises @racket[exn:fail:web3]; from another thread that the fir
 wait for ever.  A send left by a continuation jump cannot be entered again: that raises
 @racket[exn:fail:web3], or @racket[exn:fail:web3:sent] when its transaction may have been sent.
 
-A transaction that is never mined holds up every later one.  So does one that the node drops, until
-@racket[nonce-manager-reset!].
+A transaction that is never mined holds up every later one; @racket[modify-transaction] and
+@racket[replace-transaction] take the manager and send another in its place, which leaves the next
+nonce as it was.  One that the node drops holds them up until @racket[nonce-manager-reset!].
 
 A send from an address leaves the nonce to the node.  To manage an account the node holds, make the
 manager from a @racket[node-signer].

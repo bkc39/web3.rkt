@@ -56,12 +56,16 @@
                                                     "pay is filled, not sent")
                                     (vault-deploy/fill ,vault-deploy/fill ()
                                                        "the constructor is filled, not sent")))]
-                    [keyword (in-list '(#:confirmations #:timeout #:interval))])
+                    [keyword (in-list '(#:confirmations #:timeout #:interval #:check-replacement?))])
           (match-define (list name procedure arguments how) row)
           (list name procedure arguments keyword (format "~a; ~s is not allowed" how keyword)))))
 
   (define (message name reason)
     (format "~a: ~a" name reason))
+
+  ;; One the keyword's own contract takes.
+  (define (value-of keyword)
+    (if (eq? keyword '#:check-replacement?) #t 5))
 
   (test-case "K1: a keyword refused where the procedure is applied is a syntax error in these words"
     (define ns (fresh-namespace))
@@ -77,7 +81,9 @@
     (for ([row (in-list rows)])
       (match-define (list name procedure arguments keyword reason) row)
       (define-values (e calls)
-        (run-mock (hash) (lambda () (keyword-apply procedure (list keyword) '(5) arguments))))
+        (run-mock (hash) (lambda ()
+                           (keyword-apply procedure (list keyword) (list (value-of keyword))
+                                          arguments))))
       (check-pred exn:fail:contract? e (message name reason))
       (check-equal? (exn-message e) (message name reason))
       (check-equal? calls '())))

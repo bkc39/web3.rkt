@@ -170,8 +170,11 @@
   info)
 
 (module* internal #f
-  (provide jsexpr->transaction-info-in
+  (provide fee-caps-of
+           gas-price-of
+           jsexpr->transaction-info-in
            jsexpr->transaction-info-of
            jsexpr->transaction-info/who
+           transaction-info->signed-transaction/who
            transaction-info-fields
            transaction-info-noun))

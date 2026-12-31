@@ -24,18 +24,23 @@
          call-with-filled
          check-order
          current-gas-price-strategy
+         fee-cap-now
          fill
          fill-reason/c
          fill-reasons
          fill-transaction
          filled-gas-limit
+         fixed-type
          given-object
          node-chain-id
          node-fees
          node-gas-estimate
          order->call-object
+         order-conflict
          order-object
          order/strategy
+         priority-fee-now
+         raise-fill
          rpc-gas-price-strategy
          sender-address)
 
@@ -47,7 +52,15 @@
   '((#:gas-price 0 1) (#:max-priority-fee-per-gas 2) (#:max-fee-per-gas 2) (#:access-list 1 2)))
 
 (define fill-phrases
-  (hasheq 'chain-id "wrong chain" 'no-base-fee "no base fee" 'fee-cap "fee cap too low"))
+  (hasheq 'chain-id "wrong chain"
+          'fee-cap "fee cap too low"
+          'gas-price "gas price too low"
+          'mined "already mined"
+          'no-base-fee "no base fee"
+          'nonce "wrong nonce"
+          'sender "wrong sender"
+          'type "wrong type"
+          'unknown "no such transaction"))
 
 (define fill-reasons (hash-keys fill-phrases #t))
 
@@ -58,10 +71,6 @@
           (format "~a: ~a: ~a" who (hash-ref fill-phrases reason) (apply format fmt args))
           (current-continuation-marks)
           reason)))
-
-(define (raise-conflict who fmt . args)
-  (raise (exn:fail:contract (format "~a: ~a" who (apply format fmt args))
-                            (current-continuation-marks))))
 
 (define (sender-address who sender)
   (if (signer? sender)
@@ -123,27 +132,34 @@
        [#f (first-disjoint more)]
        [(cons other _) (list kw other)])]))
 
-(define (check-conflicts who order)
+;; What is wrong with the fields taken together, or #f.
+(define (order-conflict order)
   (define rows (given-rows order))
   (define type (fill-order-type order))
   (define priority (fill-order-max-priority-fee-per-gas order))
   (define max-fee (fill-order-max-fee-per-gas order))
   (define excluded (and type (excluded-by type rows)))
   (cond
-    [excluded (raise-conflict who "#:type ~a takes no ~a" type excluded)]
+    [excluded (format "#:type ~a takes no ~a" type excluded)]
     [(first-disjoint rows)
      => (match-lambda
-          [(list kw other)
-           (raise-conflict who "~a and ~a are for different transaction types" kw other)])]
+          [(list kw other) (format "~a and ~a are for different transaction types" kw other)])]
     [(and priority max-fee (> priority max-fee))
-     (raise-conflict who "#:max-priority-fee-per-gas is more than #:max-fee-per-gas")]
-    [else (void)]))
+     "#:max-priority-fee-per-gas is more than #:max-fee-per-gas"]
+    [else #f]))
+
+(define (check-conflicts who order)
+  (define conflict (order-conflict order))
+  (when conflict
+    (raise (exn:fail:contract (format "~a: ~a" who conflict) (current-continuation-marks)))))
 
 (define (candidate-types order)
   (for/fold ([types '(0 1 2)]) ([row (in-list (given-rows order))])
     (filter (lambda (type) (memv type (rest row))) types)))
 
-(define (fixed-type order candidates)
+;; The type the fields given leave, or #f when they allow type 2 and another.
+(define (fixed-type order)
+  (define candidates (candidate-types order))
   (cond
     [(fill-order-type order)]
     [(equal? candidates '(2)) 2]
@@ -181,7 +197,7 @@
        [raw (cons (node-quantity->number who "base fee" raw) raw)])]
     [block (raise-node-malformed who "latest block" block)]))
 
-(define (final-type who fixed candidates block? base-fee)
+(define (final-type who fixed order block? base-fee)
   (cond
     [(and (eqv? fixed 2) block? (not base-fee))
      (raise-fill who 'no-base-fee
@@ -189,7 +205,7 @@
                                 "needs #:max-fee-per-gas"))]
     [fixed fixed]
     [base-fee 2]
-    [else (apply min (remv 2 candidates))]))
+    [else (apply min (remv 2 (candidate-types order)))]))
 
 (define (fee-cap who base-fee priority)
   (match base-fee
@@ -197,13 +213,21 @@
      (define cap (+ (* 2 base) priority))
      (if (< cap (expt 2 256)) cap (raise-node-malformed who "base fee" raw))]))
 
+(define (priority-fee-now who provider)
+  (call-with-priority-fee-fallback
+   who
+   provider
+   (lambda () (ask-wei who "priority fee" provider "eth_maxPriorityFeePerGas"))))
+
+;; #f on a chain without a base fee.
+(define (fee-cap-now who priority provider)
+  (match (latest-base-fee who provider)
+    [#f #f]
+    [base-fee (fee-cap who base-fee priority)]))
+
 (define (eip1559-fees who order base-fee provider)
   (define priority
-    (or (fill-order-max-priority-fee-per-gas order)
-        (call-with-priority-fee-fallback
-         who
-         provider
-         (lambda () (ask-wei who "priority fee" provider "eth_maxPriorityFeePerGas")))))
+    (or (fill-order-max-priority-fee-per-gas order) (priority-fee-now who provider)))
   (define cap (or (fill-order-max-fee-per-gas order) (fee-cap who base-fee priority)))
   (cond
     [(< cap priority)
@@ -216,7 +240,7 @@
 
 (define (takes-strategy-price? order)
   (not (or (fill-order-gas-price order)
-           (eqv? (fixed-type order (candidate-types order)) 2))))
+           (eqv? (fixed-type order) 2))))
 
 (define (order/strategy address to order)
   (define strategy (current-gas-price-strategy))
@@ -226,14 +250,14 @@
          (parameterize ([current-provider (fill-order-provider order)]
                         [current-gas-price-strategy #f])
            (strategy (given-object address to order)))))
-  (if price (fill-order-set order '#:gas-price price) order))
+  (if price (fill-order-set order #:gas-price price) order))
 
 (define (gas-price who order provider)
   (or (fill-order-gas-price order) (ask-wei who "gas price" provider "eth_gasPrice")))
 
 (define (node-fees who order)
   (define provider (fill-order-provider order))
-  (match (fixed-type order (candidate-types order))
+  (match (fixed-type order)
     [0 (list 'gas-price (gas-price who order provider))]
     [1 (list 'gas-price (gas-price who order provider)
              'access-list (or (fill-order-access-list order) '()))]
@@ -273,14 +297,13 @@
   (define address (sender-address who from))
   (define chain-id (node-chain-id who given provider))
   (define order (order/strategy address to given))
-  (define candidates (candidate-types order))
-  (define fixed (fixed-type order candidates))
+  (define fixed (fixed-type order))
   (define gas-limit
     (filled-gas-limit who order margin (order->call-object order address to #f) provider))
   (define nonce (ask-nonce address chain-id))
   (define block? (block-needed? order fixed))
   (define base-fee (and block? (latest-base-fee who provider)))
-  (define type (final-type who fixed candidates block? base-fee))
+  (define type (final-type who fixed order block? base-fee))
   (values address chain-id nonce
           (transaction-maker who type order to chain-id gas-limit base-fee provider)))
 
@@ -313,6 +336,6 @@
      (define-values (address tx) (fill who signer to order margin))
      (send address tx void)]))
 
-(define/sending (fill-transaction who from to order margin)
+(define/sending (fill-transaction who (from to) order margin)
   (define-values (_address tx) (fill who from to order margin))
   tx)

@@ -325,6 +325,7 @@ The logs matching @racket[filter], a hash table with keys such as
                                             (or/c exact-positive-integer? "safe" "finalized") 1]
                            [#:timeout timeout (or/c #f (and/c real? (not/c nan?))) 120]
                            [#:interval interval (or/c #f (>=/c 0)) #f]
+                           [#:check-replacement? check-replacement? boolean? #f]
                            [#:provider provider (or/c #f provider?) (current-provider)])
          receipt?]{
 Waits until @racket[tx-hash] is mined and its block has @racket[confirmations], and returns the
@@ -344,7 +345,16 @@ does not know included.
 
 @racket[interval] is the seconds between two polls.  With @racket[#f] the first pause is 2
 milliseconds and each is twice the one before, up to a quarter second while there is no receipt and
-4 seconds while there is one.  The sends that wait for a receipt take the same three options.
+4 seconds while there is one.  The sends that wait for a receipt take the same four options.
+
+With @racket[check-replacement?] the wait also asks, at its first poll without a receipt and then
+every 4 seconds, or every @racket[interval], for the sender's transaction count.  Once another
+transaction has used the nonce, @racket[tx-hash] is not mined on that chain, and the wait raises
+@racket[exn:fail:web3:replaced] when the other has its @racket[confirmations].  A check the node
+answers with a JSON-RPC error is passed over.
+
+A wait by hash learns the sender and the nonce from the node, so it finds no replacement if the node
+had already dropped @racket[tx-hash]; a send from a signer knows them.
 
 @examples[#:eval results-eval
           (define tx-hash (hash-ref receipt-json 'transactionHash))
@@ -373,6 +383,43 @@ transaction was in no block.  From a send it is the @racket[exn:fail:web3:sent-c
                                  (hash "eth_getTransactionReceipt" receipt-json
                                        "eth_getBlockByNumber" 'null)))))
           (receipt-succeeded? (exn:fail:web3:unconfirmed-receipt e))]}
+
+@defstruct*[(exn:fail:web3:replaced exn:fail:web3)
+            ([tx-hash #,hash-argument-contract]
+             [reason (or/c 'repriced 'cancelled 'replaced)]
+             [receipt receipt?])]{
+Another transaction with the sender and the nonce of @racket[tx-hash] was mined, and @racket[receipt]
+is its receipt, a failed one's too.  @racket['repriced] is the same recipient, value and data at other
+fees, so what @racket[tx-hash] was for is done unless the receipt says it failed.
+@racket['cancelled] is nothing sent to the sender itself, and @racket['replaced] is anything else.  A
+send that waits raises it as it is, not in an @racket[exn:fail:web3:sent].
+
+@examples[#:eval results-eval
+          (define alice "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
+          (define slow
+            (hasheq 'hash tx-hash 'from alice 'nonce "0x7" 'value "0x5"
+                    'to "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+                    'input "0x" 'gas "0x5208"))
+          (define cancel-hash (string-append "0x" (make-string 64 #\c)))
+          (define cancel (hash-set* slow 'hash cancel-hash 'to alice 'value "0x0"))
+          (define busy
+            (mock-provider
+             (hash "eth_getTransactionReceipt"
+                   (lambda (params)
+                     (if (equal? params (list cancel-hash))
+                         (hash-set receipt-json 'transactionHash cancel-hash)
+                         'null))
+                   "eth_getTransactionByHash" slow
+                   "eth_getTransactionCount"
+                   (lambda (params)
+                     (if (equal? params (list alice "0x1")) "0x7" "0x8"))
+                   "eth_blockNumber" "0x2"
+                   "eth_getBlockByNumber" (hasheq 'transactions (list cancel)))))
+          (define e
+            (with-handlers ([exn:fail:web3:replaced? values])
+              (wait-for-receipt tx-hash #:check-replacement? #t #:provider busy)))
+          (exn:fail:web3:replaced-reason e)
+          (receipt-transaction-hash (exn:fail:web3:replaced-receipt e))]}
 
 @section[#:tag "eth-filters"]{Filters}
 

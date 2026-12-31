@@ -3,11 +3,13 @@
 (require racket/contract/base
          (only-in racket/contract contract-first-order get/build-late-neg-projection make-contract)
          (only-in "eth/receipt.rkt" receipt?)
-         (only-in "private/argument.rkt" closed-call/c)
-         (only-in "private/contracts.rkt" from/c sender/c)
+         (only-in "private/argument.rkt" closed-call/c hash-argument/c)
+         (only-in "private/contracts.rkt" from/c sender/c to/c)
          (only-in "private/eth-params.rkt" block-param/c)
          "private/exn.rkt"
          (only-in "private/fill-keywords.rkt"
+                  changing->
+                  changing/receipt->
                   define/filling
                   filling->
                   sending->
@@ -17,6 +19,11 @@
                   fill-transaction
                   rpc-gas-price-strategy)
          (only-in "private/opaque.rkt" opaque-> opaque/c)
+         (only-in "private/replace.rkt"
+                  modify-transaction
+                  modify-transaction/receipt
+                  replace-transaction
+                  replace-transaction/receipt)
          (only-in "private/send.rkt"
                   call-transaction
                   estimate-order
@@ -32,16 +39,21 @@
          (struct-out exn:fail:web3:fill)
          (struct-out exn:fail:web3:sent)
          (contract-out
-          [call-transaction (filling-> from/c [#:block block-param/c] bytes?)]
+          [call-transaction (filling-> (from/c to/c) [#:block block-param/c] bytes?)]
           [current-gas-price-strategy (parameter/c (or/c #f gas-price-strategy/c))]
           [estimate-transaction
-           (filling-> from/c [#:block block-param/c] exact-nonnegative-integer?)]
-          [fill-transaction (sending-> sender/c transaction?)]
+           (filling-> (from/c to/c) [#:block block-param/c] exact-nonnegative-integer?)]
+          [fill-transaction (sending-> (sender/c to/c) transaction?)]
+          [modify-transaction (changing-> (hash-argument/c sender/c) transaction-hash/c)]
+          [modify-transaction/receipt (changing/receipt-> (hash-argument/c sender/c) receipt?)]
+          [replace-transaction (sending-> (hash-argument/c sender/c to/c) transaction-hash/c)]
+          [replace-transaction/receipt
+           (sending/receipt-> (hash-argument/c sender/c to/c) receipt?)]
           [rpc-gas-price-strategy (opaque-> hash? uint256/c)]
-          [send-signed-transaction (sending-> signer/c transaction-hash/c)]
-          [send-signed-transaction/receipt (sending/receipt-> signer/c receipt?)]
-          [send-transaction (sending-> sender/c transaction-hash/c)]
-          [send-transaction/receipt (sending/receipt-> sender/c receipt?)]))
+          [send-signed-transaction (sending-> (signer/c to/c) transaction-hash/c)]
+          [send-signed-transaction/receipt (sending/receipt-> (signer/c to/c) receipt?)]
+          [send-transaction (sending-> (sender/c to/c) transaction-hash/c)]
+          [send-transaction/receipt (sending/receipt-> (sender/c to/c) receipt?)]))
 
 (define strategy-procedure/c
   (opaque/c 'procedure? "a procedure of one argument"
@@ -70,5 +82,5 @@
           (hash-set! wrapped-strategies wrapped #t)
           wrapped])))))
 
-(define/filling (estimate-transaction who from to order #:block [block "latest"])
+(define/filling (estimate-transaction who (from to) order #:block [block "latest"])
   (estimate-order who from to order block))

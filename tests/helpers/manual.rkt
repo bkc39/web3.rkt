@@ -24,25 +24,27 @@
 
 ;; The evaluator shares this namespace's instance of web3, so a value it gives is equal? to the
 ;; one a test builds.
-(define (manual-evaluator)
+;; `definitions` are what the manual's own evaluator starts with beyond its requires.
+(define (manual-evaluator [definitions '()])
   (parameterize ([current-namespace (namespace-anchor->empty-namespace anchor)])
     (dynamic-require 'web3 #f)
     (parameterize ([sandbox-namespace-specs (append (sandbox-namespace-specs) '(web3))])
-      (make-base-eval '(require racket/match web3)))))
+      (apply make-base-eval '(require racket/match web3) definitions))))
 
-(define (check-manual-blocks blocks)
-  (define ev (manual-evaluator))
+(define (check-manual-blocks blocks [definitions '()])
+  (define ev (manual-evaluator definitions))
   (for* ([block (in-list blocks)]
          [entry (in-list block)])
     (match-define (list form expectation) entry)
     (check-form ev form expectation)))
 
-(define (check-manual-examples evaluator expectations)
+(define (check-manual-examples evaluator expectations [definitions '()])
   (define blocks (manual-examples evaluator))
   (check-equal? (map length blocks) (map length expectations) "forms in each example")
   (when (equal? (map length blocks) (map length expectations))
     (check-manual-blocks (map (lambda (forms outcomes) (map list forms outcomes))
-                              blocks expectations))))
+                              blocks expectations)
+                         definitions)))
 
 (define (manual-examples evaluator)
   (for/list ([block (in-list (code-blocks 'manual (manual-text)))]
