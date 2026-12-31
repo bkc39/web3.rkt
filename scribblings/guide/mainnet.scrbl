@@ -110,7 +110,8 @@ A priority fee and a fee cap are raised further when the node asks for more now.
 give a @racket[#:gas-price], or set @racket[current-gas-price-strategy] to
 @racket[rpc-gas-price-strategy].
 
-To cancel it, send nothing to yourself in its place.  That costs the gas of a transfer.
+To cancel the transaction instead of speeding it up, send nothing to yourself in its place.  That
+costs the gas of a transfer.
 
 @racketblock[
 (replace-transaction tx-hash alice (signer-address alice) #:gas-limit 21000)]
@@ -119,17 +120,26 @@ An account without code needs no more gas than that.  Without @racket[#:gas-limi
 estimate and a margin, 121,000, and the node refuses a cancel whose whole limit the account cannot pay
 for at the new fee.
 
-Either can come too late: the old transaction may be mined first.  Then the node refuses the new one,
-or never mines it, and a wait for it runs out of time.  With @racket[#:check-replacement?] the wait
-raises @racket[exn:fail:web3:replaced], which holds the receipt of the one that was mined.
+After a speed-up or a cancel the node no longer has the old transaction, so a further replacement
+names the new one's hash.
+
+Either can come too late, since the old transaction may be mined first.  If it is already mined at the
+call, @racket[modify-transaction] and @racket[replace-transaction] raise @racket[exn:fail:web3:fill]
+and send nothing.  If it is mined after they read it, the node refuses the new one, or never mines it
+and a wait for it runs out of time.  With @racket[#:check-replacement?] that wait raises
+@racket[exn:fail:web3:replaced] instead, which holds the receipt of the one that was mined.  The
+handler below catches only that exception.
+
+To speed the transaction up and wait, run this instead of the first @racket[modify-transaction].
 
 @racketblock[
 (with-handlers ([exn:fail:web3:replaced? exn:fail:web3:replaced-receipt])
   (modify-transaction/receipt tx-hash alice #:check-replacement? #t
                               #:timeout 600))]
 
-@racket[wait-for-receipt] takes it too, but a wait by hash alone cannot tell once the node has dropped
-the transaction, as it may when the old one is mined before the wait starts.
+@racket[wait-for-receipt] takes @racket[#:check-replacement?] too, but a wait by hash alone cannot
+tell once the node has dropped the transaction, as it may when the old one is mined before the wait
+starts.
 
 Replace a transaction by its hash.  A second @racket[send-transaction] takes the next nonce, and both
 are mined.
