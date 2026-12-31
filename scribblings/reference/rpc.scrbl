@@ -260,9 +260,9 @@ Recognizes values made by @racket[retry-policy].}
          retry-provider?]{
 A provider that sends each request through @racket[provider], retrying as @racket[policy]
 says.  @racket[provider-close] closes @racket[provider].  Around an HTTP provider, make that
-one with @racket[#:retry #f], or the attempts multiply.  A read cut off by the shutdown of that
-provider's custodian is tried once more, and raises @racket[exn:fail:web3:transport] at stage
-@racket['connect].
+one with @racket[#:retry #f], or the attempts multiply.  A read or a signed transaction cut off by
+the shutdown of that provider's custodian is tried once more, and that attempt fails with
+@racket[exn:fail:web3:transport] at stage @racket['connect].
 
 @examples[#:eval provider-eval
           (define busy 2)
