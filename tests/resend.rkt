@@ -104,8 +104,11 @@
       (check-false (retryable-method? method) method))
     (check-blames-here (retryable-method? 'eth_call)))
 
-  (test-case "B7: any other method that sends is made once, whatever the policy"
-    (define everything (retry-policy #:retry-method? (lambda (_) #t)))
+  (test-case "B7: any other method that sends is made once, and no policy is asked about it"
+    (define (accept-all-but-sends method)
+      (check-false (regexp-match? #rx"(?i:send)" method) method)
+      #t)
+    (define everything (retry-policy #:retry-method? accept-all-but-sends))
     (for ([method (in-list '("eth_sendTransaction" "eth_sendRawTransactionSync"
                              "eth_sendRawTransactionConditional" "eth_sendPrivateTransaction"
                              "wallet_sendCalls"))])
