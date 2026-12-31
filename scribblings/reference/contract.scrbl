@@ -229,11 +229,14 @@ The address @tt{CREATE2} gives @racket[init-code] deployed by
             ([receipt receipt?] [revert (or/c #f abi-revert?)] [halt (or/c #f halt/c)])]{
 A transaction that was mined and failed: @racket[revert] is what it reverted with, and
 @racket[halt] the halt it ended in (see @secref["halts"]).  They are read from its trace, by
-@tt{debug_traceTransaction} with the call tracer, and the message ends with the tracer's words.
+@tt{debug_traceTransaction} with the call tracer.  After a revert the message ends with
+@litchar{reverted with} and the revert, and after a halt with the tracer's words.
 
 When the node gives no trace, or one that names neither, the transaction is replayed with
-@racket[eth-call] at its block, and the message ends with the node's words.  Both fields are
-@racket[#f] when the replay did not fail, could not be made, or failed in words that name neither.
+@racket[eth-call] at its block.  The message then ends in the same way after a revert, with the
+node's words after a halt, and with @litchar{replaying it did not fail} when the replay passes.
+Both fields are @racket[#f] when the replay did not fail, could not be made, or failed in words that
+name neither.
 The replay runs after the whole block, so other transactions in the block may change its outcome.  A
 creation is replayed from the sender's next nonce, so at another address, and an address collision
 is not reproduced.}

@@ -2,6 +2,7 @@
 @(require "../utils.rkt")
 
 @(define provider-eval (make-base-eval '(require openssl web3)))
+@(define retries-eval (make-base-eval '(require web3)))
 
 @title[#:tag "providers"]{Providers and Calls}
 
@@ -227,6 +228,52 @@ after a pause, and so is a signed transaction, which can be mined only once.  Th
 does this by default, and @racket[retry-provider] does it for any provider.  Other requests are
 tried once.
 
+Each attempt at @tt{eth_sendRawTransaction} sends the same bytes.  After an attempt that may have
+arrived, any of these messages, in upper or lower case, counts as success, and the request returns
+the transaction's hash:
+
+@itemlist[
+ @item{@litchar{already known}}
+ @item{@litchar{transaction already imported}}
+ @item{@litchar{known transaction}}]
+
+After any other refusal, such as @tt{nonce too low}, the node is asked, as by any read, for the
+transaction with @tt{eth_getTransactionByHash}.  If it has the transaction, the request returns the
+hash.  If not, @racket[exn:fail:web3:sent] is raised, with the refusal as its cause.
+
+A blob transaction, and one of a type later than 4, is tried once.
+
+Below, a gateway gives up on the first attempt, and the node already has the transaction at the
+second.  The key is the published key of anvil's first account, for test chains only.
+
+@examples[#:eval retries-eval
+          (define key
+            (hex-string->secret-key
+             "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"))
+          (define signed
+            (sign-transaction
+             key
+             (legacy-transaction #:chain-id 31337 #:nonce 0
+                                 #:gas-price (gwei->wei 2) #:gas-limit 21000
+                                 #:to "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+                                 #:value (ether->wei 1))))
+          (define first-try? #t)
+          (define gateway
+            (mock-provider
+             (lambda (method params)
+               (cond
+                 [first-try?
+                  (set! first-try? #f)
+                  (raise (exn:fail:web3:http "gateway timeout"
+                                             (current-continuation-marks)
+                                             method "node.example" 443 504
+                                             '() #""))]
+                 [else (raise-rpc-error method -32000 "already known")]))))
+          (eth-send-raw-transaction
+           (signed-transaction->bytes signed)
+           #:provider (retry-provider gateway (retry-policy #:backoff 0)))
+          (signed-transaction-hash signed)]
+
 @defproc[(retry-policy [#:attempts attempts exact-positive-integer? 5]
                        [#:backoff backoff (and/c real? (>=/c 0)) 0.125]
                        [#:max-delay max-delay (and/c real? (>=/c 0)) 30]
@@ -240,12 +287,16 @@ double from @racket[backoff] seconds up to @racket[max-delay], each shortened at
 to @racket[jitter] of itself.  By default they are at most 0.125, 0.25, 0.5 and 1 s.
 
 If the node answers with a @tt{Retry-After} header in seconds, the wait is at least that long;
-if it asks for more than @racket[max-delay], the failure is raised at once.  After the last
-attempt, the last failure is raised.  A wait holds no connection, and a break ends it.
+if it asks for more than @racket[max-delay], the failure is raised at once.  A wait holds no
+connection, and a break ends it.
 
-Any method but @tt{eth_sendRawTransaction} with @tt{send} in its name, in upper or lower case, is
-tried once, whatever @racket[retry-method?] says: sending it again could pay twice.  The second
-policy below tries signed transactions once too.
+After the last attempt, the last failure is raised as it was, with one exception.  When a
+signed transaction's last attempt certainly sent nothing but an earlier one may have arrived,
+@racket[exn:fail:web3:sent] is raised, with the last failure as its cause.
+
+A method with @tt{send} in its name, in upper or lower case, is tried once, whatever
+@racket[retry-method?] says, since sending it again could pay twice; only
+@tt{eth_sendRawTransaction} is not.  The second policy below retries reads alone.
 
 @racketblock[
 (url->http-provider "https://node.example/rpc"
@@ -311,36 +362,10 @@ Any other method is not a read.}
 Whether @racket[method] is a read, as @racket[read-method?] says, or
 @tt{eth_sendRawTransaction}.
 
-Each attempt at @tt{eth_sendRawTransaction} sends the same bytes.  Once an earlier attempt may have
-reached the node, these answers mean that it did, in upper or lower case, and give the
-transaction's hash:
-
-@itemlist[
- @item{@litchar{already known}}
- @item{@litchar{transaction already imported}}
- @item{@litchar{known transaction}}]
-
-After any other refusal, such as @tt{nonce too low}, the node is asked once for the transaction with
-@tt{eth_getTransactionByHash}, and the hash is given if it has it.  If not,
-@racket[exn:fail:web3:sent] is raised, with the refusal as its cause.
-
-A blob transaction, and one of a type later than 4, is tried once.
-
 @examples[#:eval provider-eval
-          (define first-try? #t)
-          (define gateway
-            (mock-provider
-             (lambda (method params)
-               (cond
-                 [first-try?
-                  (set! first-try? #f)
-                  (raise (exn:fail:web3:http "gateway timeout"
-                                             (current-continuation-marks)
-                                             method "node.example" 443 504
-                                             '() #""))]
-                 [else (raise-rpc-error method -32000 "already known")]))))
-          (rpc-call "eth_sendRawTransaction" '("0xc0")
-                    #:provider (retry-provider gateway (retry-policy #:backoff 0)))]}
+          (retryable-method? "eth_getBalance")
+          (retryable-method? "eth_sendRawTransaction")
+          (retryable-method? "eth_sendTransaction")]}
 
 @defproc[(retryable-exn? [e exn?]) boolean?]{
 Whether @racket[e] is an @racket[exn:fail:web3:http] or @racket[exn:fail:web3:rpc:http] with

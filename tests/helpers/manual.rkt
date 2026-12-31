@@ -5,14 +5,15 @@
          racket/match
          (only-in racket/path find-relative-path path-has-extension? path-only)
          (only-in racket/sandbox sandbox-namespace-specs)
-         (only-in racket/string string-normalize-spaces)
+         (only-in racket/string string-contains? string-normalize-spaces)
          rackunit
          (only-in scribble/example make-base-eval)
          (only-in scribble/render render)
          (prefix-in text: (only-in scribble/text-render render-mixin))
          (only-in "temporary.rkt" with-temporary-directory))
 
-(provide check-manual-blocks
+(provide check-claims
+         check-manual-blocks
          check-manual-examples
          manual-evaluator-files
          manual-page-forms
@@ -72,6 +73,12 @@
   (unless (null? unreached)
     (error 'manual-text "not included in the manual: ~a" unreached))
   text)
+
+(define (check-claims text claims #:not [falsehoods '()])
+  (for ([claim (in-list claims)])
+    (check-true (string-contains? text claim) claim))
+  (for ([falsehood (in-list falsehoods)])
+    (check-false (string-contains? text falsehood) falsehood)))
 
 ;; What a reader sees of a page whose examples need no other page, with its lines joined.
 (define (rendered-page path)

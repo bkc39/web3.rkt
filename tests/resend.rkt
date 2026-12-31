@@ -8,12 +8,13 @@
            (only-in racket/list make-list)
            racket/match
            racket/runtime-path
+           (only-in racket/string string-normalize-spaces)
            rackunit
            web3
            (only-in (submod web3/private/resend internal) already-known-messages)
            (only-in (submod web3/private/retry internal) current-retry-sleep read-methods)
            "canned-node.rkt"
-           (only-in "helpers/manual.rkt" manual-text)
+           (only-in "helpers/manual.rkt" check-claims check-manual-examples manual-text)
            "helpers/mock.rkt"
            (only-in "helpers/nonces.rkt" sent-nonces)
            "helpers/resends.rkt"
@@ -501,8 +502,77 @@
   ;;;; the manual
 
   (test-case "G1: the manual's table of messages is the library's"
-    (match-define (list _ entry)
-      (regexp-match #px"@defproc\\[\\(retryable-method\\?(.*?)@defproc\\[\\(retryable-exn\\?"
+    (match-define (list _ introduction)
+      (regexp-match #px"@section\\[#:tag \"retries\"\\](.*?)@defproc\\[\\(retry-policy "
                     (manual-text)))
-    (check-equal? (regexp-match* #px"@litchar\\{([^}]*)\\}" entry #:match-select cadr)
-                  already-known-messages)))
+    (check-equal? (regexp-match* #px"@litchar\\{([^}]*)\\}" introduction #:match-select cadr)
+                  already-known-messages))
+
+  (define manual (string-normalize-spaces (manual-text)))
+
+  (test-case "G2: the Guide says when a signed transaction is sent again, and that no timeout is"
+    (for ([failure (in-list (list dropped busy slow))]
+          [attempts (in-list '(5 5 1))])
+      (define result (try-send (node (in-turn failure)) #:by send))
+      (check-equal? (tried-sends result) attempts (exn-message failure))
+      (check-pred exn:fail:web3:sent? (tried-result result) (exn-message failure)))
+    (check-claims manual
+                  (list (string-append
+                         "When the connection breaks or a gateway is busy, an HTTP provider sends "
+                         "the same signed transaction again, in up to five attempts, as "
+                         "@secref[\"guide-node-retries\"] describes. It does not after a timeout, "
+                         "nor when the node signs."))
+                  #:not '("An HTTP provider then sends the same signed transaction again")))
+
+  (test-case "G3: the Guide says after which attempt a node that has the transaction is success"
+    (define known (refused "already known"))
+    (check-equal? (try-send (node (in-turn known))) (tried known '() 1 0))
+    (check-equal? (try-send (node (in-turn dropped known))) (tried eip1559-hash '(0.125) 2 0))
+    (check-claims manual
+                  (list (string-append
+                         "After an attempt that may have arrived, a node that already has the "
+                         "transaction counts as success."))
+                  #:not '("once, and a node that already has the transaction counts as success")))
+
+  (test-case "G4: the manual says that the node is asked for the transaction as by any read"
+    (define p (node (in-turn busy (refused "nonce too low")) #:known (in-turn busy)))
+    (match-define (tried e _ 2 5) (try-send p))
+    (check-pred exn:fail:web3:sent? e)
+    (check-claims manual
+                  (list (string-append
+                         "the node is asked, as by any read, for the transaction with "
+                         "@tt{eth_getTransactionByHash}."))
+                  #:not '("is asked once for the transaction")))
+
+  (test-case "G5: the manual says which last failures of a signed transaction are raised as they were"
+    (define refusal (http-failure 401))
+    (define unconnected (transport-failure 'connect))
+    (for ([send (in-list (list send-raw send))])
+      (define label (format "~a" send))
+      (match-define (tried e _ 2 0) (try-send (node (in-turn busy refusal)) #:by send))
+      (check-pred exn:fail:web3:sent? e label)
+      (check-eq? (exn:fail:web3:sent-cause e) refusal label)
+      (check-equal? (try-send (node (in-turn (http-failure 429) unconnected)) #:by send)
+                    (tried unconnected '(0.125) 2 0)
+                    label))
+    (check-claims manual
+                  (list (string-append
+                         "After the last attempt, the last failure is raised as it was, with one "
+                         "exception. When a signed transaction's last attempt certainly sent "
+                         "nothing but an earlier one may have arrived, @racket[exn:fail:web3:sent] is "
+                         "raised, with the last failure as its cause.")
+                        (string-append
+                         "Failures that mean nothing was sent are raised unchanged when no earlier "
+                         "attempt may have arrived:")
+                        (string-append
+                         "After an earlier attempt that may have arrived, such a failure is the "
+                         "cause of this exception instead."))
+                  #:not '("After the last attempt, the last failure is raised."
+                          "Failures of the only attempt that mean nothing was sent"
+                          "they raise this too, as their cause")))
+
+  (test-case "G6: the manual's example of a gateway gives the hash of the bytes it sends"
+    (define hash "0xfd7368dc672482eee7adfd0e8d2bdad7d92592ede85248663298d33d832d3abf")
+    (check-manual-examples
+     'retries-eval
+     `(((void) (void) (void) (void) (value ,hash) (value ,hash))))))

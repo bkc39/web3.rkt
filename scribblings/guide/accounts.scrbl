@@ -193,15 +193,16 @@ A deploy has a @racketidfont{/fill} as well, and its nonce tells where the contr
 
 @section[#:tag "guide-lost-sends"]{A Send Whose Answer Was Lost}
 
-A send can reach the node and its answer be lost on the way back.  An HTTP provider then sends the
-same signed transaction again, up to five times, as @secref["guide-node-retries"] describes.  When
-that does not help, or the node signs, the send does not know whether the transaction is on its
-way, and raises @racket[exn:fail:web3:sent].  Once the transaction is handed to the provider, a
-failure raises it unless the failure shows what became of the transaction, as the node's refusal
-does.  The entry of @racket[exn:fail:web3:sent] lists the cases.
+A send can reach the node and its answer be lost on the way back.  When the connection breaks or a
+gateway is busy, an HTTP provider sends the same signed transaction again, in up to five attempts,
+as @secref["guide-node-retries"] describes.  It does not after a timeout, nor when the node signs.
+When every attempt fails, the send does not know whether the transaction is on its way, and raises
+@racket[exn:fail:web3:sent].  Once the transaction is handed to the provider, a failure raises it
+unless the failure shows what became of the transaction, as the node's refusal does.  The entry of
+@racket[exn:fail:web3:sent] lists the cases.
 
 @racket[mock-provider] makes a provider from a procedure of each request's method and params.
-This one tries every request once: it passes it to the node, and loses the answer to a send once
+This one never tries again: it passes each request to the node, and loses the answer to a send once
 its transaction is mined.  Alice sends bob one ether through it.
 
 @examples[#:eval ev

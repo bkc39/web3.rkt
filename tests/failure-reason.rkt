@@ -5,8 +5,10 @@
 
 (module+ test
   (require racket/match
+           (only-in racket/string string-normalize-spaces)
            rackunit
            web3
+           (only-in "helpers/manual.rkt" check-claims manual-text)
            "helpers/mock.rkt"
            (only-in "helpers/signers.rkt" signer0)
            (only-in "helpers/waits.rkt" call-without-waiting)
@@ -169,4 +171,26 @@
       (failure a-signer-path (trace "execution reverted" #:output payload)))
     (define-values (halted _h) (failure a-signer-path (trace "out of gas")))
     (check-equal? (map exn->abi-revert (list reverted halted)) (list decoded #f))
-    (check-equal? (map exn->halt (list reverted halted)) '(#f out-of-gas))))
+    (check-equal? (map exn->halt (list reverted halted)) '(#f out-of-gas)))
+
+  (test-case "T8: the manual says how the message ends, for each account of the failure"
+    (define reverted "reverted with InsufficientBalance(0, 5000)")
+    (for ([row (in-list `((,(trace "execution reverted" #:output payload) ,overflow-replay ,reverted)
+                          (,(trace "out of gas") ,overflow-replay "out of gas")
+                          (#f ,(reverting "eth_call") ,reverted)
+                          (#f ,overflow-replay "EVM error StackOverflow")
+                          (#f "0x" "replaying it did not fail")))])
+      (match-define (list traced replay expected) row)
+      (define-values (e _calls) (failure a-signer-path traced #:replay replay))
+      (match-define (list _ _ ending) (reason e))
+      (check-equal? ending expected (format "~e, ~e" traced replay)))
+    (check-claims (string-normalize-spaces (manual-text))
+                  (list (string-append
+                         "After a revert the message ends with @litchar{reverted with} and the "
+                         "revert, and after a halt with the tracer's words.")
+                        (string-append
+                         "The message then ends in the same way after a revert, with the node's "
+                         "words after a halt, and with @litchar{replaying it did not fail} when the "
+                         "replay passes."))
+                  #:not '("call tracer, and the message ends with the tracer's words"
+                          "at its block, and the message ends with the node's words"))))
