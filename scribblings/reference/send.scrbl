@@ -170,18 +170,22 @@ fees.
                                #:waiting
                                receipt?])]{
 @racket[send-transaction] and @racket[send-transaction/receipt] with the nonce of the pending
-transaction @racket[tx-hash], so that at most one of the two is mined.  From a signer the chain id
-too is the old one's, unless @racket[chain-id] is given.  Nothing else is kept of the old
-transaction.  To cancel it, send nothing to yourself.
+transaction @racket[tx-hash].  A chain mines only one transaction of an account with that nonce.  From
+a signer the chain id too is the old one's, when it has one and @racket[chain-id] is not given.  A
+legacy transaction signed without a chain id is replaced by one for the node's chain.  Nothing else
+is kept of the old transaction.  To cancel it, send nothing to yourself.
 
 The old transaction is read first.  One the node does not have, one already mined, one that is not
 from @racket[from], and a @racket[nonce] that is not its own raise @racket[exn:fail:web3:fill], and
 nothing is sent.  The old one can still be mined after it is read: then the node refuses the new one,
-with @tt{nonce too low}.
+with @tt{nonce too low}, or never mines it.
 
-With a signer, the old transaction must match its own hash and signature; otherwise
-@racket[exn:fail:web3] is raised and nothing is signed.  One of type 3 or 4 cannot be checked, so its
-nonce, chain id and fees are what the node says they are.
+From a signer, an old transaction of type 0, 1 or 2 must match its own hash and signature; otherwise
+@racket[exn:fail:web3] is raised and nothing is signed.
+
+The type itself is the node's word.  An old transaction that the node says is of another type, such as
+3 or 4, cannot be checked: its nonce, chain id and fees are then what the node says.  If that nonce
+is false, both transactions can be mined.  Give @racket[nonce] to have a false one refused.
 
 A node takes a replacement only at higher fees; go-ethereum asks for a tenth more of each.  A fee
 not given is an eighth more than the old one's, rounded up, and 1 wei where the old one is 0.  A gas
@@ -189,15 +193,16 @@ price is the one @racket[current-gas-price-strategy] gives when that is more; @t
 asked.  A priority fee and a fee cap are those a fill gives now when they are more; no strategy is
 asked for them.
 
-An old transaction with fee caps, one of type 2, 3 or 4, is replaced by one of type 2, and any other
-by one at a gas price, unless @racket[type] or the fees given say otherwise.  In place of a blob
+An old transaction with fee caps, as types 2, 3 and 4 have, is replaced by one of type 2, and any
+other by one at a gas price, unless @racket[type] or the fees given say otherwise.  In place of a blob
 transaction, type 3, go-ethereum takes only another blob transaction, and these do not send one.
 
 A @racket[gas-price] given must be above the old gas price, or the old fee cap.  A fee cap or priority
 fee too low is left to the node, which refuses it with @racket[exn:fail:web3:rpc].
 
-Below, @racket[slow-hash] is a pending transfer of 5 wei from @racket[signer] at a gas price of 10
-gwei, and @racket[pool] a node that holds it.
+Below, @racket[slow-hash] is the hash of a pending transfer of 5 wei from @racket[signer] at a gas
+price of 10 gwei, and @racket[pool] is a @racket[mock-provider] that answers for a node that has it.
+@secref["guide-node-stuck"] has programs for a real node.
 
 @examples[#:eval send-eval
           (replace-transaction slow-hash signer (signer-address signer)
@@ -219,8 +224,8 @@ higher fees, which speeds it up.  Refusals and fees are as for @racket[replace-t
 given are raised, never kept.
 
 The type is kept unless @racket[type] is given, and a field that type does not have raises
-@racket[exn:fail:web3:fill].  So does an old transaction of type 3 or 4.  One of type 4 can be
-replaced instead.
+@racket[exn:fail:web3:fill].  So does an old transaction of another type than 0, 1 or 2.  One of
+type 4 can be replaced instead.
 
 @examples[#:eval send-eval
           (modify-transaction slow-hash signer #:provider pool)
@@ -317,7 +322,9 @@ answer of 0, or one that is not a quantity below 2@superscript{64}, raises
                                                               'gas-price 'type)])]{
 A transaction the node's answers cannot complete: a @racket[#:chain-id] other than the node's, a
 type 2 transaction on a chain without a base fee, or a @racket[#:max-fee-per-gas] below the
-node's priority fee.  Nothing has been signed or sent.
+node's priority fee.  A replacement from a signer without a @racket[#:chain-id] also raises
+@racket['chain-id], when the old transaction's chain id is not the node's.  Nothing has been signed
+or sent.
 
 The other reasons are why a transaction cannot be replaced: the node does not have it
 (@racket['unknown]), it is @racket['mined], it is from another @racket['sender], its @racket['nonce]
