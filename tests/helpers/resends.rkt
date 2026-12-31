@@ -6,32 +6,35 @@
 (require racket/match
          web3
          (only-in (submod web3/private/retry internal) current-retry-random current-retry-sleep)
+         (only-in "../canned-node.rkt" answer)
          (only-in "mock.rkt" outcome))
 
 (provide busy
+         busy-page
          call-counting-waits
          dropped
+         http-failure
          in-turn
          losing
          refused
+         send-method
          slow
-         status
-         transport)
+         transport-failure)
 
 (define send-method "eth_sendRawTransaction")
 
 (define (marks) (current-continuation-marks))
 
-(define (status n [headers '()])
-  (exn:fail:web3:http (format "~a: node:8545 answered HTTP ~a" send-method n) (marks)
-                      send-method "node" 8545 n headers #""))
+(define (http-failure status [headers '()])
+  (exn:fail:web3:http (format "~a: node:8545 answered HTTP ~a" send-method status) (marks)
+                      send-method "node" 8545 status headers #""))
 
-(define (transport stage)
+(define (transport-failure stage)
   (exn:fail:web3:transport (format "~a: failed at ~a" send-method stage) (marks)
                            send-method "node" 8545 stage #f))
 
-(define busy (status 503))
-(define dropped (transport 'response))
+(define busy (http-failure 503))
+(define dropped (transport-failure 'response))
 (define slow
   (exn:fail:web3:timeout (format "~a: node:8545 did not answer within 30 s" send-method) (marks)
                          send-method "node" 8545 'response #f 30))
@@ -39,14 +42,17 @@
 (define (refused message [code -32000])
   (exn:fail:web3:rpc (format "~a: ~a" send-method message) (marks) send-method code message #f))
 
+;; What canned-node.rkt's node answers when it is `busy`.
+(define busy-page (answer 503 '() "<p>busy</p>"))
+
 ;; A mock's answer that gives each step in turn, and the last again: an exception it raises, a
 ;; procedure of the params, or an answer.
 (define (in-turn . steps)
   (define left steps)
   (lambda (params)
-    (define step (car left))
-    (unless (null? (cdr left))
-      (set! left (cdr left)))
+    (match-define (cons step more) left)
+    (unless (null? more)
+      (set! left more))
     (match step
       [(? exn?) (raise step)]
       [(? procedure?) (step params)]
@@ -55,19 +61,23 @@
 ;; `node`, but each send ends as the next step says, and after the last step as the node has it.
 ;; Step 'lost hands the transaction over and then raises `dropped`, and 'mined does so once it is
 ;; mined; an exception is raised with nothing handed over.
-(struct losing (node steps)
+(define (losing node . steps)
+  (losing-provider node steps))
+
+(struct losing-provider (node [steps #:mutable])
   #:methods gen:provider
   [(define (provider-request p method params)
-     (define (forward) (rpc-call method params #:provider (losing-node p)))
-     (match* (method (unbox (losing-steps p)))
+     (define node (losing-provider-node p))
+     (define (forward) (rpc-call method params #:provider node))
+     (match* (method (losing-provider-steps p))
        [((== send-method) (cons step more))
-        (set-box! (losing-steps p) more)
+        (set-losing-provider-steps! p more)
         (match step
           ['lost
            (forward)
            (raise dropped)]
           ['mined
-           (wait-for-receipt (forward) #:provider (losing-node p) #:timeout 20)
+           (wait-for-receipt (forward) #:provider node #:timeout 20)
            (raise dropped)]
           [(? exn?) (raise step)])]
        [(_ _) (forward)]))])

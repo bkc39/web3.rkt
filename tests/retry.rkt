@@ -16,6 +16,7 @@
                     read-methods)
            "canned-node.rkt"
            (only-in "helpers/manual.rkt" manual-text)
+           (only-in "helpers/resends.rkt" http-failure transport-failure)
            (only-in "util.rkt" check-blames-here raised))
 
   (define r 0.25)
@@ -29,18 +30,9 @@
         (with-handlers ([exn:fail? values]) (thunk))))
     (values outcome (reverse slept)))
 
-  (define (http-failure status [headers '()])
-    (exn:fail:web3:http (format "eth_chainId: node.example:443 answered HTTP ~a" status)
-                        (current-continuation-marks)
-                        "eth_chainId" "node.example" 443 status headers #""))
-
   (define (rpc-http-failure status)
     (exn:fail:web3:rpc:http "eth_chainId: busy" (current-continuation-marks)
                             "eth_chainId" -32005 "busy" #f status '()))
-
-  (define (transport-failure stage)
-    (exn:fail:web3:transport "eth_chainId: failed" (current-continuation-marks)
-                             "eth_chainId" "node.example" 443 stage #f))
 
   (define (timeout-failure stage)
     (exn:fail:web3:timeout "eth_chainId: timed out" (current-continuation-marks)

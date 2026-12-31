@@ -23,7 +23,8 @@
     (define with-output (if output (hash-set failed 'output output) failed))
     (if calls (hash-set with-output 'calls calls) with-output))
 
-  (define overflow-replay (lambda (_params) (raise-rpc-error "eth_call" -32003 "EVM error StackOverflow")))
+  (define (overflow-replay _params)
+    (raise-rpc-error "eth_call" -32003 "EVM error StackOverflow"))
 
   ;; Every path that waits, as (name signed? send).
   (define paths
@@ -36,6 +37,8 @@
                                                 #:from anvil-alice #:errors errors)))
           (list "deploy-contract" #t
                 (lambda (errors) (deploy-contract #"\x60\x80" #:from signer0 #:errors errors)))))
+
+  (match-define (list a-signer-path _ ...) paths)
 
   (define (failure path traced #:replay [replay overflow-replay])
     (match-define (list _ signed? send) path)
@@ -51,11 +54,16 @@
       [(exn:fail:web3:transaction message _ receipt revert halt)
        (check-equal? (receipt->jsexpr receipt)
                      (hash-set failed-in-5 'transactionHash (receipt-transaction-hash receipt)))
-       (list revert halt (cadr (regexp-match #rx" failed in block 5: (.*)$" message)))]
+       (match-define (list _ ending) (regexp-match #rx" failed in block 5: (.*)$" message))
+       (list revert halt ending)]
       [_ e]))
 
   (define (requests-after-receipt calls)
-    (cdr (memf (lambda (call) (equal? (car call) "eth_getTransactionReceipt")) calls)))
+    (match calls
+      [(list (list (not "eth_getTransactionReceipt") _ ...) ...
+             (list "eth_getTransactionReceipt" _ ...)
+             after ...)
+       after]))
 
   (define decoded (decode-revert insufficient-payload #:errors (list insufficient-balance)))
 
@@ -74,8 +82,9 @@
                    (,(trace "invalid opcode: INVALID")
                     (#f invalid-opcode "invalid opcode: INVALID"))))])
       (match-define (list answer expected) row)
+      (match-define (list name _ _) path)
       (define-values (e calls) (failure path answer))
-      (define label (format "~a: ~a" (car path) (hash-ref answer 'error)))
+      (define label (format "~a: ~a" name (hash-ref answer 'error)))
       (check-equal? (reason e) expected label)
       (match (requests-after-receipt calls)
         [(list (list "debug_traceTransaction" asked options))
@@ -90,9 +99,10 @@
     (for ([row (in-list `((,(trace "execution reverted" #:output payload #:calls below) ,decoded #f)
                           (,(trace "invalid jump destination" #:calls below) #f invalid-jump)))])
       (match-define (list answer revert halt) row)
-      (define-values (e _calls) (failure (car paths) answer))
+      (define-values (e _calls) (failure a-signer-path answer))
       (check-equal? (list (exn:fail:web3:transaction-revert e) (exn:fail:web3:transaction-halt e))
-                    (list revert halt))))
+                    (list revert halt)
+                    (hash-ref answer 'error))))
 
   (define (refusing code message)
     (lambda (_params) (raise-rpc-error "debug_traceTransaction" code message)))
@@ -119,7 +129,8 @@
   (test-case "T3: a node that gives no reason is asked for the replay, whatever its refusal"
     (for* ([path (in-list paths)]
            [traced (in-list no-reasons)])
-      (define label (format "~a: ~e" (car path) traced))
+      (match-define (list name _ _) path)
+      (define label (format "~a: ~e" name traced))
       (define-values (e calls) (failure path traced))
       (check-equal? (reason e) '(#f stack-overflow "EVM error StackOverflow") label)
       (check-equal? (method-names (requests-after-receipt calls))
@@ -134,13 +145,13 @@
   (test-case "T4: a transaction that succeeded has nothing traced or replayed"
     (define node (mock-provider (filling)))
     (send-transaction/receipt signer0 anvil-bob #:provider node)
-    (check-equal? (car (reverse (method-names (mock-provider-calls node))))
-                  "eth_getTransactionReceipt"))
+    (match-define (list _ ... last-asked) (method-names (mock-provider-calls node)))
+    (check-equal? last-asked "eth_getTransactionReceipt"))
 
   (test-case "T5: malformed revert data is a revert that no error names"
     (define cut (subbytes insufficient-payload 0 20))
     (define-values (e _calls)
-      (failure (car paths) (trace "execution reverted" #:output (bytes->hex-string cut))))
+      (failure a-signer-path (trace "execution reverted" #:output (bytes->hex-string cut))))
     (match-define (list revert halt _) (reason e))
     (check-equal? (list (abi-revert-signature revert) (abi-revert-data revert) halt)
                   (list #f cut #f)))
@@ -149,12 +160,13 @@
     (define (break-here _params)
       (break-thread (current-thread))
       (sync/timeout 10 never-evt))
-    (define-values (e calls) (failure (car paths) break-here))
+    (define-values (e calls) (failure a-signer-path break-here))
     (check-pred exn:break:web3:sent? e)
     (check-false (member "eth_call" (method-names calls))))
 
   (test-case "T7: exn->halt and exn->abi-revert read the traced reason"
-    (define-values (reverted _r) (failure (car paths) (trace "execution reverted" #:output payload)))
-    (define-values (halted _h) (failure (car paths) (trace "out of gas")))
+    (define-values (reverted _r)
+      (failure a-signer-path (trace "execution reverted" #:output payload)))
+    (define-values (halted _h) (failure a-signer-path (trace "out of gas")))
     (check-equal? (map exn->abi-revert (list reverted halted)) (list decoded #f))
     (check-equal? (map exn->halt (list reverted halted)) '(#f out-of-gas))))

@@ -44,7 +44,6 @@
   (define (mined row)
     (sent-failure (destination row) #:data (halting-input row) #:gas-limit (halting-gas row)))
 
-  ;; The current provider without its traces.
   (define (untraced)
     (define node (current-provider))
     (mock-provider
@@ -97,7 +96,7 @@
       (for ([row (in-list rows)])
         (check-mined-halt (mined row) (halting-halt row) (halting-words row))))
 
-    (test-case "A3: a mined halt ends with the tracer's words, and with the replay's where there is no trace"
+    (test-case "A3: a mined halt ends with the tracer's words, or with no trace the replay's"
       (for ([row (in-list rows)])
         (check-message-ends (mined row) (halting-tracer row))
         (define e (parameterize ([current-provider (untraced)]) (mined row)))

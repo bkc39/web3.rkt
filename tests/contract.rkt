@@ -181,7 +181,7 @@
               (lambda () (contract-send token "transfer(address,uint256)" anvil-bob 10
                                         #:from anvil-alice #:gas 100000 #:errors errors))))
 
-  (test-case "with no trace, a send mined with status 0 raises exn:fail:web3:transaction with its replay's revert"
+  (test-case "a mined failure with no trace is exn:fail:web3:transaction with its replay's revert"
     (define-values (e calls) (mined-failure (reverting "eth_call")))
     (check-pred exn:fail:web3:transaction? e)
     (check-eq? (receipt->jsexpr (exn:fail:web3:transaction-receipt e)) failed)

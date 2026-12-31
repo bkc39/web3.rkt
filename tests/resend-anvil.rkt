@@ -19,9 +19,8 @@
   (define (code-bytes code)
     (hex-string->bytes (string-append "0x" code)))
 
-  ;; A provider that loses the answers to its first sends as `steps` say, sending again.
   (define (flaky . steps)
-    (retry-provider (losing (current-provider) (box steps))))
+    (retry-provider (apply losing (current-provider) steps)))
 
   (define (tried thunk)
     (define-values (result _waits) (call-counting-waits thunk))
@@ -47,8 +46,10 @@
       (define info (eth-get-transaction-by-hash tx-hash))
       (check-false (transaction-info-block-number info))
       (define raw (signed-transaction->bytes (transaction-info->signed-transaction info)))
-      (check-equal? (refusal (lambda () (eth-send-raw-transaction raw))) "transaction already imported")
-      (check-equal? (tried (lambda () (eth-send-raw-transaction raw #:provider (flaky busy)))) tx-hash))
+      (check-equal? (refusal (lambda () (eth-send-raw-transaction raw)))
+                    "transaction already imported")
+      (check-equal? (tried (lambda () (eth-send-raw-transaction raw #:provider (flaky busy))))
+                    tx-hash))
 
     (test-case "N2: one that never arrived is sent by the second attempt"
       (define before (nonce-of key3))
@@ -56,7 +57,7 @@
       (check-true (paid-once? key3 before))
       (check-equal? (transaction-info-nonce (eth-get-transaction-by-hash tx-hash)) before))
 
-    (test-case "N3: one refused as underpriced after a lost answer, with another in its place, is :sent"
+    (test-case "N3: one refused as underpriced after a lost answer, another in its place, is :sent"
       (define nonce (nonce-of key4))
       (send-transaction key4 anvil-bob #:value 2 #:nonce nonce #:gas-limit 21000
                         #:max-priority-fee-per-gas (gwei->wei 50) #:max-fee-per-gas (gwei->wei 100))
