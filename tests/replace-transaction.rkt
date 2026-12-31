@@ -443,13 +443,17 @@
         (check-equal? (exn:fail:web3:fill-reason refusal) 'fee-cap))
       (check-equal? (method-names calls) (list asked tip))))
 
+  (define underpriced "replacement transaction underpriced")
+
+  ;; A node that has `stx` pending and refuses what is sent in its place.
+  (define (refusing stx)
+    (define ((refuse method) _params)
+      (raise-rpc-error method -32000 underpriced))
+    (pool (info-json stx) node-sends (refuse node-sends) raw-sends (refuse raw-sends)))
+
   (test-case "R13: fees given for type 2 are the node's to judge, and its refusal is a send's"
     (define low '(#:max-fee-per-gas 2 #:max-priority-fee-per-gas 1))
-    (define words "replacement transaction underpriced")
-    (define (refuse method)
-      (lambda (_params) (raise-rpc-error method -32000 words)))
-    (define node
-      (pool (info-json dynamic) node-sends (refuse node-sends) raw-sends (refuse raw-sends)))
+    (define node (refusing dynamic))
     (for* ([from (in-list both)]
            [changer (in-list changers)])
       (match-define (list* _ procedure positional) changer)
@@ -460,7 +464,7 @@
       (for ([refusal (in-list (list result plain))])
         (check-pred exn:fail:web3:rpc? refusal)
         (check-false (exn:fail:web3:rpc:revert? refusal))
-        (check-true (string-contains? (exn-message refusal) words)))
+        (check-true (string-contains? (exn-message refusal) underpriced)))
       (check-equal? (exn-message result) (exn-message plain))))
 
   (test-case "R14: a chain with no base fee: type 2 is still raised, by an eighth"
@@ -739,15 +743,42 @@
       (check-equal? (exn-message refusal)
                     (format "~a: malformed transaction type from the node: 'null" who))))
 
-  (test-case "R27: no gas price strategy is asked for fee caps"
+  (test-case "R27: no gas price strategy is asked for fee caps, given or not"
     (define (never _tx) (error "a strategy was asked"))
     (for* ([changer (in-list changers)]
-           [from (in-list both)])
+           [from (in-list both)]
+           [fields (in-list `(() (#:max-fee-per-gas ,(* 12 gwei))))])
       (match-define (list* who procedure positional) changer)
       (define (sent-with strategy)
         (define-values (result calls)
           (parameterize ([current-gas-price-strategy strategy])
-            (apply replacing procedure dynamic from '() positional)))
-        (check-pred pair? result (format "~a from ~a" who from))
+            (apply replacing procedure dynamic from fields positional)))
+        (check-pred pair? result (format "~a from ~a ~s" who from fields))
         calls)
-      (check-equal? (sent-with never) (sent-with #f)))))
+      (check-equal? (sent-with never) (sent-with #f))))
+
+  (test-case "R28: a fee cap below the priority fee chosen is refused here, any other by the node"
+    (define stx (signed #:priority gwei #:cap (* 3 gwei)))
+    (define node (hash-set (refusing stx) tip (number->hex-string gwei)))
+    (for* ([changer (in-list changers)]
+           [from (in-list both)]
+           [row (in-list '((1000000001 #f) (1100000000 #f) (1125000000 #t) (3000000000 #t)))])
+      (match-define (list* who procedure positional) changer)
+      (match-define (list cap sent?) row)
+      (define label (format "~a from ~a, a cap of ~a" who from cap))
+      (define-values (result calls)
+        (apply replacing procedure stx from `(#:max-fee-per-gas ,cap) #:node node positional))
+      (cond
+        [sent?
+         (check-pred exn:fail:web3:rpc? result label)
+         (check-true (string-contains? (exn-message result) underpriced) label)
+         (define object (sent-object calls))
+         (check-equal? (list (hash-ref object 'priority) (hash-ref object 'cap))
+                       (map number->hex-string (list 1125000000 cap))
+                       label)]
+        [else
+         (check-refused result calls 'fee-cap
+                        (format (string-append "~a: fee cap too low: #:max-fee-per-gas is ~a wei, "
+                                               "below the priority fee of 1125000000 wei")
+                                who cap))
+         (check-equal? (method-names calls) (list asked tip) label)]))))
