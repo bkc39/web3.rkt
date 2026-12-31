@@ -6,7 +6,8 @@
          (only-in racket/string string-trim)
          (only-in "argument.rkt" argument/c closed-call/c count/c)
          "exn.rkt"
-         (only-in "provider.rkt" gen:provider provider-close provider-request provider?))
+         (only-in "provider.rkt" gen:provider provider-close provider-request provider?)
+         (only-in "resend.rkt" call-resending resent-hash))
 
 (provide (contract-out
           [retry-policy (closed-call/c
@@ -86,7 +87,7 @@
                       #:backoff [backoff 0.125]
                       #:max-delay [max-delay 30]
                       #:jitter [jitter 0.5]
-                      #:retry-method? [retry-method? read-method?]
+                      #:retry-method? [retry-method? retryable-method?]
                       #:retry-exn? [retry-exn? retryable-exn?])
   (new-retry-policy attempts backoff max-delay jitter retry-method? retry-exn?))
 
@@ -111,7 +112,7 @@
   (hash-ref reads method #f))
 
 (define (retryable-method? method)
-  (error 'unimplemented))
+  (or (read-method? method) (string=? method "eth_sendRawTransaction")))
 
 (define (send-method? method)
   (regexp-match? #rx"(?i:send)" method))
@@ -170,11 +171,17 @@
 (define (call-with-retries policy method params request #:stopped? [stopped? (lambda () #f)])
   (define (attempt)
     (request method params))
-  (if (and policy
-           (not (send-method? method))
-           ((retry-policy-retry-method? policy) method))
-      (retrying policy stopped? attempt 1)
-      (attempt)))
+  (define (retry attempt)
+    (retrying policy stopped? attempt 1))
+  (define (look-up tx-hash)
+    (call-with-retries policy "eth_getTransactionByHash" (list tx-hash) request
+                       #:stopped? stopped?))
+  (cond
+    [(not (and policy ((retry-policy-retry-method? policy) method))) (attempt)]
+    [(resent-hash method params)
+     => (lambda (tx-hash) (call-resending tx-hash attempt retry look-up))]
+    [(send-method? method) (attempt)]
+    [else (retry attempt)]))
 
 ;; `with-handlers*`, since `with-handlers` would run the handler, and so
 ;; the wait, with breaks disabled.

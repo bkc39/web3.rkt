@@ -253,6 +253,20 @@
     (check-pred exn:fail:web3:sent? e)
     (check-false (exn:fail:web3:sent-cause e)))
 
+  (define (refused/status code message)
+    (exn:fail:web3:rpc:http message (current-continuation-marks) send-method -32000 message #f
+                            code '()))
+
+  (test-case "C14: a JSON-RPC refusal under an HTTP status is read by both"
+    (define e (refused/status 503 "already known"))
+    (check-equal? (tried (node (in-turn e raw-answer))) (list eip1559-hash '(0.125) 2 0))
+    (check-equal? (tried (node (in-turn e))) (list eip1559-hash '(0.125) 2 0))
+    (check-equal? (tried (node (in-turn e)) (retry-policy #:attempts 1)) (list e '() 1 0))
+    (for ([code (in-list '(400 429 500))])
+      (define p (node (in-turn busy (refused/status code "nonce too low")) #:known has-it))
+      (match-define (list result _ _ 1) (tried p))
+      (check-equal? result eip1559-hash)))
+
   ;;;; breaks
 
   (define ((breaking-at stop) p)

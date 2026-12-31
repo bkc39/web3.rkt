@@ -84,33 +84,34 @@
          (match-define (list _ _ cause) (sent-fields e))
          (check-pred kind? cause)))))
 
-  (test-case "R8: a send answered 503 is tried once and raises :sent, though reads are retried"
-    (call-with-canned-node
-     (node-script (filling) (hash "eth_sendRawTransaction" (answer 503 '() "<p>busy</p>")))
-     #:connect url->http-provider
-     (lambda (p seen)
-       (define e (signed-send p))
-       (check-pred exn:fail:web3:sent? e)
-       (check-equal? (exn:fail:web3:http-status (exn:fail:web3:sent-cause e)) 503)
-       (check-equal? (length (requests-of seen "eth_sendRawTransaction")) 1))))
+  (define busy (answer 503 '() "<p>busy</p>"))
+
+  (test-case "R8: a send answered 503 each time raises :sent, and a policy of reads alone sends it once"
+    (for ([row (in-list `((,retryable-method? 5) (,read-method? 1)))])
+      (match-define (list retry? times) row)
+      (call-with-canned-node
+       (node-script (filling) (hash "eth_sendRawTransaction" busy))
+       #:connect (lambda (url)
+                   (url->http-provider url #:retry (retry-policy #:retry-method? retry? #:backoff 0)))
+       (lambda (p seen)
+         (define e (signed-send p))
+         (check-pred exn:fail:web3:sent? e)
+         (check-equal? (exn:fail:web3:http-status (exn:fail:web3:sent-cause e)) 503)
+         (check-equal? (length (requests-of seen "eth_sendRawTransaction")) times)))))
 
   (define everything (retry-policy #:retry-method? (lambda (_) #t) #:backoff 0))
 
-  (test-case "a send is tried once whatever the policy, through the HTTP provider and retry-provider"
-    (define busy (answer 503 '() "<p>busy</p>"))
-    (for* ([row (in-list `((,signed-send ,filling "eth_sendRawTransaction")
-                           (,node-send ,sending "eth_sendTransaction")))]
-           [wrap (in-list (list values
-                                (lambda (p) (retry-provider p everything))
-                                (lambda (p) (retry-provider (retry-provider p everything) everything))))])
-      (match-define (list send answers method) row)
+  (test-case "a send the node signs is tried once whatever the policy, through every provider"
+    (for ([wrap (in-list (list values
+                               (lambda (p) (retry-provider p everything))
+                               (lambda (p) (retry-provider (retry-provider p everything) everything))))])
       (call-with-canned-node
-       (node-script (answers) (hash method busy))
+       (node-script (sending) (hash "eth_sendTransaction" busy))
        #:connect (lambda (url) (url->http-provider url #:retry everything))
        (lambda (p seen)
-         (define e (send (wrap p)))
-         (check-pred exn:fail:web3:sent? e method)
-         (check-equal? (length (requests-of seen method)) 1 method)))))
+         (define e (node-send (wrap p)))
+         (check-pred exn:fail:web3:sent? e)
+         (check-equal? (length (requests-of seen "eth_sendTransaction")) 1)))))
 
   (test-case "a method without \"send\" in its name is retried under the same policy"
     (call-with-canned-node

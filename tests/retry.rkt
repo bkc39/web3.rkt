@@ -106,8 +106,8 @@
       (check-equal? slept '())
       (check-equal? (calls node) 1)))
 
-  (test-case "R4: methods other than reads are tried once"
-    (for ([method '("eth_sendRawTransaction" "eth_sendTransaction" "eth_newFilter"
+  (test-case "R4: methods other than reads and eth_sendRawTransaction are tried once"
+    (for ([method '("eth_sendTransaction" "eth_newFilter"
                     "eth_getFilterChanges" "evm_mine" "foo_bar")])
       (define e (http-failure 503))
       (define node (failing e))
@@ -118,7 +118,7 @@
 
   (test-case "a method that sends is tried once under a policy that accepts every method"
     (define everything (retry-policy #:retry-method? (lambda (_) #t)))
-    (for ([row (in-list '(("eth_sendRawTransaction" 1) ("eth_sendTransaction" 1)
+    (for ([row (in-list '(("eth_sendTransaction" 1)
                           ("personal_signAndSendTransaction" 1) ("wallet_sendCalls" 1)
                           ("evm_mine" 2)))])
       (match-define (list method tries) row)
@@ -304,7 +304,7 @@
   (test-case "R9: the manual's table of reads and read-method? agree both ways"
     (define manual (manual-text))
     (match-define (list _ table)
-      (regexp-match #px"@defproc\\[\\(read-method\\?(.*?)@defproc\\[\\(retryable-exn\\?" manual))
+      (regexp-match #px"@defproc\\[\\(read-method\\?(.*?)@defproc\\[\\(retryable-method\\?" manual))
     (define shown (regexp-match* #px"@tt\\{([a-z0-9]+_[A-Za-z0-9]+)\\}" table #:match-select cadr))
     (check-equal? shown read-methods)
     (for ([m (in-list shown)])
