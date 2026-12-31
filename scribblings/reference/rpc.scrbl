@@ -237,9 +237,10 @@ the transaction's hash:
  @item{@litchar{transaction already imported}}
  @item{@litchar{known transaction}}]
 
-After any other refusal, such as @tt{nonce too low}, the node is asked, as by any read, for the
-transaction with @tt{eth_getTransactionByHash}.  If it has the transaction, the request returns the
-hash.  If not, @racket[exn:fail:web3:sent] is raised, with the refusal as its cause.
+Then any other refusal of the node's that is not tried again, such as @tt{nonce too low}, has the
+node asked, as by any read, for the transaction with @tt{eth_getTransactionByHash}.  If it has the
+transaction, the request returns the hash.  If not, @racket[exn:fail:web3:sent] is raised, with the
+refusal as its cause.
 
 A blob transaction, and one of a type later than 4, is tried once.
 
@@ -291,8 +292,9 @@ if it asks for more than @racket[max-delay], the failure is raised at once.  A w
 connection, and a break ends it.
 
 After the last attempt, the last failure is raised as it was, with one exception.  When a
-signed transaction's last attempt certainly sent nothing but an earlier one may have arrived,
-@racket[exn:fail:web3:sent] is raised, with the last failure as its cause.
+signed transaction's last attempt certainly sent nothing but an earlier one may have arrived, the
+last failure is not raised as it was: the request returns the hash or raises
+@racket[exn:fail:web3:sent] with the last failure as its cause, as said above.
 
 A method with @tt{send} in its name, in upper or lower case, is tried once, whatever
 @racket[retry-method?] says, since sending it again could pay twice; only

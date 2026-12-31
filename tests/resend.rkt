@@ -519,13 +519,23 @@
       (define result (try-send (node (in-turn failure)) #:by send))
       (check-equal? (tried-sends result) attempts (exn-message failure))
       (check-pred exn:fail:web3:sent? (tried-result result) (exn-message failure)))
+    (for ([failure (in-list (list (http-failure 429) (refused "nonce too low")))]
+          [attempts (in-list '(5 1))])
+      (match-define (tried e _ sends 0) (try-send (node (in-turn failure)) #:by send))
+      (check-eq? e failure (exn-message failure))
+      (check-equal? sends attempts (exn-message failure)))
     (check-claims manual
                   (list (string-append
                          "When the connection breaks or a gateway is busy, an HTTP provider sends "
                          "the same signed transaction again, in up to five attempts, as "
                          "@secref[\"guide-node-retries\"] describes. It does not after a timeout, "
-                         "nor when the node signs."))
-                  #:not '("An HTTP provider then sends the same signed transaction again")))
+                         "nor when the node signs.")
+                        (string-append
+                         "A send that fails without learning whether its transaction is on its way "
+                         "raises @racket[exn:fail:web3:sent]. A failure that shows nothing was sent, "
+                         "such as the node's refusal at a first attempt, is raised as it is."))
+                  #:not '("An HTTP provider then sends the same signed transaction again"
+                          "When every attempt fails, the send does not know")))
 
   (test-case "G3: the Guide says after which attempt a node that has the transaction is success"
     (define known (refused "already known"))
@@ -541,11 +551,15 @@
     (define p (node (in-turn busy (refused "nonce too low")) #:known (in-turn busy)))
     (match-define (tried e _ 2 5) (try-send p))
     (check-pred exn:fail:web3:sent? e)
+    (check-equal? (try-send (node (in-turn busy (refused/status 429 "nonce too low") raw-answer)))
+                  (tried eip1559-hash '(0.125 0.25) 3 0))
     (check-claims manual
                   (list (string-append
-                         "the node is asked, as by any read, for the transaction with "
-                         "@tt{eth_getTransactionByHash}."))
-                  #:not '("is asked once for the transaction")))
+                         "Then any other refusal of the node's that is not tried again, such as "
+                         "@tt{nonce too low}, has the node asked, as by any read, for the "
+                         "transaction with @tt{eth_getTransactionByHash}."))
+                  #:not '("is asked once for the transaction"
+                          "After any other refusal, such as")))
 
   (test-case "G5: the manual says which last failures of a signed transaction are raised as they were"
     (define refusal (http-failure 401))
@@ -557,22 +571,47 @@
       (check-eq? (exn:fail:web3:sent-cause e) refusal label)
       (check-equal? (try-send (node (in-turn (http-failure 429) unconnected)) #:by send)
                     (tried unconnected '(0.125) 2 0)
-                    label))
+                    label)
+      (define known (refused "already known"))
+      (check-equal? (try-send (node (in-turn busy known)) #:by send)
+                    (tried eip1559-hash '(0.125) 2 0)
+                    label)
+      (define low (refused "nonce too low"))
+      (check-equal? (try-send (node (in-turn busy low) #:known has-it) #:by send)
+                    (tried eip1559-hash '(0.125) 2 1)
+                    label)
+      (match-define (tried unknown _ 2 1) (try-send (node (in-turn busy low)) #:by send))
+      (check-pred exn:fail:web3:sent? unknown label)
+      (check-eq? (exn:fail:web3:sent-cause unknown) low label))
+    (define gateway (refused/status 503 "no backend"))
+    (match-define (tried e _ 5 0) (try-send (node (in-turn gateway)) #:by send))
+    (check-pred exn:fail:web3:sent? e)
+    (check-eq? (exn:fail:web3:sent-cause e) gateway)
     (check-claims manual
                   (list (string-append
                          "After the last attempt, the last failure is raised as it was, with one "
                          "exception. When a signed transaction's last attempt certainly sent "
-                         "nothing but an earlier one may have arrived, @racket[exn:fail:web3:sent] is "
-                         "raised, with the last failure as its cause.")
+                         "nothing but an earlier one may have arrived, the last failure is not "
+                         "raised as it was: the request returns the hash or raises "
+                         "@racket[exn:fail:web3:sent] with the last failure as its cause, as said "
+                         "above.")
                         (string-append
                          "Failures that mean nothing was sent are raised unchanged when no earlier "
                          "attempt may have arrived:")
                         (string-append
-                         "After an earlier attempt that may have arrived, such a failure is the "
-                         "cause of this exception instead."))
+                         "A JSON-RPC error with status 502, 503 or 504 comes from a gateway, not the "
+                         "node, and is not one of them. After an earlier attempt that may have "
+                         "arrived, such a failure is the cause of this exception instead, unless it "
+                         "is the node's refusal and the node turns out to have the transaction: then "
+                         "the send succeeds, as @secref[\"retries\"] describes. For such a cause it "
+                         "is the provider that raises this exception, so "
+                         "@racket[eth-send-raw-transaction] and @racket[rpc-call] can raise it too, "
+                         "with @racket[transaction] @racket[#f]."))
                   #:not '("After the last attempt, the last failure is raised."
                           "Failures of the only attempt that mean nothing was sent"
-                          "they raise this too, as their cause")))
+                          "they raise this too, as their cause"
+                          "such a failure is the cause of this exception instead."
+                          "is raised, with the last failure as its cause")))
 
   (test-case "G6: the manual's example of a gateway gives the hash of the bytes it sends"
     (define hash "0xfd7368dc672482eee7adfd0e8d2bdad7d92592ede85248663298d33d832d3abf")

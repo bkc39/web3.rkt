@@ -196,10 +196,9 @@ A deploy has a @racketidfont{/fill} as well, and its nonce tells where the contr
 A send can reach the node and its answer be lost on the way back.  When the connection breaks or a
 gateway is busy, an HTTP provider sends the same signed transaction again, in up to five attempts,
 as @secref["guide-node-retries"] describes.  It does not after a timeout, nor when the node signs.
-When every attempt fails, the send does not know whether the transaction is on its way, and raises
-@racket[exn:fail:web3:sent].  Once the transaction is handed to the provider, a failure raises it
-unless the failure shows what became of the transaction, as the node's refusal does.  The entry of
-@racket[exn:fail:web3:sent] lists the cases.
+A send that fails without learning whether its transaction is on its way raises
+@racket[exn:fail:web3:sent].  A failure that shows nothing was sent, such as the node's refusal at
+a first attempt, is raised as it is.  The entry of @racket[exn:fail:web3:sent] lists the cases.
 
 @racket[mock-provider] makes a provider from a procedure of each request's method and params.
 This one never tries again: it passes each request to the node, and loses the answer to a send once
