@@ -115,7 +115,8 @@
   [(define (provider-request p method params)
      (call-with-retries (http-provider-retry p)
                         method
-                        (lambda () (request-once p method params))
+                        params
+                        (lambda (method params) (request-once p method params))
                         #:stopped? (lambda () (connection-pool-dead? (http-provider-pool p)))))
    (define (provider-close p)
      (connection-pool-close! (http-provider-pool p)))])

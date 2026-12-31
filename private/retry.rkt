@@ -167,7 +167,9 @@
 
 ;;;; retrying
 
-(define (call-with-retries policy method attempt #:stopped? [stopped? (lambda () #f)])
+(define (call-with-retries policy method params request #:stopped? [stopped? (lambda () #f)])
+  (define (attempt)
+    (request method params))
   (if (and policy
            (not (send-method? method))
            ((retry-policy-retry-method? policy) method))
@@ -204,7 +206,8 @@
      (define inner (retry-provider-inner p))
      (call-with-retries (retry-provider-policy p)
                         method
-                        (lambda () (inner-request inner method params))))
+                        params
+                        (lambda (method params) (inner-request inner method params))))
    (define (provider-close p)
      (inner-close (retry-provider-inner p)))])
 
