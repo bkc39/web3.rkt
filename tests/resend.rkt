@@ -592,16 +592,15 @@
                          "After the last attempt, the last failure is raised as it was, with one "
                          "exception. When a signed transaction's last attempt certainly sent "
                          "nothing but an earlier one may have arrived, the last failure is not "
-                         "raised as it was: the request returns the hash or raises "
-                         "@racket[exn:fail:web3:sent] with the last failure as its cause, as said "
-                         "above.")
+                         "raised as it was: the request returns the hash, as said above, or raises "
+                         "@racket[exn:fail:web3:sent] with the last failure as its cause.")
                         (string-append
                          "Failures that mean nothing was sent are raised unchanged when no earlier "
                          "attempt may have arrived:")
                         (string-append
                          "A JSON-RPC error with status 502, 503 or 504 comes from a gateway, not the "
                          "node, and is not one of them. After an earlier attempt that may have "
-                         "arrived, such a failure is the cause of this exception instead, unless it "
+                         "arrived, one of them is the cause of this exception instead, unless it "
                          "is the node's refusal and the node turns out to have the transaction: then "
                          "the send succeeds, as @secref[\"retries\"] describes. For such a cause it "
                          "is the provider that raises this exception, so "

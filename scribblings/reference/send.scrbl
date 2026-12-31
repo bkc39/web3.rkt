@@ -364,7 +364,7 @@ Failures that mean nothing was sent are raised unchanged when no earlier attempt
 the node's refusals (@racket[exn:fail:web3:rpc]) and 4xx answers (@racket[exn:fail:web3:http]), and
 transport failures at stage @racket['pool], @racket['connect] or @racket['tls], timeouts included.
 A JSON-RPC error with status 502, 503 or 504 comes from a gateway, not the node, and is not one of
-them.  After an earlier attempt that may have arrived, such a failure is the cause of this exception
+them.  After an earlier attempt that may have arrived, one of them is the cause of this exception
 instead, unless it is the node's refusal and the node turns out to have the transaction: then the
 send succeeds, as @secref["retries"] describes.  For such a cause it is the provider that raises
 this exception, so @racket[eth-send-raw-transaction] and @racket[rpc-call] can raise it too, with

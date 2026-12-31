@@ -293,8 +293,8 @@ connection, and a break ends it.
 
 After the last attempt, the last failure is raised as it was, with one exception.  When a
 signed transaction's last attempt certainly sent nothing but an earlier one may have arrived, the
-last failure is not raised as it was: the request returns the hash or raises
-@racket[exn:fail:web3:sent] with the last failure as its cause, as said above.
+last failure is not raised as it was: the request returns the hash, as said above, or raises
+@racket[exn:fail:web3:sent] with the last failure as its cause.
 
 A method with @tt{send} in its name, in upper or lower case, is tried once, whatever
 @racket[retry-method?] says, since sending it again could pay twice; only
