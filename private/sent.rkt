@@ -8,7 +8,7 @@
          "exn.rkt")
 
 (provide call-after-sending
-         call-replaying
+         call-explaining
          call-sending
          certainly-unsent?
          sent-answer
@@ -48,7 +48,7 @@
 (define (call-after-sending ->sent thunk)
   (call-raising-sent ->sent exn:fail? thunk))
 
-(define (call-replaying ->sent thunk)
+(define (call-explaining ->sent thunk)
   (call-raising-sent ->sent (lambda (_) #f) thunk))
 
 ;; A provider that sends again raises exn:fail:web3:sent itself, which has no transaction: it is

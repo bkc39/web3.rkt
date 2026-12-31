@@ -181,7 +181,7 @@
               (lambda () (contract-send token "transfer(address,uint256)" anvil-bob 10
                                         #:from anvil-alice #:gas 100000 #:errors errors))))
 
-  (test-case "a send mined with status 0 raises exn:fail:web3:transaction with the replay's revert"
+  (test-case "with no trace, a send mined with status 0 raises exn:fail:web3:transaction with its replay's revert"
     (define-values (e calls) (mined-failure (reverting "eth_call")))
     (check-pred exn:fail:web3:transaction? e)
     (check-eq? (receipt->jsexpr (exn:fail:web3:transaction-receipt e)) failed)
@@ -189,7 +189,9 @@
     (check-equal? (exn-message e)
                   (format "contract-send: transaction ~a failed in block 5: reverted with InsufficientBalance(0, 5000)"
                           tx-hash))
-    (match-define (list (list "eth_sendTransaction" sent) _ (list "eth_call" replayed "0x5")) calls)
+    (match-define (list (list "eth_sendTransaction" sent) (list "eth_getTransactionReceipt" _)
+                        (list* "debug_traceTransaction" _) (list "eth_call" replayed "0x5"))
+      calls)
     (check-equal? replayed sent)
     (check-equal? replayed (hash-set transfer-tx 'gas "0x186a0"))
     (define-values (out-of-gas _oog-calls)
