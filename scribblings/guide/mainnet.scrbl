@@ -125,10 +125,11 @@ names the new one's hash.
 
 Either can come too late, since the old transaction may be mined first.  If it is already mined at the
 call, @racket[modify-transaction] and @racket[replace-transaction] raise @racket[exn:fail:web3:fill]
-and send nothing.  If it is mined after they read it, the node refuses the new one, or never mines it
-and a wait for it runs out of time.  With @racket[#:check-replacement?] that wait raises
-@racket[exn:fail:web3:replaced] instead, which holds the receipt of the one that was mined.  The
-handler below catches only that exception.
+and send nothing.  If it is mined after they read it, the node either refuses the new one, which
+raises @racket[exn:fail:web3:rpc], or never mines it.  A send that waits for it raises
+@racket[exn:fail:web3:sent] when its wait runs out of time.  With @racket[#:check-replacement?] it
+raises @racket[exn:fail:web3:replaced] instead, which holds the receipt of the one that was mined.
+The handler below catches only that exception.
 
 To speed the transaction up and wait, run this instead of the first @racket[modify-transaction].
 

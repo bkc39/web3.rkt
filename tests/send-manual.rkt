@@ -182,8 +182,12 @@
                   (list (string-append "already mined at the call, @racket[modify-transaction] and "
                                        "@racket[replace-transaction] raise "
                                        "@racket[exn:fail:web3:fill] and send nothing.")
-                        (string-append "the node refuses the new one, or never mines it and a wait for "
-                                       "it runs out of time.")
+                        (string-append "the node either refuses the new one, which raises "
+                                       "@racket[exn:fail:web3:rpc], or never mines it.")
+                        (string-append "A send that waits for it raises "
+                                       "@racket[exn:fail:web3:sent] when its wait runs out of time.")
+                        (string-append "With @racket[#:check-replacement?] it raises "
+                                       "@racket[exn:fail:web3:replaced] instead,")
                         "The handler below catches only that exception."
                         "To cancel the transaction instead of speeding it up,"
                         "run this instead of the first @racket[modify-transaction]."
@@ -193,4 +197,20 @@
     (check-claims (string-normalize-spaces (manual-text))
                   (list "@racket[slow-hash] is the hash of a pending transfer"
                         (string-append "@racket[pool] is a @racket[mock-provider] that answers for a "
-                                       "node that has it.")))))
+                                       "node that has it."))))
+
+  (test-case "M9: the manual says who refuses a replacement's fee cap that is too low"
+    (define manual (string-normalize-spaces (manual-text)))
+    (check-claims manual
+                  (list (string-append "A fee cap given that is below the priority fee is refused, "
+                                       "and nothing is sent.")
+                        (string-append "The refusal is @racket[exn:fail:web3:fill] when the priority "
+                                       "fee is chosen as above, and @racket[exn:fail:contract], as "
+                                       "for any send, when it is given too.")
+                        (string-append "Any other fee cap or priority fee that is too low is left to "
+                                       "the node, which refuses it with @racket[exn:fail:web3:rpc].")
+                        (string-append "a @racket[#:max-fee-per-gas] below the priority fee, the "
+                                       "node's or the one a replacement raises "
+                                       "(@racket['fee-cap]).")))
+    (check-false (string-contains? manual "A fee cap or priority fee too low is left to the node"))
+    (check-false (string-contains? manual "below the node's priority fee"))))

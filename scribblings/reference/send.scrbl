@@ -197,8 +197,12 @@ An old transaction with fee caps, as types 2, 3 and 4 have, is replaced by one o
 other by one at a gas price, unless @racket[type] or the fees given say otherwise.  In place of a blob
 transaction, type 3, go-ethereum takes only another blob transaction, and these do not send one.
 
-A @racket[gas-price] given must be above the old gas price, or the old fee cap.  A fee cap or priority
-fee too low is left to the node, which refuses it with @racket[exn:fail:web3:rpc].
+A @racket[gas-price] given must be above the old gas price, or the old fee cap.
+
+A fee cap given that is below the priority fee is refused, and nothing is sent.  The refusal is
+@racket[exn:fail:web3:fill] when the priority fee is chosen as above, and
+@racket[exn:fail:contract], as for any send, when it is given too.  Any other fee cap or priority fee
+that is too low is left to the node, which refuses it with @racket[exn:fail:web3:rpc].
 
 Below, @racket[slow-hash] is the hash of a pending transfer of 5 wei from @racket[signer] at a gas
 price of 10 gwei, and @racket[pool] is a @racket[mock-provider] that answers for a node that has it.
@@ -320,11 +324,13 @@ answer of 0, or one that is not a quantity below 2@superscript{64}, raises
 @defstruct*[(exn:fail:web3:fill exn:fail:web3) ([reason (or/c 'chain-id 'no-base-fee 'fee-cap
                                                               'unknown 'mined 'sender 'nonce
                                                               'gas-price 'type)])]{
-A transaction the node's answers cannot complete: a @racket[#:chain-id] other than the node's, a
-type 2 transaction on a chain without a base fee, or a @racket[#:max-fee-per-gas] below the
-node's priority fee.  A replacement from a signer without a @racket[#:chain-id] also raises
-@racket['chain-id], when the old transaction's chain id is not the node's.  Nothing has been signed
-or sent.
+A transaction the node's answers cannot complete: a @racket[#:chain-id] other than the node's
+(@racket['chain-id]), a type 2 transaction on a chain without a base fee (@racket['no-base-fee]), or a
+@racket[#:max-fee-per-gas] below the priority fee, the node's or the one a replacement raises
+(@racket['fee-cap]).  Nothing has been signed or sent.
+
+A replacement from a signer without a @racket[#:chain-id] also raises @racket['chain-id], when the old
+transaction's chain id is not the node's.
 
 The other reasons are why a transaction cannot be replaced: the node does not have it
 (@racket['unknown]), it is @racket['mined], it is from another @racket['sender], its @racket['nonce]
